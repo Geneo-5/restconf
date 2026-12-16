@@ -27,11 +27,29 @@ Question : (1) lister les exigences du document ANSSI en vigueur pertinentes pou
 Livrable attendu : tableau exigence ANSSI ↔ mécanisme ↔ statut (couvert / partiel / manquant) + liste des ajouts recommandés. Ne cite QUE des clauses que tu peux vérifier dans le document ; sinon marque « à vérifier ».
 ```
 
+**Progress (2026-12-16):** Audit amorcé mais **bloqué par l'environnement** : le document ANSSI en vigueur n'est pas récupérable depuis cet environnement (ssi.gouv.fr renvoie du vide / 404 sur les PDF, anssi.fr timeout) — aucune clause numérotée ne peut être vérifiée ni citée. Inventaire des flags de `cmake/ANSSI.cmake` (vérifiable dans le dépôt) tracé ci-dessous, chacun marqué « pratique de durcissement — clause à vérifier » :
+
+| Flag / mécanisme | Intention | Statut |
+|---|---|---|
+| `-Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wformat-security` | Warnings de base | couvert (pratique — clause à vérifier) |
+| `-Wconversion -Wduplicated-cond -Wduplicated-branches -Wlogical-op -Wnull-dereference -Wuseless-cast -Wundef` (sondé, strict) | Warnings stricts | couvert (pratique — clause à vérifier) |
+| `_FORTIFY_SOURCE=2` (optimisé uniquement) | Vérification à l'exécution des copies | couvert (pratique — clause à vérifier) |
+| `-fstack-protector-strong` | Protection pile | couvert (pratique — clause à vérifier) |
+| `-fPIE` / `-pie` | Exécutable position-indépendant | couvert (pratique — clause à vérifier) |
+| `-fcf-protection=full` | Contrôle de flux (CET) | couvert (pratique — clause à vérifier) |
+| `-fstack-clash-protection` | Protection clash de pile | couvert (pratique — clause à vérifier) |
+| `-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack` | Liage durci | couvert (pratique — clause à vérifier) |
+| `-Werror` (optionnel) | Build strict | couvert (pratique — clause à vérifier) |
+| ASan/UBSan (dev uniquement) | Tests | couvert (pratique — clause à vérifier) |
+
+Points **manquants à vérifier** (non confirmés, à trancher une fois le document lu) : vérification d'identité/intégrité des dépendances, durcissement du chargement (NX déjà via noexecstack ; RELRO/NOW déjà là), politique de logs/erreurs, gestion des privilèges (pas de setuid attendu — à confirmer). **Forme du commentaire de traceability** à coller dans `cmake/ANSSI.cmake` une fois la trace faite : bloc en tête du fichier listant, par flag, la clause citée + la version du document consultée ; tant que la trace n'est pas faite, le commentaire actuel (intention documentée, aucune clause citée) reste en place et ne doit PAS être élargi.
+
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-16 | Propriétaire | Quand tracer l'audit ANSSI ? | **Maintenant** (pas seulement quand le cœur compile stablement) |
+| 2026-12-16 | Agent | Document ANSSI récupérable ? | **Non** depuis cet environnement (ssi.gouv.fr vide/404, anssi.fr timeout) — trace clause-par-clause bloquée ; inventaire des flags consigné ci-dessus avec statut « clause à vérifier » |
 
 ### install-packaging — Installation & packaging
 **Status:** todo
