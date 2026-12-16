@@ -45,7 +45,7 @@ La mise en page suit le style du kernel Linux via `.uncrustify.cfg` (dérivé de
 ## Bootstrap
 
 ```sh
-build-ext/bootstrap.sh   # libyang → nghttp2 → libjwt → sysrepo, préfixe build-ext/install
+scripts/bootstrap.sh     # clones épinglés → libyang → nghttp2 → libjwt → sysrepo, préfixe build-ext/install
 ```
 
-Le bootstrap est **idempotent par étape** et construit dans `build-ext/` (gitignoré). Ne jamais committer `build-ext/` ni `build/`.
+Le bootstrap vit dans `scripts/bootstrap.sh` (versionné) et construit dans `build-ext/` (gitignoré). Il clone les dépendances épinglées si absentes et est idempotent. Ne jamais committer `build-ext/` ni `build/`.

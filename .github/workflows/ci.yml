@@ -1,0 +1,102 @@
+name: CI
+
+# Strategy: format -> build -> static analysis -> sanitizer build.
+# Tests arrive with RM-07 (unit/integration/e2e/fuzz) — intentionally NOT
+# faked here; add a `tests` job when the suite exists.
+on:
+  push:
+    branches: [main, inkling/h2c]
+  workflow_dispatch:
+
+env:
+  BUILD_DIR: build
+  PREFIX: build-ext/install
+
+jobs:
+  format:
+    name: Format (uncrustify)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uncrustify
+        run: sudo apt-get update && sudo apt-get install -y uncrustify
+      - name: Check formatting
+        run: uncrustify -c .uncrustify.cfg --check src/*.c
+
+  build:
+    name: Build (Release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev
+      - name: Cache bootstrapped dependencies
+        uses: actions/cache@v4
+        with:
+          path: build-ext/install
+          key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}
+      - name: Bootstrap dependencies (clone + build if cache miss)
+        run: scripts/bootstrap.sh
+      - name: Configure
+        run: |
+          PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
+            cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX
+      - name: Build
+        run: cmake --build $BUILD_DIR
+      - name: Smoke test
+        run: $BUILD_DIR/restconf
+
+  static:
+    name: Static analysis (cppcheck, clang-tidy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev \
+            cppcheck clang-tidy
+      - name: Cache bootstrapped dependencies
+        uses: actions/cache@v4
+        with:
+          path: build-ext/install
+          key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}
+      - name: Bootstrap dependencies
+        run: scripts/bootstrap.sh
+      - name: Configure
+        run: |
+          PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
+            cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX
+      - name: cppcheck
+        run: cmake --build $BUILD_DIR --target cppcheck
+      - name: clang-tidy
+        run: cmake --build $BUILD_DIR --target clang-tidy
+
+  sanitize:
+    name: Build (ASan/UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev
+      - name: Cache bootstrapped dependencies
+        uses: actions/cache@v4
+        with:
+          path: build-ext/install
+          key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}
+      - name: Bootstrap dependencies
+        run: scripts/bootstrap.sh
+      - name: Configure (sanitizers)
+        run: |
+          PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
+            cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX \
+              -DRESTCONF_SANITIZE=ON -DRESTCONF_WERROR=OFF
+      - name: Build (sanitizers)
+        run: cmake --build $BUILD_DIR
