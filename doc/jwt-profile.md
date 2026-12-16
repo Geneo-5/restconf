@@ -36,6 +36,16 @@ Le serveur **lit** le keyring ; il ne crée rien. Provisionnement attendu (par l
 - **Clé** : dans le sous-keyring ; type noyau **`user`** (type `key` indisponible sur le noyau cible — « Required key not available » ; correction consignée le 2026-12-16) ; description = **ALG majuscule** (ex. `HS256` — valeur de `RESTCONF_JWT_ALG`) ; contenu = **octets bruts** de la clé symétrique.
 - **Rotation** : relecture à chaque validation (règle 4) — aucune action côté serveur.
 
+## Backend fichier (test/CI uniquement)
+
+Option CMake `RESTCONF_JWT_KEYRING=OFF` (défaut **ON** — production) sélectionne un backend fichier **réservé aux tests/CI** — jamais pour la production. Quand il est sélectionné : libkeyutils n'est ni requis ni lié ; le configure émet un avertissement explicite.
+
+- **Format** : répertoire (option CMake `RESTCONF_JWT_FILE_KEY_DIR`, défaut `test-keys`) contenant **un fichier par émetteur**, nommé exactement par la valeur de `iss` (même contrainte que le keyring : ≤ 31 caractères) ; contenu = clé symétrique **en hexadécimal** (majuscules/minuscules admises, saut de ligne terminal toléré), décodé borné à 512 octets.
+- **Sélection** : identique au keyring — parse **non vérifié** de `iss` → fichier `<dir>/<iss>` → décodage hex → même vérification libjwt. `iss` absent ou fichier inconnu → 401.
+- **Fraîcheur** : relue à chaque validation (identique au keyring).
+- **Provisionnement en CI** : écrire les fichiers (script de test, hors processus) ; permissions attendues : lisibles par le processus de test uniquement.
+- Le keyring reste le seul backend de production ; le backend fichier n'est sélectionnable qu'à la compilation (pas de commutateur runtime).
+
 ## Points ouverts (non tranchés ici)
 
 - Pin `iss` / `aud` requis — dès que l'émetteur est connu.

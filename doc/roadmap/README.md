@@ -55,15 +55,13 @@ Prompt auto-contenu pour un autre agent (contexte + question + ce qu'on attend e
 
 ## Index
 
-Groupes archivés : `skeleton-build` (archivé le 2026-12-16).
+Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-option` (archivé le 2026-12-16), `jwt-profile` (archivé le 2026-12-16).
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
-| 00 | ci-keyring-option | CI : keyring optionnel + mock | active | keyring-option (export) |
-| 01 | jwt-profile | Profil JWT & validation | active | define-profile (done), implement-validation (done) |
-| 02 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux, filtered-reads, filtered-notifications |
-| 03 | rfc8040-core | RFC 8040 cœur | active | listener-h2c, root-discovery, media-types-encoding, methods-routing, status-caching, structured-errors, read-query-params, monitoring, notifications |
-| 04 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle, datastores-8527, with-defaults-operational, with-origin, libyang-context, errors-atomicity |
-| 05 | abstractions-ci | Abstractions & CI | active | couches, thread-model, ci-github (done), ebios-review |
-| 06 | tests | Stratégie de tests | active | unit-tests, integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
-| 07 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |
+| 00 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux, filtered-reads, filtered-notifications |
+| 01 | rfc8040-core | RFC 8040 cœur | active | listener-h2c, root-discovery, media-types-encoding, methods-routing, status-caching, structured-errors, read-query-params, monitoring, notifications |
+| 02 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle, datastores-8527, with-defaults-operational, with-origin, libyang-context, errors-atomicity |
+| 03 | abstractions-ci | Abstractions & CI | active | couches, thread-model, ci-github (done), ebios-review |
+| 04 | tests | Stratégie de tests | active | unit-tests, integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
+| 05 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |

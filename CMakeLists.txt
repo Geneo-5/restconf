@@ -49,6 +49,15 @@ if(NOT RESTCONF_JWT_MAX_SIZE MATCHES "^[0-9]+$" OR RESTCONF_JWT_MAX_SIZE LESS 1)
     message(FATAL_ERROR "RESTCONF_JWT_MAX_SIZE must be a positive integer (got '${RESTCONF_JWT_MAX_SIZE}')")
 endif()
 
+# Keyring is a production dependency (kernel-backed, needs a compatible kernel).
+# RESTCONF_JWT_KEYRING=OFF selects a test-only file backend for CI — never for
+# production (doc/jwt-profile.md, "Backend fichier (test/CI uniquement)").
+option(RESTCONF_JWT_KEYRING "Use the Linux keyring for JWT keys (production). OFF = test-only file backend for CI" ON)
+set(RESTCONF_JWT_FILE_KEY_DIR "test-keys" CACHE STRING "Directory with one hex-encoded key file per issuer (test-only backend, RESTCONF_JWT_KEYRING=OFF)")
+if(NOT RESTCONF_JWT_KEYRING)
+    message(WARNING "RESTCONF_JWT_KEYRING=OFF — test-only file backend (${RESTCONF_JWT_FILE_KEY_DIR}), NOT for production")
+endif()
+
 # Deployment paths — integrator-facing, netopeer2-style. The binary goes to
 # CMAKE_INSTALL_SBINDIR (a network-facing daemon); YANG modules and shared
 # data go under CMAKE_INSTALL_DATADIR.
@@ -79,7 +88,9 @@ include(cmake/ANSSI.cmake)
 include(FindPkgConfig)
 pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c>=0.16)
 pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl>=3.0)
-pkg_check_modules(KEYUTILS REQUIRED IMPORTED_TARGET libkeyutils)
+if(RESTCONF_JWT_KEYRING)
+    pkg_check_modules(KEYUTILS REQUIRED IMPORTED_TARGET libkeyutils)
+endif()
 
 find_package(LibYANG REQUIRED)
 find_package(Sysrepo REQUIRED)
@@ -110,7 +121,9 @@ target_compile_definitions(restconf PRIVATE
     RESTCONF_VERSION="${PROJECT_VERSION}"
     RESTCONF_JWT_ALG="${RESTCONF_JWT_ALG}"
     RESTCONF_JWT_KEYRING_ROOT="${RESTCONF_JWT_KEYRING_ROOT}"
-    RESTCONF_JWT_MAX_SIZE=${RESTCONF_JWT_MAX_SIZE})
+    RESTCONF_JWT_MAX_SIZE=${RESTCONF_JWT_MAX_SIZE}
+    RESTCONF_JWT_KEYRING=$<BOOL:${RESTCONF_JWT_KEYRING}>
+    RESTCONF_JWT_FILE_KEY_DIR="${RESTCONF_JWT_FILE_KEY_DIR}")
 target_include_directories(restconf PRIVATE src ${JSONC_INCLUDE_DIRS})
 restconf_apply_ansi(restconf)
 target_link_libraries(restconf PRIVATE
@@ -121,8 +134,10 @@ target_link_libraries(restconf PRIVATE
     OpenSSL::SSL
     OpenSSL::Crypto
     Threads::Threads
-    PkgConfig::JSONC
-    PkgConfig::KEYUTILS)
+    PkgConfig::JSONC)
+if(RESTCONF_JWT_KEYRING)
+    target_link_libraries(restconf PRIVATE PkgConfig::KEYUTILS)
+endif()
 
 install(TARGETS restconf RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
 

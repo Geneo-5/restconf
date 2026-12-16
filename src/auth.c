@@ -10,7 +10,9 @@
 
 #include <json-c/json.h>
 #include <jwt.h>
+#if RESTCONF_JWT_KEYRING
 #include <keyutils.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +29,12 @@
 #endif
 #ifndef RESTCONF_JWT_MAX_SIZE
 #define RESTCONF_JWT_MAX_SIZE 16384
+#endif
+#ifndef RESTCONF_JWT_KEYRING
+#define RESTCONF_JWT_KEYRING 1
+#endif
+#ifndef RESTCONF_JWT_FILE_KEY_DIR
+#define RESTCONF_JWT_FILE_KEY_DIR "test-keys"
 #endif
 
 #define RC_ISS_MAX      31      /* kernel key description limit minus NUL */
@@ -154,8 +162,10 @@ rc_iss_from_payload(const char *payload, char *iss, size_t cap)
     return 0;
 }
 
+#if RESTCONF_JWT_KEYRING
+
 static int
-rc_keyring_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out)
+rc_key_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out)
 {
     long root = keyctl_search(KEY_SPEC_USER_KEYRING, "keyring", RESTCONF_JWT_KEYRING_ROOT, 0);
 
@@ -180,6 +190,106 @@ rc_keyring_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out
     *len_out = (size_t)n;
     return 0;
 }
+
+#else /* test-only file backend (CI) — never for production */
+
+static int
+rc_hex_nibble(char c)
+{
+    if ((c >= '0') && (c <= '9')) {
+        return c - '0';
+    }
+    if ((c >= 'a') && (c <= 'f')) {
+        return c - 'a' + 10;
+    }
+    if ((c >= 'A') && (c <= 'F')) {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+static size_t
+rc_hex_trim(const char *hex, size_t hex_len)
+{
+    while ((hex_len > 0) && (hex[hex_len - 1] == '\n' || hex[hex_len - 1] == '\r' ||
+            hex[hex_len - 1] == ' ' || hex[hex_len - 1] == '\t')) {
+        hex_len--;
+    }
+    return hex_len;
+}
+
+static int
+rc_hex_byte(const char *hex, size_t i, unsigned char *out)
+{
+    int hi = rc_hex_nibble(hex[2 * i]);
+    int lo = rc_hex_nibble(hex[2 * i + 1]);
+
+    if ((hi < 0) || (lo < 0)) {
+        return -1;
+    }
+    *out = (unsigned char)((hi << 4) | lo);
+    return 0;
+}
+
+static int
+rc_hex_decode(const char *hex, size_t hex_len, unsigned char *out, size_t cap, size_t *out_len)
+{
+    hex_len = rc_hex_trim(hex, hex_len);
+
+    if ((hex_len % 2) != 0) {
+        return -1;
+    }
+    size_t n = hex_len / 2;
+
+    if (n > cap) {
+        return -1;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (rc_hex_byte(hex, i, &out[i])) {
+            return -1;
+        }
+    }
+    *out_len = n;
+    return 0;
+}
+
+static int
+rc_key_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out)
+{
+    char path[4096];
+    int n = snprintf(path, sizeof(path), "%s/%s", RESTCONF_JWT_FILE_KEY_DIR, iss);
+
+    if ((n < 0) || ((size_t)n >= sizeof(path))) {
+        return -1;
+    }
+    FILE *f = fopen(path, "rb");
+
+    if (!f) {
+        return -1;
+    }
+    /* hex of RC_KEY_MAX bytes, plus slack for a trailing newline */
+    size_t hex_cap = 2 * RC_KEY_MAX + 16;
+    char *hex = malloc(hex_cap + 1);
+
+    if (!hex) {
+        fclose(f);
+        return -1;
+    }
+    size_t rd = fread(hex, 1, hex_cap, f);
+
+    fclose(f);
+    hex[rd] = '\0';
+    if (rd >= hex_cap) {
+        free(hex);
+        return -1;
+    }
+    int rc = rc_hex_decode(hex, rd, buf, cap, len_out);
+
+    free(hex);
+    return rc;
+}
+
+#endif
 
 static int
 rc_ring_build(const unsigned char *buf, size_t len, jwk_set_t **ring_out, const jwk_item_t **item_out)
@@ -283,7 +393,7 @@ rc_select_key(const char *token, unsigned char *key, size_t cap, size_t *len_out
     if (rc_payload_iss(token, iss, sizeof(iss))) {
         return -1;
     }
-    return rc_keyring_read(iss, key, cap, len_out);
+    return rc_key_read(iss, key, cap, len_out);
 }
 
 static int

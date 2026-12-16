@@ -1,8 +1,8 @@
 # jwt-profile — Profil JWT & validation
 
-**Status:** active
+**Status:** archived
 **Created:** 2026-12-16
-**Archived:** —
+**Archived:** 2026-12-16
 
 ## Items
 

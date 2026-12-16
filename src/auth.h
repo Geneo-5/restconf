@@ -3,9 +3,10 @@
  *
  * Profile: doc/jwt-profile.md (decisions of 2026-12-16). Symmetric key in a
  * Linux keyring (root + one sub-keyring per issuer, selection by the unverified
- * "iss" claim, re-read on every validation). Claims "iss", "sub", "exp" are
- * required; identity = "sub". Any validation failure is a uniform 401 — no
- * detail is leaked to the caller.
+ * "iss" claim, re-read on every validation). Build-time option
+ * RESTCONF_JWT_KEYRING=OFF selects a test-only file backend (CI) — never for
+ * production. Claims "iss", "sub", "exp" are required; identity = "sub". Any
+ * validation failure is a uniform 401 — no detail is leaked to the caller.
  *
  * This layer is the only one that sees jwt_* / keyutils / json-c for tokens.
  */
