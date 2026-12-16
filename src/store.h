@@ -1,0 +1,76 @@
+/*
+ * store — sysrepo backend boundary (RFC 8527 / NMDA datastores).
+ *
+ * Profile: doc/roadmap/groups/02-sysrepo-8527.md (session-lifecycle). This
+ * layer owns every sr_* call and exposes no sysrepo or libyang type to the
+ * rest of the server: trees are opaque handles dereferenced only here, and
+ * the libyang context is an opaque pointer cast by the encode layer.
+ *
+ * Data handles hold a CONTEXT READ LOCK (sysrepo semantics) until released
+ * with rc_store_data_free() — never outlive the session that produced them.
+ */
+
+#ifndef RESTCONF_STORE_H
+#define RESTCONF_STORE_H
+
+/* sysrepo datastores, mirrored as an independent enum (never leak sr_datastore_t). */
+typedef enum {
+    RC_DS_STARTUP = 0,
+    RC_DS_RUNNING = 1,
+    RC_DS_CANDIDATE = 2,
+    RC_DS_OPERATIONAL = 3,
+    RC_DS_FACTORY_DEFAULT = 4
+} rc_store_ds_t;
+
+/* Opaque handles — owned by the store layer, dereferenced only in store.c. */
+typedef struct rc_store rc_store_t;
+typedef struct rc_store_session rc_store_session_t;
+typedef struct rc_store_data rc_store_data_t;
+
+/* Connect to the sysrepo datastore. Returns 0 on success, a sysrepo error
+ * code otherwise. */
+int rc_store_connect(rc_store_t **out);
+
+/* Disconnect and free. NULL-safe. */
+void rc_store_disconnect(rc_store_t *store);
+
+/* Start a session on the given datastore. Returns 0 on success, a sysrepo
+ * error code otherwise. */
+int rc_store_session_start(rc_store_t *store, rc_store_ds_t datastore, rc_store_session_t **out);
+
+/* Stop the session and free it. NULL-safe. */
+void rc_store_session_stop(rc_store_session_t *session);
+
+/* Retrieve a subtree whose root node matches the path. *out holds a CONTEXT
+ * READ LOCK until rc_store_data_free(). Returns 0 on success, a sysrepo error
+ * code otherwise (SR_ERR_NOT_FOUND included — the router maps it). */
+int rc_store_get_subtree(rc_store_session_t *session, const char *path, rc_store_data_t **out);
+
+/* Send an RPC/action. input is an opaque libyang tree (cast to struct lyd_node
+ * * in the encode layer) borrowed by sysrepo — ownership stays with the
+ * caller. *out holds a CONTEXT READ LOCK until rc_store_data_free(). Returns 0
+ * on success, a sysrepo error code otherwise. */
+int rc_store_rpc(rc_store_session_t *session, const void *input, rc_store_data_t **out);
+
+/* Provide a prepared edit tree to be applied later. edit is an opaque libyang
+ * tree borrowed by sysrepo — ownership stays with the caller. default_operation
+ * is "merge", "replace" or "none". Returns 0 on success, a sysrepo error code. */
+int rc_store_edit_batch(rc_store_session_t *session, const void *edit, const char *default_operation);
+
+/* Access the tree of a data handle — cast to struct lyd_node * in the encode
+ * layer. NULL if the handle is NULL. */
+const void *rc_store_data_tree(rc_store_data_t *data);
+
+/* Release a data handle (tree, context lock, structure). NULL-safe. */
+void rc_store_data_free(rc_store_data_t *data);
+
+/* Acquire the process libyang context shared with sysrepo — cast to
+ * const struct ly_ctx * in the encode layer. Release with
+ * rc_store_release_context(). NULL on failure. */
+const void *rc_store_acquire_context(rc_store_t *store);
+
+/* Release the libyang context acquired with rc_store_acquire_context().
+ * NULL-safe. */
+void rc_store_release_context(rc_store_t *store);
+
+#endif
