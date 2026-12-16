@@ -3,6 +3,8 @@ name: CI
 # Strategy: format -> build -> static analysis -> sanitizer build.
 # Tests arrive with the tests group (unit/integration/e2e/fuzz) — intentionally NOT
 # faked here; add a `tests` job when the suite exists.
+# Keyring is kernel-backed and unavailable in CI: every configure passes
+# -DRESTCONF_JWT_KEYRING=OFF (test-only file backend, doc/jwt-profile.md).
 on:
   push:
     branches: [main, inkling/h2c]
@@ -43,7 +45,8 @@ jobs:
       - name: Configure
         run: |
           PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
-            cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX
+            cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX \
+              -DRESTCONF_JWT_KEYRING=OFF
       - name: Build
         run: cmake --build $BUILD_DIR
       - name: Smoke test
@@ -72,7 +75,8 @@ jobs:
       - name: Configure
         run: |
           PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
-            cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX
+            cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX \
+              -DRESTCONF_JWT_KEYRING=OFF
       - name: cppcheck
         run: cmake --build $BUILD_DIR --target cppcheck
       - name: clang-tidy
@@ -101,6 +105,7 @@ jobs:
         run: |
           PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
             cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX \
-              -DRESTCONF_SANITIZE=ON -DRESTCONF_WERROR=OFF
+              -DRESTCONF_SANITIZE=ON -DRESTCONF_WERROR=OFF \
+              -DRESTCONF_JWT_KEYRING=OFF
       - name: Build (sanitizers)
         run: cmake --build $BUILD_DIR
