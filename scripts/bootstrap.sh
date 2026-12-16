@@ -61,18 +61,23 @@ cmake -G Ninja -B "$BUILD/sysrepo" -S "$SRC/sysrepo" \
   -DCMAKE_PREFIX_PATH="$PREFIX" \
   -DENABLE_EXAMPLES=OFF \
   -DENABLE_TESTS=OFF \
-  -DENABLE_SYSREPOCTL=OFF \
   -DENABLE_SYSREPOCFG=OFF \
   -DENABLE_SYSREPO_PLUGIND=OFF \
   -DENABLE_SYSREPO_NOTIFD=OFF \
   -DENABLE_DS_MONGO=OFF \
   -DENABLE_DS_REDIS=OFF \
-  -DREPO_SHM_SETUP=OFF \
+  -DREPO_SHM_SETUP=ON \
   -DNOTIFD_SETUP=OFF \
   -DINSTALL_SYSCTL_CONF=OFF \
   -DREPO_PATH="$PREFIX/sysrepo-repo" \
   -DSHM_DIR="$PREFIX/shm" \
 && cmake --build "$BUILD/sysrepo" \
 && cmake --install "$BUILD/sysrepo"
+
+log lizard (cyclomatic complexity gate)
+if [ ! -x "$ROOT/build-ext/lizard-venv/bin/lizard" ]; then
+  python3 -m venv "$ROOT/build-ext/lizard-venv"
+  "$ROOT/build-ext/lizard-venv/bin/pip" install --quiet lizard
+fi
 
 log ALL_DEPS_DONE

@@ -10,6 +10,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "Out-of-source build required: cmake -B build -S .")
 endif()
 
+include(GNUInstallDirs)
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_C_STANDARD 11)
@@ -25,6 +27,32 @@ option(RESTCONF_ANSSI_STRICT "Enable strict warning extras" ON)
 option(RESTCONF_SANITIZE "Build with ASan/UBSan (dev only)" OFF)
 option(RESTCONF_CPPCHECK "Add a cppcheck target" ON)
 option(RESTCONF_CLANG_TIDY "Add a clang-tidy target" ON)
+option(RESTCONF_SYSREPO_SETUP "Install required modules with their default configuration into sysrepo using a script" ON)
+
+# Deployment paths — integrator-facing, netopeer2-style. The binary goes to
+# CMAKE_INSTALL_SBINDIR (a network-facing daemon); YANG modules and shared
+# data go under CMAKE_INSTALL_DATADIR.
+set(RESTCONF_YANG_MODULE_DIR "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/yang/modules/restconf" CACHE STRING "Directory where the YANG modules are installed")
+set(RESTCONF_DATA_DIR "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/restconf" CACHE STRING "Directory with shared restconf data")
+set(RESTCONF_MODULES_PERMS "0644" CACHE STRING "File access permissions set for all the server modules")
+if(NOT RESTCONF_MODULES_OWNER)
+    execute_process(COMMAND id -un RESULT_VARIABLE RET
+    OUTPUT_VARIABLE RESTCONF_MODULES_OWNER OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_VARIABLE ERROR_STR OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(RET)
+        message(WARNING "Learning server module user failed (${ERROR_STR}), the current user will be used.")
+    endif()
+endif()
+set(RESTCONF_MODULES_OWNER "${RESTCONF_MODULES_OWNER}" CACHE STRING "System user that will become the owner of server modules, empty means the current user")
+if(NOT RESTCONF_MODULES_GROUP AND RESTCONF_MODULES_OWNER)
+    execute_process(COMMAND id -gn ${RESTCONF_MODULES_OWNER} RESULT_VARIABLE RET
+    OUTPUT_VARIABLE RESTCONF_MODULES_GROUP OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_VARIABLE ERROR_STR OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(RET)
+        message(WARNING "Learning server module group failed (${ERROR_STR}), the current user group will be used.")
+    endif()
+endif()
+set(RESTCONF_MODULES_GROUP "${RESTCONF_MODULES_GROUP}" CACHE STRING "System group that the server modules will belong to, empty means the current user group")
 
 include(cmake/ANSSI.cmake)
 
@@ -38,6 +66,23 @@ find_package(nghttp2 REQUIRED)
 find_package(LibJWT REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
+
+# sysrepo-shipped YANG modules (dependency modules installed by setup.sh).
+# Derived from the sysrepo prefix when not set explicitly.
+if(NOT SR_YANG_MODULE_DIR)
+    get_filename_component(_sysrepo_prefix "${Sysrepo_SYSREPOCTL_EXECUTABLE}/../.." ABSOLUTE)
+    set(SR_YANG_MODULE_DIR "${_sysrepo_prefix}/${CMAKE_INSTALL_DATADIR}/yang/modules/sysrepo" CACHE STRING "Directory with sysrepo-shipped YANG modules")
+endif()
+
+if(RESTCONF_SYSREPO_SETUP)
+    # sysrepoctl of the found sysrepo, unless set explicitly
+    if(NOT SYSREPOCTL_EXECUTABLE)
+        set(SYSREPOCTL_EXECUTABLE "${Sysrepo_SYSREPOCTL_EXECUTABLE}")
+    endif()
+    if(NOT EXISTS "${SYSREPOCTL_EXECUTABLE}")
+        message(FATAL_ERROR "Unable to find sysrepoctl \"${SYSREPOCTL_EXECUTABLE}\", set SYSREPOCTL_EXECUTABLE manually.")
+    endif()
+endif()
 
 add_executable(restconf src/main.c)
 target_compile_definitions(restconf PRIVATE RESTCONF_VERSION="${PROJECT_VERSION}")
@@ -53,7 +98,45 @@ target_link_libraries(restconf PRIVATE
     Threads::Threads
     PkgConfig::JSONC)
 
-install(TARGETS restconf RUNTIME DESTINATION bin)
+install(TARGETS restconf RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
+
+# YANG modules — only the ones missing from libyang/sysrepo (see yang/README.md).
+file(GLOB RESTCONF_YANG_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/yang/*.yang)
+install(FILES ${RESTCONF_YANG_FILES} DESTINATION ${RESTCONF_YANG_MODULE_DIR})
+
+# runtime scripts installed into the shared data directory, executed at install time
+# (bootstrap.sh stays a dev tool and is not installed)
+install(FILES ${CMAKE_SOURCE_DIR}/scripts/setup.sh
+    DESTINATION ${RESTCONF_DATA_DIR}/scripts
+    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ WORLD_READ)
+install(FILES ${CMAKE_SOURCE_DIR}/scripts/common.sh
+    DESTINATION ${RESTCONF_DATA_DIR}/scripts
+    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+
+if(RESTCONF_SYSREPO_SETUP)
+    install(CODE "
+        message(STATUS \"Installing missing sysrepo modules (setup.sh)...\")
+        set(ENV{RC_MODULE_DIR} \"${RESTCONF_YANG_MODULE_DIR}\")
+        set(ENV{RC_MODULE_PERMS} \"${RESTCONF_MODULES_PERMS}\")
+        set(ENV{RC_MODULE_OWNER} \"${RESTCONF_MODULES_OWNER}\")
+        set(ENV{RC_MODULE_GROUP} \"${RESTCONF_MODULES_GROUP}\")
+        set(ENV{SR_MODULE_DIR} \"${SR_YANG_MODULE_DIR}\")
+        set(ENV{SYSREPOCTL_EXECUTABLE} \"${SYSREPOCTL_EXECUTABLE}\")
+        execute_process(COMMAND \"\$ENV{DESTDIR}${RESTCONF_DATA_DIR}/scripts/setup.sh\"
+                RESULT_VARIABLE CMD_RES
+                OUTPUT_VARIABLE CMD_OUT
+                ERROR_VARIABLE CMD_ERR
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_STRIP_TRAILING_WHITESPACE)
+        if(NOT CMD_RES EQUAL 0)
+            string(REPLACE \"\\n\" \"\\n \" CMD_OUT_F \"\${CMD_OUT}\")
+            string(REPLACE \"\\n\" \"\\n \" CMD_ERR_F \"\${CMD_ERR}\")
+            message(FATAL_ERROR \" OUTPUT:\\n \${CMD_OUT_F}\\n ERROR:\\n \${CMD_ERR_F}\")
+        endif()
+    ")
+else()
+    message(WARNING "Server will refuse to start if the modules are not installed!")
+endif()
 
 # Static analysis — added only when the tools are present.
 if(RESTCONF_CPPCHECK)
@@ -78,6 +161,20 @@ if(RESTCONF_CLANG_TIDY)
     else()
         message(STATUS "clang-tidy not found — 'clang-tidy' target disabled")
     endif()
+endif()
+
+# Cyclomatic complexity gate — CCN <= 10, via lizard (bootstrap creates the venv).
+find_program(LIZARD_PROGRAM lizard)
+if(NOT LIZARD_PROGRAM AND EXISTS "${CMAKE_SOURCE_DIR}/build-ext/lizard-venv/bin/lizard")
+    set(LIZARD_PROGRAM "${CMAKE_SOURCE_DIR}/build-ext/lizard-venv/bin/lizard")
+endif()
+if(LIZARD_PROGRAM)
+    add_custom_target(complexity
+        COMMAND ${LIZARD_PROGRAM} -C 10 -i 0 ${CMAKE_SOURCE_DIR}/src
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        COMMENT "Checking cyclomatic complexity (CCN <= 10) with lizard")
+else()
+    message(STATUS "lizard not found — 'complexity' target disabled (run scripts/bootstrap.sh)")
 endif()
 
 # Kernel-style formatting — added only when uncrustify is present.

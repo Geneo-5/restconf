@@ -1,21 +1,21 @@
 # Roadmap — format et règles
 
-La roadmap est découpée en **groupes** (`groups/NN-nom.md`). Chaque groupe contient des **points** numérotés `RM-NN.M`. Un groupe terminé est **archivé** (déplacé dans `archive/`) pour que les fichiers actifs restent petits.
+La roadmap est découpée en **groupes** (`groups/NN-slug.md`). Le numéro `NN` est la **position dans la backlog** : il change à tout moment (réordonnancement = renommage du fichier + mise à jour de l'index) et **disparaît à l'archivage** (les fichiers archivés n'ont pas de numéro). Il **ne doit jamais apparaître dans les références** — commits, exports, AGENTS.md, Q&A, docs. Les points sont identifiés par des **slugs stables** (premier mot du titre `### slug — Titre`) qui ne changent jamais.
 
 ## Structure
 
 ```
 doc/roadmap/
 ├── README.md          ← ce fichier (format + index)
-├── groups/            ← groupes actifs
-│   └── NN-nom.md
-└── archive/           ← groupes terminés (lecture seule)
+├── groups/            ← groupes actifs, nom = position + slug (NN-slug.md)
+│   └── NN-slug.md
+└── archive/           ← groupes terminés, SANS numéro (lecture seule)
 ```
 
 ## Format d'un groupe
 
 ```markdown
-# RM-NN — Titre du groupe
+# slug — Titre du groupe
 
 **Status:** active | archived
 **Created:** YYYY-MM-DD
@@ -23,7 +23,7 @@ doc/roadmap/
 
 ## Items
 
-### RM-NN.M — Titre du point
+### slug — Titre du point
 **Status:** todo | in_progress | blocked | done
 **Complexity:** simple | complex | ambiguous
 **Export:** oui | non
@@ -47,21 +47,22 @@ Prompt auto-contenu pour un autre agent (contexte + question + ce qu'on attend e
 
 ## Règles
 
-1. **Découpage** : un groupe ne doit pas grossir indéfiniment — si un groupe dépasse ~10 points ou mélange des sujets, le scinder en deux (nouveau `NN`, points déplacés, index mis à jour).
-2. **Archive** : quand tous les points d'un groupe sont `done` (ou explicitement `wontfix`), passer `Status: archived`, renseigner `Archived:`, déplacer le fichier dans `archive/`, mettre à jour l'index ci-dessous. Ne jamais supprimer un groupe archivé.
+1. **Découpage** : un groupe ne doit pas grossir indéfiniment — si un groupe dépasse ~10 points ou mélange des sujets, le scinder en deux (nouveaux slugs, points déplacés, index mis à jour).
+2. **Archivage** : quand tous les points d'un groupe sont `done` (ou explicitement `wontfix`), passer `Status: archived`, renseigner `Archived:`, déplacer le fichier dans `archive/` **sans le numéro**, mettre à jour l'index ci-dessous. Ne jamais supprimer un groupe archivé.
 3. **Blocage** : un point `ambiguous` ou `complex` qu'on ne maîtrise pas ne s'attaque pas seul — on exporte (bloc `export`), on attend la réponse, on la consigne dans **Q&A**, puis on attaque.
-4. **Index** : l'index ci-dessous est la seule vue globale ; il se met à jour à chaque création, archivage ou scindement de groupe.
+4. **Réordonnancement** : changer la position d'un groupe = renommer `groups/NN-slug.md` en `groups/MM-slug.md` + mettre à jour l'index. Le numéro n'apparaît nulle part ailleurs — ni dans les points, ni dans les références, ni dans les commits.
+5. **Index** : l'index ci-dessous est la seule vue globale ; il se met à jour à chaque création, réordonnancement, scindement ou archivage de groupe.
 
 ## Index
 
-Groupes archivés : RM-01 (Squelette & build, archivé le 2026-12-16).
+Groupes archivés : `skeleton-build` (archivé le 2026-12-16).
 
-| Groupe | Sujet | Statut | Points |
-|---|---|---|---|
-| RM-02 | Profil JWT & validation | active | bloqué (décision utilisateur) |
-| RM-03 | RFC 8040 cœur | active | todo |
-| RM-04 | sysrepo & RFC 8527 | active | todo |
-| RM-05 | NACM & JWT→utilisateur | active | bloqué (décision utilisateur) |
-| RM-06 | ANSSI traceability & déploiement | active | todo |
-| RM-07 | Stratégie de tests | active | todo |
-| RM-08 | Abstractions & CI | active | 1/3 done |
+| Position | Groupe | Sujet | Statut | Points |
+|---|---|---|---|---|
+| 01 | jwt-profile | Profil JWT & validation | active | define-profile (bloqué), implement-validation |
+| 02 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (bloqué), apply-in-flux, filtered-reads, filtered-notifications |
+| 03 | rfc8040-core | RFC 8040 cœur | active | listener-h2c, root-discovery, media-types-encoding, methods-routing, status-caching, structured-errors, read-query-params, monitoring, notifications |
+| 04 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle, datastores-8527, with-defaults-operational, with-origin, libyang-context, errors-atomicity |
+| 05 | abstractions-ci | Abstractions & CI | active | couches, thread-model, ci-github (done), ebios-review |
+| 06 | tests | Stratégie de tests | active | unit-tests, integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
+| 07 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (export), install-packaging, reverse-proxy |

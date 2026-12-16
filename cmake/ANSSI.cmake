@@ -4,7 +4,7 @@
 # Traceability note: flags below implement the widely documented intent of
 # the ANSSI guidance (warnings, stack protection, RELRO/NOW, PIE, CET,
 # FORTIFY, noexecstack) rather than quoting numbered clauses. A clause-level
-# audit against the current ANSSI document is a roadmap item (RM-05) — do not
+# audit against the current ANSSI document is a roadmap item (ansi-audit) — do not
 # cite clause numbers until that audit is done.
 
 include(CheckCCompilerFlag)

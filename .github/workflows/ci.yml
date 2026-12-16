@@ -1,7 +1,7 @@
 name: CI
 
 # Strategy: format -> build -> static analysis -> sanitizer build.
-# Tests arrive with RM-07 (unit/integration/e2e/fuzz) — intentionally NOT
+# Tests arrive with the tests group (unit/integration/e2e/fuzz) — intentionally NOT
 # faked here; add a `tests` job when the suite exists.
 on:
   push:
@@ -59,11 +59,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
             libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev \
-            cppcheck clang-tidy
+            cppcheck clang-tidy python3-venv
       - name: Cache bootstrapped dependencies
         uses: actions/cache@v4
         with:
-          path: build-ext/install
+          path: |
+            build-ext/install
+            build-ext/lizard-venv
           key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}
       - name: Bootstrap dependencies
         run: scripts/bootstrap.sh
@@ -75,6 +77,8 @@ jobs:
         run: cmake --build $BUILD_DIR --target cppcheck
       - name: clang-tidy
         run: cmake --build $BUILD_DIR --target clang-tidy
+      - name: Complexity (CCN <= 10)
+        run: cmake --build $BUILD_DIR --target complexity
 
   sanitize:
     name: Build (ASan/UBSan)

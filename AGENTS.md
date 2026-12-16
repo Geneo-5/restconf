@@ -8,28 +8,60 @@ Serveur **RESTCONF** en C (RFC 8040 + RFC 8527) qui parle **h2c** (HTTP/2 cleart
 
 ```
 src/            code du serveur (à croître)
+yang/           modules YANG absents de libyang/sysrepo (provenance dans yang/README.md)
+scripts/        bootstrap.sh (dev) + setup.sh/common.sh (runtime, installés)
 cmake/          modules de build (ANSSI.cmake = durcissement)
-doc/            dependencies.md, roadmap/
-build-ext/      dépendances bootstrapées (gitignoré — JAMAIS committer)
+doc/            dependencies.md, abstractions.md, roadmap/
+build-ext/      dépendances bootstrapées + venv lizard (gitignoré — JAMAIS committer)
 build/          build out-of-source (gitignoré)
 ```
 
 ## Build
 
-Préfixe de dev (pas de droits root sur la cible) :
+Préfixe de dev (pas de droits root sur la cible) — changer de préfixe = nouveau build dir (les chemins sont en cache) :
 
 ```sh
-scripts/bootstrap.sh   # dépendances → build-ext/install (si absentes)
+scripts/bootstrap.sh   # dépendances + venv lizard → build-ext/install (si absentes)
 PKG_CONFIG_PATH=build-ext/install/lib/pkgconfig \
-  cmake -B build -S . -DCMAKE_PREFIX_PATH=build-ext/install
+  cmake -B build -S . -DCMAKE_PREFIX_PATH=build-ext/install -DCMAKE_INSTALL_PREFIX=build-ext/install
 cmake --build build
 ```
 
-Cibles utiles : `format` / `format-check` (uncrustify, kernel-style), `cppcheck`, `clang-tidy`. Sanitizers : `-DRESTCONF_SANITIZE=ON` (dev uniquement). Werror : `-DRESTCONF_WERROR=OFF` pour relâcher.
+Cibles utiles : `format` / `format-check` (uncrustify, kernel-style), `cppcheck`, `clang-tidy`, `complexity` (lizard, **CCN ≤ 10**). Sanitizers : `-DRESTCONF_SANITIZE=ON` (dev uniquement). Werror : `-DRESTCONF_WERROR=OFF` pour relâcher.
+
+Installation (binaire → `${CMAKE_INSTALL_SBINDIR}`, modules YANG → `RESTCONF_YANG_MODULE_DIR`, scripts → `RESTCONF_DATA_DIR/scripts`, puis `setup.sh` installe les modules dans sysrepo via `sysrepoctl`) :
+
+```sh
+cmake --install build   # préfixe défini à la configure ; voir « Chemins de déploiement » ci-dessous
+```
+
+## Chemins de déploiement (options CMake)
+
+Style netopeer2 — l'intégrateur final choisit où chaque chose va :
+
+| Option | Défaut | Rôle |
+|---|---|---|
+| `CMAKE_INSTALL_PREFIX` | `/usr/local` | préfixe racine |
+| `CMAKE_INSTALL_SBINDIR` | `sbindir` | binaire du serveur (démon réseau) |
+| `RESTCONF_YANG_MODULE_DIR` | `<prefix>/share/yang/modules/restconf` | modules YANG installés |
+| `RESTCONF_DATA_DIR` | `<prefix>/share/restconf` | données partagées (scripts) |
+| `RESTCONF_MODULES_PERMS` | `0644` | perms des modules installés |
+| `RESTCONF_MODULES_OWNER` / `_GROUP` | auto (`id -un` / `id -gn`) | propriétaire des modules |
+| `SR_YANG_MODULE_DIR` | dérivé du préfixe sysrepo | modules sysrepo installés par setup.sh |
+| `RESTCONF_SYSREPO_SETUP` | `ON` | exécuter setup.sh à l'install |
 
 ## CI
 
-`.github/workflows/ci.yml` : format → build → static → sanitize ; cache du bootstrap. Tests volontairement absents tant que RM-07 n'est pas implémenté.
+`.github/workflows/ci.yml` : format → build → static → sanitize ; cache du bootstrap. Tests volontairement absents tant que le groupe tests n'est pas implémenté.
+
+## Modèle de threads
+
+**Maximum 2 threads, jamais plus** — pas de pool, pas de threads ad hoc :
+
+- **Thread 1** : boucle du serveur h2c (acceptation, sessions nghttp2, dispatch, validation JWT, application NACM, réponses).
+- **Thread 2** : souscription sysrepo aux modules `ietf-restconf@2017-01-26`, `ietf-restconf-subscribed-notifications@2019-11-17`, `ietf-restconf-monitoring@2017-01-26` — alimente le chemin de notifications.
+
+Communication : file bornée en mémoire ; ni l'un ni l'autre ne bloque sur l'autre. Tout ajout de thread nécessite une décision explicite du propriétaire du projet.
 
 ## Abstractions
 
@@ -38,17 +70,18 @@ Couches dans `doc/abstractions.md` ( cadre EBIOS ) : `http`/`auth`/`encode`/`nac
 ## Conventions
 
 - **Formatage** : style kernel Linux via `.uncrustify.cfg` — lancer `cmake --build build --target format` avant de committer. Ne pas introduire clang-format.
+- **Complexité cyclomatique** : **CCN ≤ 10** imposé dès maintenant — cible `complexity` (lizard) en gate ; ne pas contourner en gonflant les fonctions.
 - **Build** : out-of-source uniquement ; Release par défaut ; C11 ; pas d'extensions.
 - **Pas de TLS dans le processus** — le proxy termine le HTTPS. Ne jamais ajouter de certificats/clés au serveur.
-- **Dépendances** : construites par `build-ext/bootstrap.sh` dans `build-ext/install` ( chemins bakés vers `build-ext/install/{sysrepo-repo,shm}` ). En déploiement, installation propre requise (RM-06). Ne jamais committer `build-ext/` ou `build/`.
+- **Dépendances** : construites par `scripts/bootstrap.sh` dans `build-ext/install` ( chemins bakés vers `build-ext/install/{sysrepo-repo,shm}` ). En déploiement, installation propre requise (point install-packaging). Ne jamais committer `build-ext/` ou `build/`.
 - **json-c imposé par ffrouting** — ne pas introduire jansson ni autre parser JSON.
-- **Profil JWT volontairement indéfini** — ne pas le deviner ; poser la question (RM-02). Même chose pour le mapping JWT→utilisateur NACM (RM-05) et l'audit ANSSI clause-par-clause (RM-06) : utiliser les blocs `export` des fichiers de la roadmap plutôt que d'inventer.
-- **Pas de numérotation de clauses ANSSI** tant que l'audit RM-06.1 n'est pas fait.
+- **Profil JWT volontairement indéfini** — ne pas le deviner ; poser la question (point define-profile). Même chose pour le mapping JWT→utilisateur NACM (point map-identity) et l'audit ANSSI clause-par-clause (point ansi-audit) : utiliser les blocs `export` des fichiers de la roadmap plutôt que d'inventer.
+- **Pas de numérotation de clauses ANSSI** tant que l'audit ansi-audit n'est pas fait.
 
 ## Roadmap
 
-`doc/roadmap/README.md` documente le format (groupes, points `RM-NN.M`, blocs `export` pour déléguer à un autre modèle, archivage des groupes finis). Consulter l'index avant de commencer un chantier ; mettre à jour statuts et Q&A au fil de l'eau.
+`doc/roadmap/README.md` documente le format (groupes `groups/NN-slug.md` où `NN` est la position vivante de la backlog et disparaît à l'archivage ; points identifiés par slugs stables ; blocs `export` pour déléguer à un autre modèle ; archivage des groupes finis). Le numéro ne doit JAMAIS apparaître dans les références — utiliser les slugs. Consulter l'index avant de commencer un chantier ; mettre à jour statuts et Q&A au fil de l'eau.
 
 ## Tests
 
-Stratégie (décision propriétaire, 2026-12-16) : **multiplier les stratégies** — unitaires (cmocka), intégration (serveur h2c réel contre le repo sysrepo de dev), e2e scripté en gate, fuzzing sur la sérialisation/désérialisation (libFuzzer via clang), sanitizers (`-DRESTCONF_SANITIZE=ON`) en gate. Voir RM-07 dans `doc/roadmap/`. Ne pas prétendre à une couverture qui n'existe pas.
+Stratégie (décision propriétaire, 2026-12-16) : **multiplier les stratégies** — unitaires (cmocka), intégration (serveur h2c réel contre le repo sysrepo de dev), e2e scripté en gate, fuzzing sur la sérialisation/désérialisation (libFuzzer via clang), sanitizers (`-DRESTCONF_SANITIZE=ON`) en gate. Voir le groupe tests dans `doc/roadmap/`. Ne pas prétendre à une couverture qui n'existe pas.

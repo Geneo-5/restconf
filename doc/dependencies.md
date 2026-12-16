@@ -2,7 +2,7 @@
 
 Deux catégories : **dépenses** (runtime, requises pour construire et faire tourner le serveur) et **dépenses de dev** (outillage de développement, absentes en production).
 
-Les dépendances runtime sont construites par le bootstrap (`build-ext/bootstrap.sh`) dans un préfixe de développement (`build-ext/install`) car la cible n'a pas de droits root. En déploiement, elles doivent être installées proprement (voir RM-05 dans `doc/roadmap/`).
+Les dépendances runtime sont construites par le bootstrap (`scripts/bootstrap.sh`) dans un préfixe de développement (`build-ext/install`) car la cible n'a pas de droits root. En déploiement, elles doivent être installées proprement (voir le point install-packaging dans `doc/roadmap/`).
 
 ## Dépenses (runtime)
 
@@ -35,6 +35,7 @@ Notes :
 | cppcheck | 2.22.0 | Analyse statique (cible `cppcheck`) |
 | clang-tidy | 21.1.8 (LLVM) | Analyse statique (cible `clang-tidy`) |
 | uncrustify | 0.78.1 | Formatage kernel-style (cibles `format` / `format-check`) |
+| lizard | 1.26.1 | Complexité cyclomatique (cible `complexity`, **CCN ≤ 10**) — venv dans `build-ext/lizard-venv`, créé par le bootstrap |
 | git | — | Bootstrap (clones épinglés) |
 | tar / build-essential | — | Bootstrap |
 
@@ -42,10 +43,14 @@ Notes :
 
 La mise en page suit le style du kernel Linux via `.uncrustify.cfg` (dérivé de celui de sysrepo v5.5.2, 3615 lignes, GPL-2.0-or-later — voir en-tête du fichier pour la provenance). Invoquer via `cmake --build build --target format` (réécrit en place) ou `format-check` (vérifie, pour la CI).
 
+## Complexité cyclomatique
+
+**CCN ≤ 10 imposé dès maintenant.** La cible `complexity` (lizard, `-C 10 -i 0`) analyse `src/` et échoue si une fonction dépasse le seuil. Le venv est créé par le bootstrap dans `build-ext/lizard-venv` (gitignoré) ; ne pas installer lizard globalement.
+
 ## Bootstrap
 
 ```sh
-scripts/bootstrap.sh     # clones épinglés → libyang → nghttp2 → libjwt → sysrepo, préfixe build-ext/install
+scripts/bootstrap.sh     # clones épinglés → libyang → nghttp2 → libjwt → sysrepo → venv lizard, préfixe build-ext/install
 ```
 
 Le bootstrap vit dans `scripts/bootstrap.sh` (versionné) et construit dans `build-ext/` (gitignoré). Il clone les dépendances épinglées si absentes et est idempotent. Ne jamais committer `build-ext/` ni `build/`.

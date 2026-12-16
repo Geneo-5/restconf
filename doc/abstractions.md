@@ -30,7 +30,7 @@ Interface minimale : écoute sur un socket h2c, livraison d'une requête (métho
 
 ### auth — libjwt
 
-Interface minimale : `auth_validate(token, &identity)` → `identity { subject, claims… }` ou erreur typée (401/403). Le reste du code ne voit **jamais** `jwt_*`. Remplaçable par une autre lib JWT ou une vérification maison (OpenSSL directement) sans toucher à NACM. Risque résiduel : le profil JWT (RM-02) reste externe — l'abstraction ne résout pas la décision, elle la isole.
+Interface minimale : `auth_validate(token, &identity)` → `identity { subject, claims… }` ou erreur typée (401/403). Le reste du code ne voit **jamais** `jwt_*`. Remplaçable par une autre lib JWT ou une vérification maison (OpenSSL directement) sans toucher à NACM. Risque résiduel : le profil JWT (define-profile) reste externe — l'abstraction ne résout pas la décision, elle la isole.
 
 ### encode — libyang (PAS de couche par format)
 
@@ -43,7 +43,7 @@ Aucune duplication JSON/XML nulle part ailleurs dans le code. Le format vient du
 
 ### nacm — sysrepo
 
-Interface minimale : `nacm_apply(session, identity)` câble `sr_nacm_init` / `sr_nacm_set_user` / `sr_nacm_check_operation` / `sr_nacm_filter_data_read`. Le reste du code ne voit **jamais** `sr_nacm_*`. Le mapping identité→utilisateur reste bloqué par RM-02/RM-05 — l'abstraction isole ce point sans le résoudre.
+Interface minimale : `nacm_apply(session, identity)` câble `sr_nacm_init` / `sr_nacm_set_user` / `sr_nacm_check_operation` / `sr_nacm_filter_data_read`. Le reste du code ne voit **jamais** `sr_nacm_*`. Le mapping identité→utilisateur reste bloqué par define-profile/map-identity — l'abstraction isole ce point sans le résoudre.
 
 ### store — sysrepo
 
@@ -66,5 +66,5 @@ Dispatch méthode × URI → handler, statuts, en-têtes, corps d'erreur structu
 ## Ce qui n'est PAS isolé
 
 - **json-c** : imposé par ffrouting — ne pas contourner, ne pas remplacer.
-- **Le profil JWT** et le **mapping JWT→utilisateur NACM** : décisions métier, pas des dépendances — isolés mais non résolus (RM-02, RM-05).
+- **Le profil JWT** et le **mapping JWT→utilisateur NACM** : décisions métier, pas des dépendances — isolés mais non résolus (define-profile, map-identity).
 - **sysrepo lui-même** : c'est le backend ; l'abstraction confine mais ne supprime pas la dépendance. Remplacement = chantier majeur, à documenter si jamais engagé.
