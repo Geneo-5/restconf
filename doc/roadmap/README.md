@@ -59,6 +59,7 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16).
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
+| 00 | ci-keyring-option | CI : keyring optionnel + mock | active | keyring-option (export) |
 | 01 | jwt-profile | Profil JWT & validation | active | define-profile (done), implement-validation (done) |
 | 02 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux, filtered-reads, filtered-notifications |
 | 03 | rfc8040-core | RFC 8040 cœur | active | listener-h2c, root-discovery, media-types-encoding, methods-routing, status-caching, structured-errors, read-query-params, monitoring, notifications |
