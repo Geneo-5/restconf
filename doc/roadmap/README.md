@@ -65,4 +65,4 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16).
 | 04 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle, datastores-8527, with-defaults-operational, with-origin, libyang-context, errors-atomicity |
 | 05 | abstractions-ci | Abstractions & CI | active | couches, thread-model, ci-github (done), ebios-review |
 | 06 | tests | Stratégie de tests | active | unit-tests, integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
-| 07 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (export), install-packaging, reverse-proxy |
+| 07 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |

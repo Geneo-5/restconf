@@ -12,6 +12,11 @@ endif()
 
 include(GNUInstallDirs)
 
+# RECO 3 / RÈGLE 4 (ANSSI-PA-073 v1.2): connaître et documenter le compilateur.
+execute_process(COMMAND ${CMAKE_C_COMPILER} --version
+    OUTPUT_VARIABLE _compiler_version OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+message(STATUS "restconf: C compiler: ${CMAKE_C_COMPILER} (${_compiler_version}), standard: C${CMAKE_C_STANDARD}, build type: ${CMAKE_BUILD_TYPE}")
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_C_STANDARD 11)

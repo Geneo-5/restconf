@@ -7,7 +7,7 @@
 ## Items
 
 ### ansi-audit — Audit clause-par-clause ANSSI
-**Status:** todo
+**Status:** done
 **Complexity:** ambiguous
 **Export:** oui
 
@@ -27,29 +27,28 @@ Question : (1) lister les exigences du document ANSSI en vigueur pertinentes pou
 Livrable attendu : tableau exigence ANSSI ↔ mécanisme ↔ statut (couvert / partiel / manquant) + liste des ajouts recommandés. Ne cite QUE des clauses que tu peux vérifier dans le document ; sinon marque « à vérifier ».
 ```
 
-**Progress (2026-12-16):** Audit amorcé mais **bloqué par l'environnement** : le document ANSSI en vigueur n'est pas récupérable depuis cet environnement (ssi.gouv.fr renvoie du vide / 404 sur les PDF, anssi.fr timeout) — aucune clause numérotée ne peut être vérifiée ni citée. Inventaire des flags de `cmake/ANSSI.cmake` (vérifiable dans le dépôt) tracé ci-dessous, chacun marqué « pratique de durcissement — clause à vérifier » :
+**Progress (2026-12-16):** Audit **terminé** — document consulté : Guide ANSSI « Règles de programmation pour le développement sécurisé de logiciels en langage C », **ANSSI-PA-073, v1.2, 21/07/2020** (fourni par le propriétaire ; 176 p., extrait via pdftotext). Trace clause-par-clause consignée dans `cmake/ANSSI.cmake` (bloc de traceability en tête) et ci-dessous.
 
-| Flag / mécanisme | Intention | Statut |
+| Exigence (clause v1.2) | Mécanisme | Statut |
 |---|---|---|
-| `-Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wformat-security` | Warnings de base | couvert (pratique — clause à vérifier) |
-| `-Wconversion -Wduplicated-cond -Wduplicated-branches -Wlogical-op -Wnull-dereference -Wuseless-cast -Wundef` (sondé, strict) | Warnings stricts | couvert (pratique — clause à vérifier) |
-| `_FORTIFY_SOURCE=2` (optimisé uniquement) | Vérification à l'exécution des copies | couvert (pratique — clause à vérifier) |
-| `-fstack-protector-strong` | Protection pile | couvert (pratique — clause à vérifier) |
-| `-fPIE` / `-pie` | Exécutable position-indépendant | couvert (pratique — clause à vérifier) |
-| `-fcf-protection=full` | Contrôle de flux (CET) | couvert (pratique — clause à vérifier) |
-| `-fstack-clash-protection` | Protection clash de pile | couvert (pratique — clause à vérifier) |
-| `-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack` | Liage durci | couvert (pratique — clause à vérifier) |
-| `-Werror` (optionnel) | Build strict | couvert (pratique — clause à vérifier) |
-| ASan/UBSan (dev uniquement) | Tests | couvert (pratique — clause à vérifier) |
-
-Points **manquants à vérifier** (non confirmés, à trancher une fois le document lu) : vérification d'identité/intégrité des dépendances, durcissement du chargement (NX déjà via noexecstack ; RELRO/NOW déjà là), politique de logs/erreurs, gestion des privilèges (pas de setuid attendu — à confirmer). **Forme du commentaire de traceability** à coller dans `cmake/ANSSI.cmake` une fois la trace faite : bloc en tête du fichier listant, par flag, la clause citée + la version du document consultée ; tant que la trace n'est pas faite, le commentaire actuel (intention documentée, aucune clause citée) reste en place et ne doit PAS être élargi.
+| RECO 3 — connaître/documenter les options | Message de configure ( compilateur + version + standard + build type ) | couvert |
+| RÈGLE 4 — options définies précisément | C11 (`CMAKE_C_STANDARD 11`, extensions OFF), Release par défaut + NDEBUG, `-Werror`, symboles RESTCONF_* | couvert |
+| RÈGLE 5 — options de durcissement obligatoires | `-fPIE`/`-pie`, `-fstack-protector-strong` (pile), `_FORTIFY_SOURCE=2` (tas, optimisé), `-Wl,-z,relro -Wl,-z,now` (chargement) ; ASLR = noyau (aucune option) | couvert |
+| RÈGLE 7 — compiler sans erreur ni avertissement, options exigeantes | `-Wall -Wextra -Wpedantic` + strict sondé (`-Wconversion -Wduplicated-cond -Wduplicated-branches -Wlogical-op -Wnull-dereference -Wuseless-cast -Wundef -Wwrite-strings`) ; `-Werror` | couvert |
+| RECO 8 — options les plus exigeantes ; justification si écart | `-Weverything` écarté (annexe B.1.2 : non systématique) — justification consignée | couvert |
+| RÈGLE 9 — production compilée en release | Défaut CMake Release (forcé si non précisé) | couvert |
+| Annexe B.2 — durcissement gras | `-Wformat=2` ✓, `-Wformat-security` ✓, `-Wwrite-strings` **ajouté** (manquant avant audit), `-Wstack-protector` → `-fstack-protector-strong` (plus fort) | couvert |
+| Annexe B.1 — base | `-Wall -Wextra -pedantic` ✓ (`-std=c11` au lieu de c99/c90 — standard précisé, conforme à la règle 2) | couvert |
+| RECO 174 — complexité cyclomatique limitée | lizard ≤ 10 (cible `complexity`, gate) — AvgCCN 5.5 aujourd'hui | couvert |
+| RECO 175 — fonction = un traitement, longueur raisonnable | AvgNLOC ~18 ; découpage auth.c ( CCN ≤ 10 ) | couvert |
+| Flags non cités par le guide ( conservés, justifiés ) | `-fcf-protection=full` (CET), `-fstack-clash-protection`, `-Wl,-z,noexecstack`, `-Wshadow`, `-Wformat=2` ( gras ✓ cité) | couvert (justifié) |
+| Points non vérifiables statiquement | Identité/intégrité des dépendances ( build-ext non signé — à trancher à l'installation ) ; politique de logs/erreurs ; gestion des privilèges ( pas de setuid attendu ) | **ouvert** ( installation ) |
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-16 | Propriétaire | Quand tracer l'audit ANSSI ? | **Maintenant** (pas seulement quand le cœur compile stablement) |
-| 2026-12-16 | Agent | Document ANSSI récupérable ? | **Non** depuis cet environnement (ssi.gouv.fr vide/404, anssi.fr timeout) — trace clause-par-clause bloquée ; inventaire des flags consigné ci-dessus avec statut « clause à vérifier » |
 
 ### install-packaging — Installation & packaging
 **Status:** todo

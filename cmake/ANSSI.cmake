@@ -1,11 +1,21 @@
-# Hardening and warning flags for restconf, aligned with the ANSSI
-# secure-C development recommendations.
+# Hardening and warning flags for restconf, aligned with the ANSSI secure-C
+# development recommendations (Guide ANSSI « Règles de programmation pour le
+# développement sécurisé de logiciels en langage C », ANSSI-PA-073, v1.2, 21/07/2020).
 #
-# Traceability note: flags below implement the widely documented intent of
-# the ANSSI guidance (warnings, stack protection, RELRO/NOW, PIE, CET,
-# FORTIFY, noexecstack) rather than quoting numbered clauses. A clause-level
-# audit against the current ANSSI document is a roadmap item (ansi-audit) — do not
-# cite clause numbers until that audit is done.
+# Traceability (clauses verified against the v1.2 document, Annexe B for flags):
+#   RECO 3  — connaître/documenter les options (message de configure ci-dessous)
+#   RÈGLE 4 — options définies précisément (standard C11, Release par défaut, NDEBUG, -Werror)
+#   RÈGLE 5 — options de durcissement obligatoires (relocalisable, ASLR, pile, tas, chargement)
+#   RÈGLE 7 — compiler sans erreur ni avertissement, options exigeantes (-Wall -Wextra -Wpedantic + strict sondé)
+#   RECO 8  — options les plus exigeantes ; -Weverything écarté (annexe B.1.2 : non systématique)
+#   RÈGLE 9 — production compilée en mode release (défaut CMake)
+#   RECO 174 — complexité cyclomatique limitée (lizard ≤ 10, gate `complexity`)
+#   RECO 175 — fonction = un traitement, longueur raisonnable (AvgNLOC ~18)
+# Flags (Annexe B.1/B.2) : base -Wall -Wextra -pedantic ; durcissement gras —
+# -Wformat=2, -Wformat-security, -Wwrite-strings, -Wstack-protector (nous : -fstack-protector-strong, plus fort) ;
+# durcissement — -pie/-fPIE, -D_FORTIFY_SOURCE=2, -Wl,-z,relro -Wl,-z,now.
+# Flags non cités par le guide ( CET, stack-clash, noexecstack, strict sondé ) :
+# pratiques de durcissement courantes, conservées et justifiées ci-dessous.
 
 include(CheckCCompilerFlag)
 
@@ -38,7 +48,8 @@ function(restconf_apply_ansi target)
                 -Wlogical-op
                 -Wnull-dereference
                 -Wuseless-cast
-                -Wundef)
+                -Wundef
+                -Wwrite-strings)
             string(MAKE_C_IDENTIFIER "RESTCONF_HAS_${flag}" flag_var)
             check_c_compiler_flag(${flag} ${flag_var})
             if(${flag_var})
