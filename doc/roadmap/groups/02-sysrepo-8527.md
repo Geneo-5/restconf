@@ -9,7 +9,7 @@ Attentes issues de RFC 8527 ( extensions RESTCONF pour NMDA, RFC 8342 ) et de l'
 ## Items
 
 ### session-lifecycle — Cycle de vie session
-**Status:** todo
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
