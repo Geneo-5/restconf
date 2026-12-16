@@ -116,7 +116,7 @@ if(RESTCONF_SYSREPO_SETUP)
     endif()
 endif()
 
-add_executable(restconf src/main.c src/auth.c)
+add_executable(restconf src/main.c src/auth.c src/nacm.c)
 target_compile_definitions(restconf PRIVATE
     RESTCONF_VERSION="${PROJECT_VERSION}"
     RESTCONF_JWT_ALG="${RESTCONF_JWT_ALG}"
