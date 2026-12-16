@@ -1,0 +1,50 @@
+/*
+ * encode — UN chemin d'encodage YANG ↔ JSON/XML (libyang uniquement).
+ *
+ * Profile: doc/abstractions.md (encode — libyang). No JSON/XML code is written
+ * by hand anywhere else: sortie via lyd_print_mem, entrée via
+ * lyd_parse_data_mem_len. Trees are opaque handles dereferenced only here.
+ *
+ * Media types: application/yang-data+json and application/yang-data+xml
+ * (RFC 8040 §3.2, §5.2). Selection: input from Content-Type (415 if
+ * unsupported), output from Accept (406 if nothing acceptable, server
+ * preference — JSON — if absent).
+ */
+
+#ifndef RESTCONF_ENCODE_H
+#define RESTCONF_ENCODE_H
+
+#include <stddef.h>
+
+typedef enum {
+    RC_ENCODE_JSON = 0,
+    RC_ENCODE_XML = 1
+} rc_encode_format_t;
+
+/* Media type string for a format — for Content-Type / Accept headers. */
+const char *rc_encode_media_type(rc_encode_format_t fmt);
+
+/* Input selection from a Content-Type value. Returns 0 on success with
+ * *fmt, -1 if the media type is not application/yang-data+{json,xml}
+ * (router → 415). */
+int rc_encode_select_input(const char *content_type, rc_encode_format_t *fmt);
+
+/* Output selection from an Accept value. Returns 0 on success with *fmt,
+ * -1 if nothing acceptable (router → 406). A NULL/empty Accept selects the
+ * server preference (JSON). */
+int rc_encode_select_output(const char *accept, rc_encode_format_t *fmt);
+
+/* Serialize an opaque libyang tree (cast to struct lyd_node * here) to a
+ * malloc'd string — caller frees. wd_flags selects the with-defaults mode
+ * (LYD_PRINT_WD_*, 0 = explicit). Returns 0 on success, -1 on failure. */
+int rc_encode_print(const void *tree, rc_encode_format_t fmt, unsigned int wd_flags, char **out);
+
+/* Parse a bounded body into an opaque libyang tree bound to the given opaque
+ * ly_ctx (cast to const struct ly_ctx * here). Caller frees with
+ * rc_encode_tree_free(). Returns 0 on success, -1 on failure. */
+int rc_encode_parse(const void *ctx, const char *body, size_t len, rc_encode_format_t fmt, void **tree_out);
+
+/* Free a tree from rc_encode_parse. NULL-safe. */
+void rc_encode_tree_free(void *tree);
+
+#endif
