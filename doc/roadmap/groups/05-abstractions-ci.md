@@ -25,7 +25,7 @@ Couches d'abstraction (cadre EBIOS, voir `doc/abstractions.md`) et stratégie CI
  - **Thread 1** : boucle du serveur h2c (couche `http`) — acceptation, sessions nghttp2, dispatch, validation JWT, application NACM, réponses. Tout le flux synchrone vit ici.
  - **Thread 2** : souscription sysrepo aux modules YANG `ietf-restconf@2017-01-26`, `ietf-restconf-subscribed-notifications@2019-11-17` et `ietf-restconf-monitoring@2017-01-26` (YangModels/yang, `standard/ietf/RFC`) — alimente le chemin de notifications (groupe rfc8040-core, point notifications).
 
- Communication thread 1 ↔ thread 2 : file bornée en mémoire (pas de socket, pas de fichier) ; thread 1 ne bloque jamais sur thread 2 et réciproquement. Tout ajout de thread nécessite une décision explicite du propriétaire du projet — ne pas en introduire par confort.
+ Communication thread 1 ↔ thread 2 : file bornée en mémoire (pas de socket, pas de fichier) — **taille 256, drop + compteur** (validé propriétaire, 2026-12-16) ; thread 1 ne bloque jamais sur thread 2 et réciproquement. Tout ajout de thread nécessite une décision explicite du propriétaire du projet — ne pas en introduire par confort.
 
 ### ci-github — CI GitHub
 **Status:** done

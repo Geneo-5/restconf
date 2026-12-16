@@ -20,7 +20,7 @@ Attentes issues de RFC 8527 ( extensions RESTCONF pour NMDA, RFC 8342 ) et de l'
 **Complexity:** complex
 **Export:** non
 
-Ressources `{+restconf}/ds/<datastore>` où `<datastore>` = identityref dérivé de l'identité `datastore` (ietf-datastores, forme namespace-qualifiée obligatoire, encodage RFC 7951 §6.8) ; **operational MUST** ; running/intended MAY ; **YANG actions uniquement en operational** ; datastores read-only → **405 Method Not Allowed** + error-tag `operation-not-supported` ; détection NMDA via HEAD/GET sur `{+restconf}/ds/ietf-datastores:operational` ; découverte via YANG library (ietf-yang-library ≥ 2019-01-04, RFC 8525).
+Ressources `{+restconf}/ds/<datastore>` où `<datastore>` = identityref dérivé de l'identité `datastore` (ietf-datastores, forme namespace-qualifiée obligatoire, encodage RFC 7951 §6.8) ; **operational MUST** ; running/intended MAY — **operational uniquement au départ** (validé propriétaire, 2026-12-16) ; **YANG actions uniquement en operational** ; datastores read-only → **405 Method Not Allowed** + error-tag `operation-not-supported` ; détection NMDA via HEAD/GET sur `{+restconf}/ds/ietf-datastores:operational` ; découverte via YANG library (ietf-yang-library ≥ 2019-01-04, RFC 8525).
 
 ### with-defaults-operational — with-defaults sur operational
 **Status:** todo
@@ -34,7 +34,7 @@ Optionnel ; capability `urn:ietf:params:restconf:capability:with-operational-def
 **Complexity:** complex
 **Export:** non
 
-Optionnel ; capability `urn:ietf:params:restconf:capability:with-origin:1.0` ; ajout d'annotations `origin` (ietf-origin, RFC 8342 §5.3.4) ; **400** + error-tag `invalid-value` si datastore invalide ; annotations omises pour enfants dont la valeur matche le parent.
+Optionnel ; capability `urn:ietf:params:restconf:capability:with-origin:1.0` ; ajout d'annotations `origin` (ietf-origin, RFC 8342 §5.3.4) ; **400** + error-tag `invalid-value` si datastore invalide ; annotations omises pour enfants dont la valeur matche le parent. **Différé** (validé propriétaire, 2026-12-16).
 
 ### libyang-context — Contexte libyang & modules
 **Status:** todo

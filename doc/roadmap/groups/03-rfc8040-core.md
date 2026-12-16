@@ -13,7 +13,7 @@ Attentes issues de RFC 8040 ( lus directement — ne pas réinventer ). Transpor
 **Complexity:** complex
 **Export:** non
 
-Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir doc/abstractions.md) ; une session nghttp2 par connexion ; livraison requête→handler→réponse sans exposer nghttp2 ailleurs. **Jamais de TLS dans le processus.** Thread 1 du modèle à 2 threads (voir groupe abstractions-ci, point thread-model).
+Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir doc/abstractions.md) ; une session nghttp2 par connexion ; livraison requête→handler→réponse sans exposer nghttp2 ailleurs. **Jamais de TLS dans le processus.** Thread 1 du modèle à 2 threads (voir groupe abstractions-ci, point thread-model). **Progress (2026-12-16):** bind configurable en ligne de commande ou fichier de conf ; socket unix préféré, TCP local par défaut — défaut validé par le propriétaire : `127.0.0.1:8080` (2026-12-16).
 
 ### root-discovery — Découverte racine
 **Status:** todo
@@ -48,7 +48,7 @@ OPTIONS / HEAD / GET / POST / PUT / PATCH / DELETE (§4) ; correspondance CRUD�
 **Complexity:** complex
 **Export:** non
 
-Corps `<errors>` (§3.9, §7.1) : `error-type` / `error-tag` / `error-path` / `error-message` ; mapping error-tag→statut : `in-use`→409, `invalid-value`→400/404/406, `too-big`→413, autres selon YANG ; **4xx** → corps SHOULD ; **5xx** → corps MAY ; **1xx/2xx/3xx** → pas de corps d'erreur (§5.4).
+Corps `<errors>` (§3.9, §7.1) : `error-type` / `error-tag` / `error-path` / `error-message` ; mapping error-tag→statut : `in-use`→409, `invalid-value`→400/404/406, `too-big`→413, autres selon YANG ; **4xx** → corps SHOULD ; **5xx** → corps MAY ; **1xx/2xx/3xx** → pas de corps d'erreur (§5.4). **Politique validée (propriétaire, 2026-12-16)** : sur `/restconf/`, suivre les erreurs 4xx de la RFC — corps JSON/XML avec info **générique** ; sur les autres chemins (`/yang/`, …), corps générique **sans plus d'info**.
 
 ### read-query-params — Query params lecture
 **Status:** todo
@@ -62,11 +62,11 @@ Corps `<errors>` (§3.9, §7.1) : `error-type` / `error-tag` / `error-path` / `e
 **Complexity:** simple
 **Export:** non
 
-`restconf-state/capabilities` et `restconf-state/streams` (§9 ; module `ietf-restconf-monitoring`) ; MAY — différé après le cœur.
+`restconf-state/capabilities` et `restconf-state/streams` (§9 ; module `ietf-restconf-monitoring`) ; MAY — **différé après le cœur** (validé propriétaire, 2026-12-16).
 
 ### notifications — Notifications
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
-SSE (§6 ; RFC 5277 via Server-Sent Events) ; ressource `stream` ; `start-time` pour reprise ; MAY — différé après le cœur. Alimentées par le thread 2 (souscription sysrepo, voir groupe abstractions-ci, point thread-model). `with-origin` (RFC 8527) vit dans le groupe sysrepo-8527, point with-origin.
+SSE (§6 ; RFC 5277 via Server-Sent Events) ; ressource `stream` ; `start-time` pour reprise ; MAY — **inclus après le cœur** (validé propriétaire, 2026-12-16). Alimentées par le thread 2 (souscription sysrepo, voir groupe abstractions-ci, point thread-model). `with-origin` (RFC 8527) vit dans le groupe sysrepo-8527, point with-origin.

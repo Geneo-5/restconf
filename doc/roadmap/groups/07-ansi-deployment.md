@@ -31,20 +31,20 @@ Livrable attendu : tableau exigence ANSSI ↔ mécanisme ↔ statut (couvert / p
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| — | — | — | À lancer |
+| 2026-12-16 | Propriétaire | Quand tracer l'audit ANSSI ? | **Maintenant** (pas seulement quand le cœur compile stablement) |
 
 ### install-packaging — Installation & packaging
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
-Remplacer le préfixe de dev (`build-ext/install`) par une installation propre : chemins de déploiement (`/usr`, `/etc/restconf`, `/var/lib/restconf` ?), modules YANG, repo sysrepo, shm — avec droits et structure de service (systemd ?). Bloqué par ansi-audit pour les choix de durcissement finaux.
+Remplacer le préfixe de dev (`build-ext/install`) par une installation propre : chemins de déploiement validés par le propriétaire (2026-12-16) — binaire `/usr/sbin`, modules YANG `/usr/share/yang/modules/restconf`, docs/scripts `/usr/share/restconf`, conf `/etc/restconf/`, données `/var/lib/restconf/` ; paquet **deb `restconf`** ; systemd **optionnel** ; utilisateur du service = **même que netconf/sysrepo** (à vérifier dans sysrepo — sysrepo semble ne supporter qu'un seul user/groupe avec le droit de changer le nom d'utilisateur de session) ; repo sysrepo = **défaut sysrepo** (shm dans `/dev/shm`) en production, **autre chemin pour les tests**. Bloqué par ansi-audit pour les choix de durcissement finaux.
 
-**Progress:** chemins de déploiement posés via options CMake (`RESTCONF_YANG_MODULE_DIR`, `RESTCONF_DATA_DIR`, `RESTCONF_MODULES_PERMS`, `RESTCONF_MODULES_OWNER/GROUP`, `SR_YANG_MODULE_DIR` dérivé, `RESTCONF_SYSREPO_SETUP`) ; `share/restconf/scripts/setup.sh` + `common.sh` posés (miroir netopeer2, installation des modules via `sysrepoctl` à l'install) ; binaire en `CMAKE_INSTALL_SBINDIR`. deb/systemd en suspens.
+**Progress (2026-12-16):** deb → oui ; systemd optionnel ; utilisateur du service configurable (dépend de la conf sysrepo) ; chemins exacts (`/usr`, `/etc/restconf`, `/var/lib/restconf` ?) en suspens. Chemins de déploiement posés via options CMake (`RESTCONF_YANG_MODULE_DIR`, `RESTCONF_DATA_DIR`, `RESTCONF_MODULES_PERMS`, `RESTCONF_MODULES_OWNER/GROUP`, `SR_YANG_MODULE_DIR` dérivé, `RESTCONF_SYSREPO_SETUP`) ; `share/restconf/scripts/setup.sh` + `common.sh` posés (miroir netopeer2, installation des modules via `sysrepoctl` à l'install) ; binaire en `CMAKE_INSTALL_SBINDIR`. deb/systemd en suspens.
 
 ### reverse-proxy — Reverse proxy & déploiement
 **Status:** todo
 **Complexity:** simple
 **Export:** non
 
-Documentation de la topologie : reverse proxy (nginx/haproxy/envoy ?) terminant HTTPS (HTTP/1.1, h2 ou h3) devant le serveur h2c. Pas de TLS dans le processus. Bloqué par install-packaging.
+Documentation de la topologie : reverse proxy terminant HTTPS (HTTP/1.1, h2 ou h3) devant le serveur h2c. Pas de TLS dans le processus. **Haproxy** installé — proxy retenu (2026-12-16). Bloqué par install-packaging.

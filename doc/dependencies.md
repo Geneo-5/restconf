@@ -14,6 +14,7 @@ Les dépendances runtime sont construites par le bootstrap (`scripts/bootstrap.s
 | libjwt | 3.8.0 | Validation JWT (Bearer) | bootstrap → `build-ext/install` |
 | OpenSSL | 3.6.5 | Backend crypto de libjwt | système (imposé) |
 | json-c | 0.19 | JSON pour libjwt ; imposé par ffrouting | système (imposé) |
+| libkeyutils | 1.6.3 | Lecture des clés symétriques depuis le keyring Linux (profil JWT, doc/jwt-profile.md) | système — `libkeyutils-dev` (runtime déjà présent côté dev) ; **à installer par l'intégrateur** |
 
 Notes :
 
@@ -23,6 +24,7 @@ Notes :
 - **sysrepo** : construit avec notifd/plugins/mongo/redis désactivés, `REPO_PATH` et `SHM_DIR` pointés vers `build-ext/install/{sysrepo-repo,shm}` (chemins de dev, jamais `/dev/shm` ni `/var/lib`). Chemins runtime surchargeables via `SYSREPO_REPOSITORY_PATH`, `SYSREPO_SHM_DIR`, `SYSREPO_PLUGINS_DIR`.
 - **json-c** : imposé par ffrouting sur la cible — ne pas introduire jansson ou autre parser JSON.
 - **OpenSSL** : backend crypto imposé par libjwt ; pas de TLS dans le serveur lui-même.
+- **libkeyutils** : nouvelle dépendance système pour la couche `auth` ( lecture du keyring Linux — topologie racine + sous-keyring par émetteur, sélection par `iss`, relecture à chaque validation ). Headers/`.pc` absents côté dev tant que `libkeyutils-dev` n'est pas installé ; la détection pkg-config arrive avec l'implémentation de la validation (point implement-validation) — ne pas casser le configure tant qu'aucun consommateur n'existe. Installation : `sudo apt install libkeyutils-dev` (candidat Kali 1.6.3-6+b2).
 
 ## Dépenses de dev
 

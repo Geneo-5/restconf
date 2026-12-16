@@ -7,7 +7,7 @@
 ## Items
 
 ### define-profile — Définir le profil JWT
-**Status:** blocked
+**Status:** done
 **Complexity:** ambiguous
 **Export:** oui
 
@@ -32,11 +32,15 @@ Livrable attendu : une liste de règles numérotée que je peux encoder directem
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| — | — | — | En attente de décision utilisateur |
+| 2026-12-16 | Propriétaire | Algorithmes / source / claims / erreurs ? | Clé symétrique dans un keyring Linux ; claims `iss`+`sub`+`exp` requis, identité = `sub` ; 401 uniforme pour tout échec |
+| 2026-12-16 | Propriétaire | Topologie / sélection / lecture / fraîcheur ? | Racine + un sous-keyring par émetteur ; sélection par `iss` ; lecture via libkeyutils ; relecture à chaque validation |
+| 2026-12-16 | Propriétaire | Nommage / algorithme ? | Racine configurable (défaut `restconf`) ; sous-keyring = `iss` ≤ 31 car. (sinon refus au provisionnement) ; algo configurable à la compilation, défaut HS256 |
+| 2026-12-16 | Propriétaire | Pin `typ` ? | `at+jwt` (RFC 9068 — access token) ; appliqué via `jwt_checker_expect_typ` |
+| 2026-12-16 | Propriétaire | Leeway ? | Tolérance 0 — service d'auth local, horloge potentiellement pas à jour au démarrage ; rester strict |
 
 ### implement-validation — Implémenter la validation
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
-Bloqué par define-profile. Code dans la couche `auth` (voir doc/abstractions.md) : parsing Bearer, vérification, extraction d'identité. Ne pas commencer avant le profil.
+Débloqué par define-profile (profil défini le 2026-12-16 — doc/jwt-profile.md). Code dans la couche `auth` (voir doc/abstractions.md) : parsing Bearer, vérification, extraction d'identité. Détection pkg-config de `libkeyutils` (`libkeyutils.pc`) à brancher ici — ne pas casser le configure tant que le consommateur n'existe pas.

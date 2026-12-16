@@ -27,14 +27,14 @@ Le serveur démarre contre le repo sysrepo de dev (`build-ext/install/sysrepo-re
 **Complexity:** complex
 **Export:** non
 
-Script obligatoire : démarre le serveur, envoie des requêtes h2c, vérifie statuts + corps + effets sur le repo, nettoie. Gate avant tout merge — pas de "ça compile" seul. Bloqué par integration-tests.
+Script obligatoire : démarre le serveur, envoie des requêtes h2c, vérifie statuts + corps + effets sur le repo, nettoie. Gate avant tout merge — pas de "ça compile" seul. **Ajout en CI dès que integration passe** (validé propriétaire, 2026-12-16). Bloqué par integration-tests.
 
 ### fuzz-serialization — Fuzzing sérialisation/désérialisation
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
- cibles de fuzz sur les chemins de parsing (YANG↔JSON, Bearer/JWT, edit-config). Choix : **libFuzzer via clang** (LLVM déjà présent pour clang-tidy) avec corpus de graines ; repli : harnais maison + boucle de mutation si libFuzzer indisponible. Bloqué par media-types-encoding.
+ cibles de fuzz sur les chemins de parsing (YANG↔JSON, Bearer/JWT, edit-config). Choix : **libFuzzer via clang** (LLVM déjà présent pour clang-tidy) avec corpus de graines ; repli : harnais maison + boucle de mutation si libFuzzer indisponible. **Après media-types vert** (validé propriétaire, 2026-12-16). Bloqué par media-types-encoding.
 
 ### sanitizers-gate — Sanitizers en gate
 **Status:** todo

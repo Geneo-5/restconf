@@ -75,7 +75,7 @@ Couches dans `doc/abstractions.md` ( cadre EBIOS ) : `http`/`auth`/`encode`/`nac
 - **Pas de TLS dans le processus** — le proxy termine le HTTPS. Ne jamais ajouter de certificats/clés au serveur.
 - **Dépendances** : construites par `scripts/bootstrap.sh` dans `build-ext/install` ( chemins bakés vers `build-ext/install/{sysrepo-repo,shm}` ). En déploiement, installation propre requise (point install-packaging). Ne jamais committer `build-ext/` ou `build/`.
 - **json-c imposé par ffrouting** — ne pas introduire jansson ni autre parser JSON.
-- **Profil JWT volontairement indéfini** — ne pas le deviner ; poser la question (point define-profile). Même chose pour le mapping JWT→utilisateur NACM (point map-identity) et l'audit ANSSI clause-par-clause (point ansi-audit) : utiliser les blocs `export` des fichiers de la roadmap plutôt que d'inventer.
+- **Profil JWT défini** dans `doc/jwt-profile.md` (décisions propriétaire 2026-12-16 : clé symétrique configurable défaut HS256 dans un keyring Linux racine + sous-keyring par émetteur, sélection par `iss`, relecture à chaque validation, claims `iss`/`sub`/`exp` requis, identité = `sub`, pin `typ` = `at+jwt` (RFC 9068), tolérance 0, 401 uniforme). Ne pas le contourner ; toute évolution passe par le propriétaire. Même chose pour le mapping JWT→utilisateur NACM (point map-identity) et l'audit ANSSI clause-par-clause (point ansi-audit) : utiliser les blocs `export` des fichiers de la roadmap plutôt que d'inventer.
 - **Pas de numérotation de clauses ANSSI** tant que l'audit ansi-audit n'est pas fait.
 
 ## Roadmap
