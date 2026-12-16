@@ -33,7 +33,7 @@ Le serveur **lit** le keyring ; il ne crée rien. Provisionnement attendu (par l
 
 - **Racine** : keyring nommé = valeur de `RESTCONF_JWT_KEYRING_ROOT` (défaut `restconf`), provisionnée dans le **keyring utilisateur** du service ; le serveur la cherche là par nom (`keyctl_search(KEY_SPEC_USER_KEYRING, "keyring", <racine>, 0)`).
 - **Sous-keyring** : un par émetteur connu ; nom = valeur exacte de `iss`, **≤ 31 caractères** (description noyau ≤ 32 octets ; sinon refus au provisionnement).
-- **Clé** : dans le sous-keyring ; type noyau **`key`** ; description = **ALG majuscule** (ex. `HS256` — valeur de `RESTCONF_JWT_ALG`) ; contenu = **octets bruts** de la clé symétrique.
+- **Clé** : dans le sous-keyring ; type noyau **`user`** (type `key` indisponible sur le noyau cible — « Required key not available » ; correction consignée le 2026-12-16) ; description = **ALG majuscule** (ex. `HS256` — valeur de `RESTCONF_JWT_ALG`) ; contenu = **octets bruts** de la clé symétrique.
 - **Rotation** : relecture à chaque validation (règle 4) — aucune action côté serveur.
 
 ## Points ouverts (non tranchés ici)

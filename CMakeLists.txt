@@ -29,6 +29,21 @@ option(RESTCONF_CPPCHECK "Add a cppcheck target" ON)
 option(RESTCONF_CLANG_TIDY "Add a clang-tidy target" ON)
 option(RESTCONF_SYSREPO_SETUP "Install required modules with their default configuration into sysrepo using a script" ON)
 
+# JWT validation profile (doc/jwt-profile.md) — compile-time, integrator-facing.
+set(RESTCONF_JWT_ALG "HS256" CACHE STRING "Symmetric JWT algorithm (HS256|HS384|HS512)")
+set_property(CACHE RESTCONF_JWT_ALG PROPERTY STRINGS HS256 HS384 HS512)
+if(NOT RESTCONF_JWT_ALG MATCHES "^(HS256|HS384|HS512)$")
+    message(FATAL_ERROR "RESTCONF_JWT_ALG must be HS256, HS384 or HS512 (got '${RESTCONF_JWT_ALG}')")
+endif()
+set(RESTCONF_JWT_KEYRING_ROOT "restconf" CACHE STRING "Linux keyring root holding one sub-keyring per issuer")
+if(NOT RESTCONF_JWT_KEYRING_ROOT MATCHES "^[A-Za-z0-9_.-]+$")
+    message(FATAL_ERROR "RESTCONF_JWT_KEYRING_ROOT must match [A-Za-z0-9_.-]+ (got '${RESTCONF_JWT_KEYRING_ROOT}')")
+endif()
+set(RESTCONF_JWT_MAX_SIZE "16384" CACHE STRING "Maximum JWT token size in bytes")
+if(NOT RESTCONF_JWT_MAX_SIZE MATCHES "^[0-9]+$" OR RESTCONF_JWT_MAX_SIZE LESS 1)
+    message(FATAL_ERROR "RESTCONF_JWT_MAX_SIZE must be a positive integer (got '${RESTCONF_JWT_MAX_SIZE}')")
+endif()
+
 # Deployment paths — integrator-facing, netopeer2-style. The binary goes to
 # CMAKE_INSTALL_SBINDIR (a network-facing daemon); YANG modules and shared
 # data go under CMAKE_INSTALL_DATADIR.
@@ -59,6 +74,7 @@ include(cmake/ANSSI.cmake)
 include(FindPkgConfig)
 pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c>=0.16)
 pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl>=3.0)
+pkg_check_modules(KEYUTILS REQUIRED IMPORTED_TARGET libkeyutils)
 
 find_package(LibYANG REQUIRED)
 find_package(Sysrepo REQUIRED)
@@ -84,8 +100,12 @@ if(RESTCONF_SYSREPO_SETUP)
     endif()
 endif()
 
-add_executable(restconf src/main.c)
-target_compile_definitions(restconf PRIVATE RESTCONF_VERSION="${PROJECT_VERSION}")
+add_executable(restconf src/main.c src/auth.c)
+target_compile_definitions(restconf PRIVATE
+    RESTCONF_VERSION="${PROJECT_VERSION}"
+    RESTCONF_JWT_ALG="${RESTCONF_JWT_ALG}"
+    RESTCONF_JWT_KEYRING_ROOT="${RESTCONF_JWT_KEYRING_ROOT}"
+    RESTCONF_JWT_MAX_SIZE=${RESTCONF_JWT_MAX_SIZE})
 target_include_directories(restconf PRIVATE src ${JSONC_INCLUDE_DIRS})
 restconf_apply_ansi(restconf)
 target_link_libraries(restconf PRIVATE
@@ -96,7 +116,8 @@ target_link_libraries(restconf PRIVATE
     OpenSSL::SSL
     OpenSSL::Crypto
     Threads::Threads
-    PkgConfig::JSONC)
+    PkgConfig::JSONC
+    PkgConfig::KEYUTILS)
 
 install(TARGETS restconf RUNTIME DESTINATION ${CMAKE_INSTALL_SBINDIR})
 

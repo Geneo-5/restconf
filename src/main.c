@@ -6,9 +6,10 @@
  *
  * Skeleton: entry point only. Layers not implemented yet:
  *   1. nghttp2 h2c listener
- *   2. JWT bearer validation (libjwt; profile to be defined with the user)
- *   3. NACM enforcement (sysrepo sr_nacm_*, RFC 8341)
- *   4. sysrepo sessions (edit-config / running data, RFC 8527 datastores)
+ *   2. NACM enforcement (sysrepo sr_nacm_*, RFC 8341)
+ *   3. sysrepo sessions (edit-config / running data, RFC 8527 datastores)
+ *
+ * JWT bearer validation lives in src/auth.c (profile: doc/jwt-profile.md).
  */
 
 #include <stdio.h>
