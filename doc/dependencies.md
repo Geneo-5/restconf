@@ -1,0 +1,51 @@
+# Dépendances — restconf
+
+Deux catégories : **dépenses** (runtime, requises pour construire et faire tourner le serveur) et **dépenses de dev** (outillage de développement, absentes en production).
+
+Les dépendances runtime sont construites par le bootstrap (`build-ext/bootstrap.sh`) dans un préfixe de développement (`build-ext/install`) car la cible n'a pas de droits root. En déploiement, elles doivent être installées proprement (voir RM-05 dans `doc/roadmap/`).
+
+## Dépenses (runtime)
+
+| Dépendance | Version | Rôle | Origine |
+|---|---|---|---|
+| sysrepo | 5.5.2 | Datastore YANG, sessions, NACM (RFC 8341) | bootstrap → `build-ext/install` |
+| libyang | 6.5.2 (SOVERSION 5.13.21) | Compilation/validation YANG | bootstrap → `build-ext/install` |
+| nghttp2 | 1.71.0 | Serveur HTTP/2 cleartext (h2c) | bootstrap → `build-ext/install` |
+| libjwt | 3.8.0 | Validation JWT (Bearer) | bootstrap → `build-ext/install` |
+| OpenSSL | 3.6.5 | Backend crypto de libjwt | système (imposé) |
+| json-c | 0.19 | JSON pour libjwt ; imposé par ffrouting | système (imposé) |
+
+Notes :
+
+- **libyang** : sysrepo v5.5.2 exige `LibYANG 5.13.19` (CONFIG) ; la SOVERSION 5.13.21 de libyang 6.5.2 la satisfait.
+- **nghttp2** : construit avec `ENABLE_LIB_ONLY=1` — pas de crypto, pas de proxy ; le TLS est terminé par le reverse proxy en amont.
+- **libjwt** : construit avec `WITH_JSON_C=ON` contre le json-c système ; `WITH_GNUTLS=OFF`, `WITH_OPENSSL=ON`, `WITH_TESTS=OFF`.
+- **sysrepo** : construit avec notifd/plugins/mongo/redis désactivés, `REPO_PATH` et `SHM_DIR` pointés vers `build-ext/install/{sysrepo-repo,shm}` (chemins de dev, jamais `/dev/shm` ni `/var/lib`). Chemins runtime surchargeables via `SYSREPO_REPOSITORY_PATH`, `SYSREPO_SHM_DIR`, `SYSREPO_PLUGINS_DIR`.
+- **json-c** : imposé par ffrouting sur la cible — ne pas introduire jansson ou autre parser JSON.
+- **OpenSSL** : backend crypto imposé par libjwt ; pas de TLS dans le serveur lui-même.
+
+## Dépenses de dev
+
+| Outil | Version | Rôle |
+|---|---|---|
+| CMake | 4.3.4 | Build (out-of-source imposé) |
+| gcc | 16.2.0 | Compilateur (C11) |
+| make / ninja-build | — / 1.13.2 | Générateurs |
+| pkg-config | 2.5.1 | Détection json-c / OpenSSL |
+| cppcheck | 2.22.0 | Analyse statique (cible `cppcheck`) |
+| clang-tidy | 21.1.8 (LLVM) | Analyse statique (cible `clang-tidy`) |
+| uncrustify | 0.78.1 | Formatage kernel-style (cibles `format` / `format-check`) |
+| git | — | Bootstrap (clones épinglés) |
+| tar / build-essential | — | Bootstrap |
+
+## Formatage
+
+La mise en page suit le style du kernel Linux via `.uncrustify.cfg` (dérivé de celui de sysrepo v5.5.2, 3615 lignes, GPL-2.0-or-later — voir en-tête du fichier pour la provenance). Invoquer via `cmake --build build --target format` (réécrit en place) ou `format-check` (vérifie, pour la CI).
+
+## Bootstrap
+
+```sh
+build-ext/bootstrap.sh   # libyang → nghttp2 → libjwt → sysrepo, préfixe build-ext/install
+```
+
+Le bootstrap est **idempotent par étape** et construit dans `build-ext/` (gitignoré). Ne jamais committer `build-ext/` ni `build/`.
