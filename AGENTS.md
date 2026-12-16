@@ -19,12 +19,21 @@ build/          build out-of-source (gitignoré)
 Préfixe de dev (pas de droits root sur la cible) :
 
 ```sh
+scripts/bootstrap.sh   # dépendances → build-ext/install (si absentes)
 PKG_CONFIG_PATH=build-ext/install/lib/pkgconfig \
   cmake -B build -S . -DCMAKE_PREFIX_PATH=build-ext/install
 cmake --build build
 ```
 
 Cibles utiles : `format` / `format-check` (uncrustify, kernel-style), `cppcheck`, `clang-tidy`. Sanitizers : `-DRESTCONF_SANITIZE=ON` (dev uniquement). Werror : `-DRESTCONF_WERROR=OFF` pour relâcher.
+
+## CI
+
+`.github/workflows/ci.yml` : format → build → static → sanitize ; cache du bootstrap. Tests volontairement absents tant que RM-07 n'est pas implémenté.
+
+## Abstractions
+
+Couches dans `doc/abstractions.md` ( cadre EBIOS ) : `http`/`auth`/`encode`/`nacm`/`store`/`router`. Aucun `nghttp2_*`/`jwt_*`/`sr_*`/`sr_nacm_*` hors de sa couche ; UN chemin d'encodage via libyang (`lyd_print_mem`/`lyd_parse_data`) — jamais de code JSON/XML maison.
 
 ## Conventions
 

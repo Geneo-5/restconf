@@ -59,8 +59,9 @@ Groupes archivés : RM-01 (Squelette & build, archivé le 2026-12-16).
 | Groupe | Sujet | Statut | Points |
 |---|---|---|---|
 | RM-02 | Profil JWT & validation | active | bloqué (décision utilisateur) |
-| RM-03 | Listener h2c & RFC 8040 | active | todo |
-| RM-04 | Intégration sysrepo & sessions | active | todo |
+| RM-03 | RFC 8040 cœur | active | todo |
+| RM-04 | sysrepo & RFC 8527 | active | todo |
 | RM-05 | NACM & JWT→utilisateur | active | bloqué (décision utilisateur) |
 | RM-06 | ANSSI traceability & déploiement | active | todo |
 | RM-07 | Stratégie de tests | active | todo |
+| RM-08 | Abstractions & CI | active | 1/3 done |
