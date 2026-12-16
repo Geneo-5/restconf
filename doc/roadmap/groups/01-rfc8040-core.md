@@ -9,11 +9,11 @@ Attentes issues de RFC 8040 ( lus directement — ne pas réinventer ). Transpor
 ## Items
 
 ### listener-h2c — Listener h2c
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
-Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir doc/abstractions.md) ; une session nghttp2 par connexion ; livraison requête→handler→réponse sans exposer nghttp2 ailleurs. **Jamais de TLS dans le processus.** Thread 1 du modèle à 2 threads (voir groupe abstractions-ci, point thread-model). **Progress (2026-12-16):** bind configurable en ligne de commande ou fichier de conf ; socket unix préféré, TCP local par défaut — défaut validé par le propriétaire : `127.0.0.1:8080` (2026-12-16).
+Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir doc/abstractions.md) ; une session nghttp2 par connexion ; livraison requête→handler→réponse sans exposer nghttp2 ailleurs. **Jamais de TLS dans le processus.** Thread 1 du modèle à 2 threads (voir groupe abstractions-ci, point thread-model). **Progress (2026-12-16):** bind configurable en ligne de commande ou fichier de conf ; socket unix préféré, TCP local par défaut — défaut validé par le propriétaire : `127.0.0.1:8080` (2026-12-16). **Implémenté (2026-12-16, fa7c771)** : boucle poll (listen + ≤64 connexions non-bloquantes, sweep idle 30 s, deadline write 5 s) ; assembly bornée ( pseudo `:method`/`:path`, ≤64 en-têtes, ≤1 MiB body ) ; dispatch différé après `mem_recv` ; handler synchrone ; rejets uniformes 400/413/500 ; fermeture gracieuse (shutdown + drain borné) ; preface SETTINGS soumis explicitement (nghttp2 n'en queue aucun pour un serveur) ; composition root (`--bind`/`--config`/`--help`/`--version`, priorité `--bind` > `--config` > défaut, handler stub 501 uniforme). Gates verts (complexity/format/cppcheck/build) ; smoke 15/15 TCP + unix + config + POST.
 
 ### root-discovery — Découverte racine
 **Status:** todo

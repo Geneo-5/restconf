@@ -60,7 +60,7 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-optio
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
 | 00 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (in_progress), filtered-reads, filtered-notifications |
-| 01 | rfc8040-core | RFC 8040 cœur | active | listener-h2c, root-discovery, media-types-encoding, methods-routing, status-caching, structured-errors, read-query-params, monitoring, notifications |
+| 01 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery, media-types-encoding, methods-routing, status-caching, structured-errors, read-query-params, monitoring, notifications |
 | 02 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle, datastores-8527, with-defaults-operational, with-origin, libyang-context, errors-atomicity |
 | 03 | abstractions-ci | Abstractions & CI | active | couches, thread-model, ci-github (done), ebios-review |
 | 04 | tests | Stratégie de tests | active | unit-tests, integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
