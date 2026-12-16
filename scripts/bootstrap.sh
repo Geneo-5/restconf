@@ -74,7 +74,7 @@ cmake -G Ninja -B "$BUILD/sysrepo" -S "$SRC/sysrepo" \
 && cmake --build "$BUILD/sysrepo" \
 && cmake --install "$BUILD/sysrepo"
 
-log lizard (cyclomatic complexity gate)
+log "lizard (cyclomatic complexity gate)"
 if [ ! -x "$ROOT/build-ext/lizard-venv/bin/lizard" ]; then
   python3 -m venv "$ROOT/build-ext/lizard-venv"
   "$ROOT/build-ext/lizard-venv/bin/pip" install --quiet lizard
