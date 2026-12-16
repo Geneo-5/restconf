@@ -59,7 +59,7 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16).
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
-| 01 | jwt-profile | Profil JWT & validation | active | define-profile (done), implement-validation |
+| 01 | jwt-profile | Profil JWT & validation | active | define-profile (done), implement-validation (done) |
 | 02 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux, filtered-reads, filtered-notifications |
 | 03 | rfc8040-core | RFC 8040 cœur | active | listener-h2c, root-discovery, media-types-encoding, methods-routing, status-caching, structured-errors, read-query-params, monitoring, notifications |
 | 04 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle, datastores-8527, with-defaults-operational, with-origin, libyang-context, errors-atomicity |

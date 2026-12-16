@@ -39,7 +39,7 @@ Livrable attendu : une liste de règles numérotée que je peux encoder directem
 | 2026-12-16 | Propriétaire | Leeway ? | Tolérance 0 — service d'auth local, horloge potentiellement pas à jour au démarrage ; rester strict |
 
 ### implement-validation — Implémenter la validation
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
