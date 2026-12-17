@@ -278,3 +278,66 @@ rc_encode_api_resource(const void *ctx, const char *revision, rc_encode_format_t
     }
     return 0;
 }
+
+static int
+rc_error_build(const struct ly_ctx *ly_ctx, const char *error_type, const char *error_tag,
+        const char *error_message, struct lyd_node **root_out)
+{
+    struct lyd_node *root = NULL;
+    struct lyd_node *list = NULL;
+    struct lyd_node *leaf = NULL;
+    LY_ERR ret;
+
+    ret = lyd_new_path(NULL, ly_ctx, "/ietf-restconf:errors", NULL, 0, &root);
+    if (ret != LY_SUCCESS) {
+        return -1;
+    }
+    ret = lyd_new_list(root, NULL, "error", 0, &list);
+    if (ret != LY_SUCCESS) {
+        lyd_free_tree(root);
+        return -1;
+    }
+    ret = lyd_new_term(list, NULL, "error-type", error_type, 0, &leaf);
+    if (ret != LY_SUCCESS) {
+        lyd_free_tree(root);
+        return -1;
+    }
+    ret = lyd_new_term(list, NULL, "error-tag", error_tag, 0, &leaf);
+    if (ret != LY_SUCCESS) {
+        lyd_free_tree(root);
+        return -1;
+    }
+    if (error_message && (error_message[0] != '\0')) {
+        ret = lyd_new_term(list, NULL, "error-message", error_message, 0, &leaf);
+        if (ret != LY_SUCCESS) {
+            lyd_free_tree(root);
+            return -1;
+        }
+    }
+    *root_out = root;
+    return 0;
+}
+
+int
+rc_encode_error_body(const void *ctx, const char *error_type, const char *error_tag,
+        const char *error_message, rc_encode_format_t fmt, char **out)
+{
+    const struct ly_ctx *ly_ctx = (const struct ly_ctx *)ctx;
+    struct lyd_node *root = NULL;
+    LY_ERR ret;
+
+    if (!ly_ctx || !error_type || !error_tag || !out) {
+        return -1;
+    }
+    if (rc_error_build(ly_ctx, error_type, error_tag, error_message, &root) != 0) {
+        *out = NULL;
+        return -1;
+    }
+    ret = lyd_print_mem(out, root, (fmt == RC_ENCODE_XML) ? LYD_XML : LYD_JSON, 0);
+    lyd_free_tree(root);
+    if (ret != LY_SUCCESS) {
+        *out = NULL;
+        return -1;
+    }
+    return 0;
+}

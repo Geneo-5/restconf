@@ -47,6 +47,14 @@ int rc_encode_parse(const void *ctx, const char *body, size_t len, rc_encode_for
 /* Free a tree from rc_encode_parse. NULL-safe. */
 void rc_encode_tree_free(void *tree);
 
+/* Build + print an errors body (RFC 8040 §3.9, grouping "errors" of
+ * ietf-restconf): one error entry with error-type (transport|rpc|protocol|
+ * application), error-tag and optional error-message. ctx is an opaque
+ * libyang context. fmt selects JSON/XML. Returns a malloc'd string — caller
+ * frees. Returns 0 on success, -1 on failure. */
+int rc_encode_error_body(const void *ctx, const char *error_type, const char *error_tag,
+        const char *error_message, rc_encode_format_t fmt, char **out);
+
 /* Build + print the conceptual API resource (RFC 8040 §3.3, Appendix B.1.1):
  * {ietf-restconf:restconf: {data: {}, operations: {}, yang-library-version: rev}}.
  * ctx is an opaque libyang context (cast to const struct ly_ctx * here).

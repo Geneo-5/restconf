@@ -397,6 +397,57 @@ rc_router_finish(const rc_http_request_t *req, rc_http_response_t *resp)
     }
 }
 
+/* §3.9/§7.1 — corps d'erreur générique. Politique consignée (groupe 01) :
+ * - 4xx (sauf 401) → corps errors (error-type=protocol + error-tag générique,
+ *   pas de message ni de chemin — info générique, pas de fuite d'interne) ;
+ * - 401 → pas de corps (uniforme — ni la cause ni le statut ne fuient) ;
+ * - 5xx → pas de corps (corps MAY ; uniforme ; pas de fuite d'interne) ;
+ * - encodage selon Accept si sélectionnable, sinon JSON (défaut serveur) ;
+ * - HEAD → en-têtes conservés (content-length explicite), corps jeté. */
+static void
+rc_router_error_pose(rc_router_t *r, const rc_http_request_t *req,
+        rc_http_response_t *resp, const char *error_tag, int is_head)
+{
+    const void *ctx;
+    rc_encode_format_t fmt = RC_ENCODE_JSON;
+    char *out = NULL;
+    size_t out_len;
+
+    (void)rc_encode_select_output(rc_router_find_header(req, "accept"), &fmt);
+    ctx = rc_store_acquire_context(r->store);
+    if (!ctx) {
+        return;      /* statut seul — pas de corps */
+    }
+    if (rc_encode_error_body(ctx, "protocol", error_tag, NULL, fmt, &out) != 0) {
+        rc_store_release_context(r->store);
+        return;      /* statut seul — pas de corps */
+    }
+    rc_store_release_context(r->store);
+    out_len = strlen(out);
+    (void)rc_router_add_header(resp, "content-type", rc_encode_media_type(fmt));
+    if (is_head) {
+        char cl[24];
+
+        snprintf(cl, sizeof(cl), "%zu", out_len);
+        (void)rc_router_add_header(resp, "content-length", cl);
+        free(out);
+    } else {
+        resp->body = (unsigned char *)out;
+        resp->body_len = out_len;
+    }
+}
+
+static void
+rc_router_error(rc_router_t *r, const rc_http_request_t *req, rc_http_response_t *resp,
+        int status, const char *error_tag, int is_head)
+{
+    resp->status = status;
+    if ((status == 401) || (status >= 500)) {
+        return;      /* pas de corps — uniforme / MAY */
+    }
+    rc_router_error_pose(r, req, resp, error_tag, is_head);
+}
+
 /* ------------------------------------------------------------------ */
 /* flux                                                                */
 /* ------------------------------------------------------------------ */
@@ -414,19 +465,19 @@ rc_router_flux_begin(rc_router_t *r, const rc_http_request_t *req,
     *sess_out = NULL;
 
     if (!auth || (rc_auth_validate(auth, id) != 0)) {
-        resp->status = 401;      /* uniforme — no detail leaked */
+        rc_router_error(r, req, resp, 401, NULL, 0);      /* uniforme — no detail leaked */
         rc_identity_free(id);
         return -1;
     }
     ret = rc_store_session_start(r->store, RC_DS_OPERATIONAL, sess_out);
     if (ret != 0) {
-        resp->status = 500;
+        rc_router_error(r, req, resp, 500, NULL, 0);
         rc_identity_free(id);
         return -1;
     }
     ret = rc_nacm_set_user(*sess_out, id->sub);
     if (ret != 0) {
-        resp->status = 500;
+        rc_router_error(r, req, resp, 500, NULL, 0);
         rc_store_session_stop(*sess_out);
         *sess_out = NULL;
         rc_identity_free(id);
@@ -446,8 +497,8 @@ rc_router_flux_end(rc_identity_t *id, rc_store_session_t *session)
 
 /* get_subtree → print → fill 200 (or 404/500). HEAD keeps headers, drops body. */
 static void
-rc_router_flux_read(rc_router_t *r, rc_store_session_t *session, const char *yang_path,
-        rc_encode_format_t fmt, int is_head, rc_http_response_t *resp)
+rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req, rc_store_session_t *session,
+        const char *yang_path, rc_encode_format_t fmt, int is_head, rc_http_response_t *resp)
 {
     const void *ctx;
     rc_store_data_t *data = NULL;
@@ -458,25 +509,25 @@ rc_router_flux_read(rc_router_t *r, rc_store_session_t *session, const char *yan
 
     ctx = rc_store_acquire_context(r->store);
     if (!ctx) {
-        resp->status = 500;
+        rc_router_error(r, req, resp, 500, NULL, is_head);
         return;
     }
     ret = rc_store_get_subtree(session, yang_path, &data);
     if ((ret != 0) && (ret != 5)) {      /* 5 = SR_ERR_NOT_FOUND */
         rc_store_release_context(r->store);
-        resp->status = 500;
+        rc_router_error(r, req, resp, 500, NULL, is_head);
         return;
     }
     if ((ret == 5) || (!data)) {
         rc_store_release_context(r->store);
-        resp->status = 404;
+        rc_router_error(r, req, resp, 404, "unknown-element", is_head);
         return;
     }
     tree = rc_store_data_tree(data);
     if (!tree || (rc_encode_print(tree, fmt, 0, &out) != 0)) {
         rc_store_data_free(data);
         rc_store_release_context(r->store);
-        resp->status = 500;
+        rc_router_error(r, req, resp, 500, NULL, is_head);
         return;
     }
     out_len = strlen(out);
@@ -514,24 +565,24 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req, rc_http_respons
     rc_router_split_path(req->path, path, sizeof(path), query, sizeof(query));
 
     if (query[0] != '\0') {
-        resp->status = 400;      /* consign read-query-params — none supported yet */
+        rc_router_error(r, req, resp, 400, "invalid-value", is_head);      /* consign read-query-params — none supported yet */
         return;
     }
     if (rc_router_flux_begin(r, req, &id, &session, resp) != 0) {
         return;
     }
     if (rc_router_yang_path(r, path, yang_path, sizeof(yang_path)) != 0) {
-        resp->status = 404;      /* outside the root — consign methods-routing */
+        rc_router_error(r, req, resp, 404, "unknown-element", is_head);      /* outside the root — consign methods-routing */
         rc_router_flux_end(&id, session);
         return;
     }
     accept_rc = rc_encode_select_output(rc_router_find_header(req, "accept"), &fmt);
     if (accept_rc != 0) {
-        resp->status = 406;
+        rc_router_error(r, req, resp, 406, "invalid-value", is_head);
         rc_router_flux_end(&id, session);
         return;
     }
-    rc_router_flux_read(r, session, yang_path, fmt, is_head, resp);
+    rc_router_flux_read(r, req, session, yang_path, fmt, is_head, resp);
     rc_router_flux_end(&id, session);
 }
 
@@ -549,21 +600,21 @@ rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req, rc_http_res
 
     rc_router_split_path(req->path, path, sizeof(path), query, sizeof(query));
     if (query[0] != '\0') {
-        resp->status = 400;      /* consign read-query-params — none supported yet */
+        rc_router_error(r, req, resp, 400, "invalid-value", is_head);      /* consign read-query-params — none supported yet */
         return;
     }
     if (rc_encode_select_output(rc_router_find_header(req, "accept"), &fmt) != 0) {
-        resp->status = 406;
+        rc_router_error(r, req, resp, 406, "invalid-value", is_head);
         return;
     }
     ctx = rc_store_acquire_context(r->store);
     if (!ctx) {
-        resp->status = 500;
+        rc_router_error(r, req, resp, 500, NULL, is_head);
         return;
     }
     if (rc_encode_api_resource(ctx, NULL, fmt, &out) != 0) {
         rc_store_release_context(r->store);
-        resp->status = 500;
+        rc_router_error(r, req, resp, 500, NULL, is_head);
         return;
     }
     rc_store_release_context(r->store);
@@ -611,7 +662,7 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req, rc_http_response_
             rc_router_flux_get(r, req, resp, strcmp(req->method, "HEAD") == 0);
         }
     } else {
-        resp->status = 501;      /* uniforme — methods-routing pending */
+        rc_router_error(r, req, resp, 501, NULL, 0);      /* uniforme — methods-routing pending */
     }
 
     rc_router_finish(req, resp);
