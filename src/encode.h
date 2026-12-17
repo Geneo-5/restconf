@@ -47,4 +47,12 @@ int rc_encode_parse(const void *ctx, const char *body, size_t len, rc_encode_for
 /* Free a tree from rc_encode_parse. NULL-safe. */
 void rc_encode_tree_free(void *tree);
 
+/* Build + print the conceptual API resource (RFC 8040 §3.3, Appendix B.1.1):
+ * {ietf-restconf:restconf: {data: {}, operations: {}, yang-library-version: rev}}.
+ * ctx is an opaque libyang context (cast to const struct ly_ctx * here).
+ * If revision is NULL, the implemented ietf-yang-library revision is fetched
+ * from ctx. fmt selects JSON/XML. Returns a malloc'd string — caller frees.
+ * Returns 0 on success, -1 on failure. */
+int rc_encode_api_resource(const void *ctx, const char *revision, rc_encode_format_t fmt, char **out);
+
 #endif

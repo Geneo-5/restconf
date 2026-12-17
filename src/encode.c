@@ -213,3 +213,68 @@ rc_encode_tree_free(void *tree)
     }
     lyd_free_tree((struct lyd_node *)tree);
 }
+
+static const char *
+rc_api_revision(const struct ly_ctx *ly_ctx)
+{
+    struct lys_module *ylv;
+
+    ylv = ly_ctx_get_module_implemented(ly_ctx, "ietf-yang-library");
+    if (!ylv || !ylv->revision) {
+        return NULL;
+    }
+    return ylv->revision;
+}
+
+static int
+rc_api_build(const struct ly_ctx *ly_ctx, const char *revision, struct lyd_node **root_out)
+{
+    struct lyd_node *root = NULL;
+    struct lyd_node *data = NULL;
+    struct lyd_node *ops = NULL;
+    struct lyd_node *leaf = NULL;
+    LY_ERR ret;
+
+    ret = lyd_new_path(NULL, ly_ctx, "/ietf-restconf:restconf", NULL, 0, &root);
+    if (ret != LY_SUCCESS) {
+        return -1;
+    }
+    if ((lyd_new_inner(root, NULL, "data", 0, &data) != LY_SUCCESS) ||
+            (lyd_new_inner(root, NULL, "operations", 0, &ops) != LY_SUCCESS) ||
+            (lyd_new_term(root, NULL, "yang-library-version", revision, 0, &leaf) != LY_SUCCESS)) {
+        lyd_free_tree(root);
+        return -1;
+    }
+    *root_out = root;
+    return 0;
+}
+
+int
+rc_encode_api_resource(const void *ctx, const char *revision, rc_encode_format_t fmt, char **out)
+{
+    const struct ly_ctx *ly_ctx = (const struct ly_ctx *)ctx;
+    struct lyd_node *root = NULL;
+    LY_ERR ret;
+
+    if (!ly_ctx || !out) {
+        return -1;
+    }
+    if (!revision) {
+        revision = rc_api_revision(ly_ctx);
+        if (!revision) {
+            *out = NULL;
+            return -1;
+        }
+    }
+    if (rc_api_build(ly_ctx, revision, &root) != 0) {
+        *out = NULL;
+        return -1;
+    }
+    ret = lyd_print_mem(out, root, (fmt == RC_ENCODE_XML) ? LYD_XML : LYD_JSON, LYD_PRINT_EMPTY_CONT);
+    lyd_free_tree(root);
+    if (ret != LY_SUCCESS) {
+        *out = NULL;
+        return -1;
+    }
+    return 0;
+}

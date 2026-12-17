@@ -5,6 +5,7 @@
  * Wired today:
  *   GET /.well-known/host-meta → 200 application/xrd+xml (§3.1, no auth)
  *   OPTIONS <any>              → 204 Allow + Accept-Patch (§4.1, no auth)
+ *   GET/HEAD <root>            → 200 conceptual API resource (§3.3, no auth)
  *   HEAD/GET <root>/data/...   → auth → operational session → NACM(sub) →
  *                                get_subtree → encode → 200 (§4.3)
  * Everything else answers 501 uniforme until methods-routing lands.
@@ -391,6 +392,54 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req, rc_http_respons
     rc_router_flux_end(&id, session);
 }
 
+/* §3.3 — conceptual API resource: data + operations + yang-library-version.
+ * Static metadata — answered before auth, like discovery. */
+static void
+rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req, rc_http_response_t *resp, int is_head)
+{
+    char path[RC_HTTP_PATH_MAX];
+    char query[256];
+    rc_encode_format_t fmt;
+    const void *ctx;
+    char *out = NULL;
+    size_t out_len;
+
+    rc_router_split_path(req->path, path, sizeof(path), query, sizeof(query));
+    if (query[0] != '\0') {
+        resp->status = 400;      /* consign read-query-params — none supported yet */
+        return;
+    }
+    if (rc_encode_select_output(rc_router_find_header(req, "accept"), &fmt) != 0) {
+        resp->status = 406;
+        return;
+    }
+    ctx = rc_store_acquire_context(r->store);
+    if (!ctx) {
+        resp->status = 500;
+        return;
+    }
+    if (rc_encode_api_resource(ctx, NULL, fmt, &out) != 0) {
+        rc_store_release_context(r->store);
+        resp->status = 500;
+        return;
+    }
+    rc_store_release_context(r->store);
+    out_len = strlen(out);
+
+    resp->status = 200;
+    (void)rc_router_add_header(resp, "content-type", rc_encode_media_type(fmt));
+    if (is_head) {
+        char cl[24];
+
+        snprintf(cl, sizeof(cl), "%zu", out_len);
+        (void)rc_router_add_header(resp, "content-length", cl);
+        free(out);
+    } else {
+        resp->body = (unsigned char *)out;
+        resp->body_len = out_len;
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* dispatch                                                            */
 /* ------------------------------------------------------------------ */
@@ -416,6 +465,10 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req, rc_http_response_
         return 0;
     }
     if ((strcmp(req->method, "GET") == 0) || (strcmp(req->method, "HEAD") == 0)) {
+        if (strcmp(path, r->root) == 0) {
+            rc_router_api_resource(r, req, resp, strcmp(req->method, "HEAD") == 0);
+            return 0;
+        }
         rc_router_flux_get(r, req, resp, strcmp(req->method, "HEAD") == 0);
         return 0;
     }
