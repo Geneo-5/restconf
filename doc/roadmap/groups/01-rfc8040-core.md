@@ -23,7 +23,7 @@ Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir doc/abstrac
 `GET /restconf` → relation `restconf` **exactement une** (§3.1, best practice RFC 7320) ; corps YANG-encodé indiquant où vit l'API.
 
 ### media-types-encoding — Médias & encodage
-**Status:** todo
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 

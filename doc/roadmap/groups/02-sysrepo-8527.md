@@ -37,7 +37,7 @@ Optionnel ; capability `urn:ietf:params:restconf:capability:with-operational-def
 Optionnel ; capability `urn:ietf:params:restconf:capability:with-origin:1.0` ; ajout d'annotations `origin` (ietf-origin, RFC 8342 §5.3.4) ; **400** + error-tag `invalid-value` si datastore invalide ; annotations omises pour enfants dont la valeur matche le parent. **Différé** (validé propriétaire, 2026-12-16).
 
 ### libyang-context — Contexte libyang & modules
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
