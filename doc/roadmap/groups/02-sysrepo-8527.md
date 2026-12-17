@@ -13,7 +13,7 @@ Attentes issues de RFC 8527 ( extensions RESTCONF pour NMDA, RFC 8342 ) et de l'
 **Complexity:** complex
 **Export:** non
 
-`sr_connect` → `sr_session_start(conn, datastore, &session)` → `sr_get_subtree` / `sr_edit_batch` / `sr_rpc_send_tree` → `sr_disconnect` ; couche `store` (voir doc/abstractions.md) ; candidate vs running selon RFC 8342 ; atomicité des edit-config (tout ou rien).
+`sr_connect` → `sr_session_start(conn, datastore, &session)` → `sr_get_subtree` / `sr_edit_batch` / `sr_rpc_send_tree` → `sr_disconnect` ; couche `store` (voir doc/abstractions.md) ; candidate vs running selon RFC 8342 ; atomicité des edit-config (tout ou rien). **Progress (2026-12-17)** : construction du router — `sr_connect` + session globale RUNNING + `rc_nacm_init` ; par requête — session opérationnelle (`RC_DS_OPERATIONAL`) démarrée puis stoppée ; lecture via `sr_get_subtree`. Reste : édition (`sr_edit_batch` + `sr_apply_changes` + `sr_discard_changes`) et RPC (`sr_rpc_send_tree`).
 
 ### datastores-8527 — Datastores RFC 8527
 **Status:** todo

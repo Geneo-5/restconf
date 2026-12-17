@@ -1,13 +1,17 @@
 /*
  * router — pure dispatch layer (method × URI → response).
  *
- * Profile: doc/abstractions.md (router — aucune dépendance). Sees only the
- * http contract (request/response plain structs) today; as layers wire in it
- * will also see auth/nacm/store/encode contracts — never nghttp2_*, jwt_*,
+ * Profile: doc/abstractions.md (router — aucune dépendance). Sees only our
+ * layer contracts (http/auth/nacm/store/encode) — never nghttp2_*, jwt_*,
  * sr_*, sr_nacm_* or ly_*. Logic lives here, not in main.c.
  *
- * Pure by construction: no sockets, no files, no globals — a request in, a
- * response out. Failures are expressed as uniforme error responses, not
+ * Owns the per-request flux (thread 1): auth → session → NACM → dispatch →
+ * encode → response. Discovery (host-meta, OPTIONS) answers before auth —
+ * static metadata, no identity needed. Everything else requires a valid
+ * Bearer token; any validation failure is a uniform 401.
+ *
+ * Pure by construction: no sockets, no files, no globals beyond the owned
+ * collaborators. Failures are expressed as uniforme error responses, not
  * return codes (the http layer turns a nonzero return into a 500).
  */
 
@@ -19,9 +23,11 @@
 typedef struct rc_router rc_router_t;
 
 /* root = the RESTCONF root path, e.g. "/restconf" (no trailing slash, must
- * start with '/'). Returns NULL on a malformed root. */
+ * start with '/'). Connects the store and initializes NACM (global RUNNING
+ * session, netopeer pattern). Returns NULL on failure. */
 rc_router_t *rc_router_new(const char *root);
 
+/* Destroys NACM, stops the global session, disconnects the store. */
 void rc_router_free(rc_router_t *r);
 
 /* Dispatch a request and fill resp (status, headers, malloc'd body — the

@@ -1,11 +1,16 @@
 /*
- * router — pure dispatch layer. See router.h for the contract.
+ * router — pure dispatch layer + per-request flux. See router.h for the
+ * contract.
  *
- * Implemented today (root-discovery + OPTIONS, RFC 8040 §3.1/§4.1):
- *   GET /.well-known/host-meta → 200, application/xrd+xml, exactly one
- *                                 "restconf" Link (href = root)
- *   OPTIONS <any>              → 204, Allow + Accept-Patch (§4.1 MUST)
+ * Wired today:
+ *   GET /.well-known/host-meta → 200 application/xrd+xml (§3.1, no auth)
+ *   OPTIONS <any>              → 204 Allow + Accept-Patch (§4.1, no auth)
+ *   HEAD/GET <root>/data/...   → auth → operational session → NACM(sub) →
+ *                                get_subtree → encode → 200 (§4.3)
  * Everything else answers 501 uniforme until methods-routing lands.
+ *
+ * Statuses only — bodies arrive with the structured-errors point. Query
+ * parameters are rejected (400) until read-query-params lands.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -13,17 +18,26 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
+#include "auth.h"
+#include "encode.h"
+#include "nacm.h"
 #include "router.h"
+#include "store.h"
 
 struct rc_router {
     char root[RC_HTTP_PATH_MAX];
+    rc_store_t *store;
+    rc_store_session_t *nacm_session;   /* global RUNNING — NACM init only */
+    rc_nacm_sub_t *nacm_sub;            /* opaque, never dereferenced */
 };
 
 rc_router_t *
 rc_router_new(const char *root)
 {
     rc_router_t *r;
+    int ret;
 
     if (!root || (root[0] != '/') || (root[1] == '\0')) {
         return NULL;
@@ -40,13 +54,94 @@ rc_router_new(const char *root)
             r->root[len - 1] = '\0';
         }
     }
+
+    ret = rc_store_connect(&r->store);
+    if (ret != 0) {
+        free(r);
+        return NULL;
+    }
+    ret = rc_store_session_start(r->store, RC_DS_RUNNING, &r->nacm_session);
+    if (ret != 0) {
+        rc_store_disconnect(r->store);
+        free(r);
+        return NULL;
+    }
+    ret = rc_nacm_init(r->nacm_session, &r->nacm_sub);
+    if (ret != 0) {
+        rc_store_session_stop(r->nacm_session);
+        rc_store_disconnect(r->store);
+        free(r);
+        return NULL;
+    }
     return r;
 }
 
 void
 rc_router_free(rc_router_t *r)
 {
+    if (!r) {
+        return;
+    }
+    rc_nacm_destroy();
+    rc_store_session_stop(r->nacm_session);
+    rc_store_disconnect(r->store);
     free(r);
+}
+
+/* ------------------------------------------------------------------ */
+/* small helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+static const char *
+rc_router_find_header(const rc_http_request_t *req, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < req->header_count; i++) {
+        if (strcasecmp(req->headers[i].name, name) == 0) {
+            return req->headers[i].value;
+        }
+    }
+    return NULL;
+}
+
+static int
+rc_router_hex(int c)
+{
+    if ((c >= '0') && (c <= '9')) {
+        return c - '0';
+    }
+    if ((c >= 'A') && (c <= 'F')) {
+        return c - 'A' + 10;
+    }
+    if ((c >= 'a') && (c <= 'f')) {
+        return c - 'a' + 10;
+    }
+    return -1;
+}
+
+/* Bounded percent-decoding (%XX). Invalid sequences pass through. */
+static void
+rc_router_url_decode(char *dst, size_t cap, const char *src)
+{
+    size_t di = 0;
+
+    while ((*src != '\0') && (di + 1 < cap)) {
+        int hi;
+        int lo;
+
+        if ((*src == '%') && (src[1] != '\0') && (src[2] != '\0')) {
+            hi = rc_router_hex((unsigned char)src[1]);
+            lo = rc_router_hex((unsigned char)src[2]);
+            if ((hi >= 0) && (lo >= 0)) {
+                dst[di++] = (char)((hi << 4) | lo);
+                src += 3;
+                continue;
+            }
+        }
+        dst[di++] = *src++;
+    }
+    dst[di] = '\0';
 }
 
 /* Split "/a/b?x=1" into path "/a/b" and query "x=1" (query may be empty). */
@@ -88,6 +183,39 @@ rc_router_add_header(rc_http_response_t *resp, const char *name, const char *val
     return 0;
 }
 
+/* Strip the root + "/data" prefix and percent-decode → YANG path.
+ * Returns 0 on success (out filled), -1 if outside the root or malformed. */
+static int
+rc_router_yang_path(rc_router_t *r, const char *path, char *out, size_t cap)
+{
+    size_t root_len = strlen(r->root);
+    const char *rem;
+
+    if (strncmp(path, r->root, root_len) != 0) {
+        return -1;
+    }
+    rem = path + root_len;
+    if ((rem[0] != '/') && (rem[0] != '\0')) {
+        return -1;      /* "/restconffoo" — not under the root */
+    }
+    if ((strcmp(rem, "/data") == 0) || (strcmp(rem, "/data/") == 0)) {
+        rem = "/";
+    } else if ((strncmp(rem, "/data/", 6) == 0)) {
+        rem += 5;       /* "/data/x" → "/x" — keep the leading '/' */
+    } else {
+        return -1;      /* only /data today — consign methods-routing */
+    }
+    rc_router_url_decode(out, cap, rem);
+    if (out[0] != '/') {
+        return -1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* discovery (no auth — static metadata)                               */
+/* ------------------------------------------------------------------ */
+
 /* §3.1 — exactly one "restconf" relation, corps XRD XML fixe. */
 static void
 rc_router_host_meta(rc_router_t *r, rc_http_response_t *resp)
@@ -99,11 +227,7 @@ rc_router_host_meta(rc_router_t *r, rc_http_response_t *resp)
             "<XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'>\n"
             "    <Link rel='restconf' href='%s'/>\n"
             "</XRD>\n", r->root);
-    if (len < 0) {
-        resp->status = 500;
-        return;
-    }
-    if ((size_t)len >= sizeof(body)) {
+    if ((len < 0) || ((size_t)len >= sizeof(body))) {
         resp->status = 500;
         return;
     }
@@ -126,9 +250,150 @@ rc_router_options(rc_http_response_t *resp)
 {
     resp->status = 204;
     /* honest Allow: only what answers today — grows as methods land */
-    (void)rc_router_add_header(resp, "allow", "GET, OPTIONS");
+    (void)rc_router_add_header(resp, "allow", "GET, HEAD, OPTIONS");
     (void)rc_router_add_header(resp, "accept-patch", "application/json-patch+json");
 }
+
+/* ------------------------------------------------------------------ */
+/* flux                                                                */
+/* ------------------------------------------------------------------ */
+
+/* Auth + operational session + NACM user. Fills resp (401/500) and returns
+ * -1 on failure; fills id/session and returns 0 on success. */
+static int
+rc_router_flux_begin(rc_router_t *r, const rc_http_request_t *req,
+        rc_identity_t *id, rc_store_session_t **sess_out, rc_http_response_t *resp)
+{
+    const char *auth = rc_router_find_header(req, "authorization");
+    int ret;
+
+    memset(id, 0, sizeof(*id));
+    *sess_out = NULL;
+
+    if (!auth || (rc_auth_validate(auth, id) != 0)) {
+        resp->status = 401;      /* uniforme — no detail leaked */
+        rc_identity_free(id);
+        return -1;
+    }
+    ret = rc_store_session_start(r->store, RC_DS_OPERATIONAL, sess_out);
+    if (ret != 0) {
+        resp->status = 500;
+        rc_identity_free(id);
+        return -1;
+    }
+    ret = rc_nacm_set_user(*sess_out, id->sub);
+    if (ret != 0) {
+        resp->status = 500;
+        rc_store_session_stop(*sess_out);
+        *sess_out = NULL;
+        rc_identity_free(id);
+        return -1;
+    }
+    return 0;
+}
+
+static void
+rc_router_flux_end(rc_identity_t *id, rc_store_session_t *session)
+{
+    if (session) {
+        rc_store_session_stop(session);
+    }
+    rc_identity_free(id);
+}
+
+/* get_subtree → print → fill 200 (or 404/500). HEAD keeps headers, drops body. */
+static void
+rc_router_flux_read(rc_router_t *r, rc_store_session_t *session, const char *yang_path,
+        rc_encode_format_t fmt, int is_head, rc_http_response_t *resp)
+{
+    const void *ctx;
+    rc_store_data_t *data = NULL;
+    const void *tree;
+    char *out = NULL;
+    int ret;
+    size_t out_len;
+
+    ctx = rc_store_acquire_context(r->store);
+    if (!ctx) {
+        resp->status = 500;
+        return;
+    }
+    ret = rc_store_get_subtree(session, yang_path, &data);
+    if ((ret != 0) && (ret != 5)) {      /* 5 = SR_ERR_NOT_FOUND */
+        rc_store_release_context(r->store);
+        resp->status = 500;
+        return;
+    }
+    if ((ret == 5) || (!data)) {
+        rc_store_release_context(r->store);
+        resp->status = 404;
+        return;
+    }
+    tree = rc_store_data_tree(data);
+    if (!tree || (rc_encode_print(tree, fmt, 0, &out) != 0)) {
+        rc_store_data_free(data);
+        rc_store_release_context(r->store);
+        resp->status = 500;
+        return;
+    }
+    out_len = strlen(out);
+
+    resp->status = 200;
+    (void)rc_router_add_header(resp, "content-type", rc_encode_media_type(fmt));
+    if (is_head) {
+        char cl[24];
+
+        snprintf(cl, sizeof(cl), "%zu", out_len);
+        (void)rc_router_add_header(resp, "content-length", cl);
+        free(out);
+    } else {
+        resp->body = (unsigned char *)out;
+        resp->body_len = out_len;
+    }
+
+    rc_store_data_free(data);
+    rc_store_release_context(r->store);
+}
+
+static void
+rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req, rc_http_response_t *resp, int is_head)
+{
+    char path[RC_HTTP_PATH_MAX];
+    char query[256];
+    char yang_path[RC_HTTP_PATH_MAX];
+    rc_identity_t id;
+    rc_store_session_t *session = NULL;
+    rc_encode_format_t fmt;
+    int accept_rc;
+
+    memset(&id, 0, sizeof(id));
+    rc_router_split_path(req->path, path, sizeof(path), query, sizeof(query));
+
+    if (query[0] != '\0') {
+        resp->status = 400;      /* consign read-query-params — none supported yet */
+        return;
+    }
+    if (rc_router_flux_begin(r, req, &id, &session, resp) != 0) {
+        return;
+    }
+    if (rc_router_yang_path(r, path, yang_path, sizeof(yang_path)) != 0) {
+        resp->status = 404;      /* outside the root — consign methods-routing */
+        rc_router_flux_end(&id, session);
+        return;
+    }
+    accept_rc = rc_encode_select_output(rc_router_find_header(req, "accept"), &fmt);
+    if (accept_rc != 0) {
+        resp->status = 406;
+        rc_router_flux_end(&id, session);
+        return;
+    }
+    rc_router_flux_read(r, session, yang_path, fmt, is_head, resp);
+    rc_router_flux_end(&id, session);
+}
+
+/* ------------------------------------------------------------------ */
+/* dispatch                                                            */
+/* ------------------------------------------------------------------ */
 
 int
 rc_router_handle(rc_router_t *r, const rc_http_request_t *req, rc_http_response_t *resp)
@@ -148,6 +413,10 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req, rc_http_response_
     }
     if (strcmp(req->method, "OPTIONS") == 0) {
         rc_router_options(resp);
+        return 0;
+    }
+    if ((strcmp(req->method, "GET") == 0) || (strcmp(req->method, "HEAD") == 0)) {
+        rc_router_flux_get(r, req, resp, strcmp(req->method, "HEAD") == 0);
         return 0;
     }
 

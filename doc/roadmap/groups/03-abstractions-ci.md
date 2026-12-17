@@ -9,11 +9,11 @@ Couches d'abstraction (cadre EBIOS, voir `doc/abstractions.md`) et stratégie CI
 ## Items
 
 ### couches — Couches d'abstraction
-**Status:** todo
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
- Implémenter les couches proposées dans `doc/abstractions.md` : `http` (nghttp2), `auth` (libjwt), `encode` (libyang — UN chemin, pas de couche par format), `nacm` (sysrepo), `store` (sysrepo), `router` (pur). Composition root dans `main.c`. Critère : aucun `nghttp2_*`/`jwt_*`/`sr_*`/`sr_nacm_*` hors de sa couche ; aucun code JSON/XML écrit à la main.
+ Implémenter les couches proposées dans `doc/abstractions.md` : `http` (nghttp2), `auth` (libjwt), `encode` (libyang — UN chemin, pas de couche par format), `nacm` (sysrepo), `store` (sysrepo), `router` (pur). Composition root dans `main.c`. Critère : aucun `nghttp2_*`/`jwt_*`/`sr_*`/`sr_nacm_*` hors de sa couche ; aucun code JSON/XML écrit à la main. **Progress (2026-12-17)** : toutes les couches créées et câblées — `http` (boucle h2c), `auth` (validation JWT profil archivé), `encode` (sélection + print libyang), `nacm` (wrappers sur handles opaques store), `store` (connect/session/lecture + escape hatch `rc_store_session_raw` pour la couche nacm), `router` (flux découverte/OPTIONS/auth/NACM/lecture câblé). Reste : édition/RPC dans le flux ; vérification finale que aucun symbole externe n'apparaît hors de sa couche.
 
 ### thread-model — Modèle de threads (2 max)
 **Status:** todo

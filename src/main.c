@@ -5,11 +5,11 @@
  * server speaks HTTP/2 Cleartext only and never holds certificates.
  *
  * Composition root: argument/config parsing, then the blocking h2c loop.
- * Wired today: nghttp2 h2c listener (src/http.c) + pure dispatch (src/router.c).
+ * Wired today: nghttp2 h2c listener (src/http.c) + request pipeline
+ * (src/router.c): discovery, OPTIONS, JWT auth, NACM, sysrepo reads.
  * Layers not wired yet (arrive with their roadmap points):
- *   1. JWT bearer validation       — src/auth.c (profile: doc/jwt-profile.md)
- *   2. NACM enforcement            — src/nacm.c (wired with the flux)
- *   3. sysrepo sessions            — src/store.c (wired with the flux)
+ *   1. Edit/RPC flux               — POST/PUT/PATCH/DELETE, RPC (src/router.c)
+ *   2. Structured error bodies     — src/router.c (status-only today)
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -215,7 +215,7 @@ main(int argc, char **argv)
         rc_router_t *router = rc_router_new("/restconf");
 
         if (!router) {
-            fprintf(stderr, "restconf: built-in root path is invalid\n");
+            fprintf(stderr, "restconf: cannot initialize router (store connect / NACM init failed)\n");
             return 2;
         }
         cfg.bind = bind;

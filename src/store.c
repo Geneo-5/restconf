@@ -79,6 +79,15 @@ rc_store_session_start(rc_store_t *store, rc_store_ds_t datastore, rc_store_sess
     return 0;
 }
 
+const void *
+rc_store_session_raw(rc_store_session_t *session)
+{
+    if (!session) {
+        return NULL;
+    }
+    return session->session;
+}
+
 void
 rc_store_session_stop(rc_store_session_t *session)
 {

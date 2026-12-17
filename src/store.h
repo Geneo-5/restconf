@@ -64,6 +64,10 @@ const void *rc_store_data_tree(rc_store_data_t *data);
 /* Release a data handle (tree, context lock, structure). NULL-safe. */
 void rc_store_data_free(rc_store_data_t *data);
 
+/* Opaque raw handle of a session — dereferenced ONLY by the nacm layer
+ * (cast to sr_session_ctx_t * there). NULL-safe. Never escapes further. */
+const void *rc_store_session_raw(rc_store_session_t *session);
+
 /* Acquire the process libyang context shared with sysrepo — cast to
  * const struct ly_ctx * in the encode layer. Release with
  * rc_store_release_context(). NULL on failure. */
