@@ -5,13 +5,11 @@
  * server speaks HTTP/2 Cleartext only and never holds certificates.
  *
  * Composition root: argument/config parsing, then the blocking h2c loop.
- * Layers not wired yet (router/store/auth arrive with their roadmap points):
- *   1. nghttp2 h2c listener        — src/http.c (this commit)
- *   2. router + media-types        — pending
- *   3. NACM enforcement            — src/nacm.c (wired by the router)
- *   4. sysrepo sessions            — pending
- *
- * JWT bearer validation lives in src/auth.c (profile: doc/jwt-profile.md).
+ * Wired today: nghttp2 h2c listener (src/http.c) + pure dispatch (src/router.c).
+ * Layers not wired yet (arrive with their roadmap points):
+ *   1. JWT bearer validation       — src/auth.c (profile: doc/jwt-profile.md)
+ *   2. NACM enforcement            — src/nacm.c (wired with the flux)
+ *   3. sysrepo sessions            — src/store.c (wired with the flux)
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -21,6 +19,7 @@
 #include <string.h>
 
 #include "http.h"
+#include "router.h"
 
 #ifndef RESTCONF_VERSION
 #define RESTCONF_VERSION "dev"
@@ -29,19 +28,13 @@
 #define RC_CONFIG_MAX_BYTES 4096
 
 /* ------------------------------------------------------------------ */
-/* stub handler — replaced by the router once it exists                 */
+/* handler — the router is the request pipeline                          */
 /* ------------------------------------------------------------------ */
 
 static int
-rc_stub_handler(const rc_http_request_t *req, rc_http_response_t *resp, void *user)
+rc_router_handler(const rc_http_request_t *req, rc_http_response_t *resp, void *user)
 {
-    (void)req;
-    (void)user;
-    resp->status = 501;
-    resp->header_count = 0;
-    resp->body = NULL;
-    resp->body_len = 0;
-    return 0;
+    return rc_router_handle((rc_router_t *)user, req, resp);
 }
 
 /* ------------------------------------------------------------------ */
@@ -218,7 +211,20 @@ main(int argc, char **argv)
         }
     }
 
-    cfg.bind = bind;
-    cfg.max_body = 0;   /* → RC_HTTP_MAX_BODY */
-    return rc_http_serve(&cfg, rc_stub_handler, NULL);
+    {
+        rc_router_t *router = rc_router_new("/restconf");
+
+        if (!router) {
+            fprintf(stderr, "restconf: built-in root path is invalid\n");
+            return 2;
+        }
+        cfg.bind = bind;
+        cfg.max_body = 0;   /* → RC_HTTP_MAX_BODY */
+        {
+            int serve_rc = rc_http_serve(&cfg, rc_router_handler, router);
+
+            rc_router_free(router);
+            return serve_rc;
+        }
+    }
 }

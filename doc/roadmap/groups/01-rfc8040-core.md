@@ -16,11 +16,11 @@ Attentes issues de RFC 8040 ( lus directement — ne pas réinventer ). Transpor
 Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir doc/abstractions.md) ; une session nghttp2 par connexion ; livraison requête→handler→réponse sans exposer nghttp2 ailleurs. **Jamais de TLS dans le processus.** Thread 1 du modèle à 2 threads (voir groupe abstractions-ci, point thread-model). **Progress (2026-12-16):** bind configurable en ligne de commande ou fichier de conf ; socket unix préféré, TCP local par défaut — défaut validé par le propriétaire : `127.0.0.1:8080` (2026-12-16). **Implémenté (2026-12-16, fa7c771)** : boucle poll (listen + ≤64 connexions non-bloquantes, sweep idle 30 s, deadline write 5 s) ; assembly bornée ( pseudo `:method`/`:path`, ≤64 en-têtes, ≤1 MiB body ) ; dispatch différé après `mem_recv` ; handler synchrone ; rejets uniformes 400/413/500 ; fermeture gracieuse (shutdown + drain borné) ; preface SETTINGS soumis explicitement (nghttp2 n'en queue aucun pour un serveur) ; composition root (`--bind`/`--config`/`--help`/`--version`, priorité `--bind` > `--config` > défaut, handler stub 501 uniforme). Gates verts (complexity/format/cppcheck/build) ; smoke 15/15 TCP + unix + config + POST.
 
 ### root-discovery — Découverte racine
-**Status:** todo
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
-`GET /restconf` → relation `restconf` **exactement une** (§3.1, best practice RFC 7320) ; corps YANG-encodé indiquant où vit l'API.
+`GET /restconf` → relation `restconf` **exactement une** (§3.1, best practice RFC 7320) ; corps YANG-encodé indiquant où vit l'API. **Progress (2026-12-17)** : couche `router` créée (`src/router.{c,h}`, dispatch pur méthode × URI, aucune dépendance externe) ; `GET /.well-known/host-meta` → 200 `application/xrd+xml`, corps XRD fixe avec **exactement une** relation `restconf` (href = racine `/restconf`), tolérant la query string ; composition root câblée (`main.c` passe le router comme handler). Reste : corps YANG-encodé de `GET /restconf` (attend la mise en flux store/encode).
 
 ### media-types-encoding — Médias & encodage
 **Status:** in_progress
@@ -30,11 +30,11 @@ Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir doc/abstrac
 `application/yang-data+json` et `application/yang-data+xml` (§3.2, §11.3) ; **MUST** supporter ≥1, **SHOULD** les deux ; `Content-Type` requis si body ; `Accept` géré → **406** si rien d'accepté ; **415** si input non supporté (§5.2) ; défaut = préférence serveur si pas d'`Accept`. **UN chemin d'encodage** via la couche `encode` (libyang : `lyd_print_mem` sortie, `lyd_parse_data` entrée) — aucune duplication JSON/XML ailleurs.
 
 ### methods-routing — Méthodes & routage
-**Status:** todo
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-OPTIONS / HEAD / GET / POST / PUT / PATCH / DELETE (§4) ; correspondance CRUD↔NETCONF : HEAD/GET→`<get>`/`<get-config>` ; POST→`<edit-config>` create **ou** invocation d'opération ; PUT→`<copy-config>` (datastore) **ou** `<edit-config>` create/replace (data) ; PATCH→`<edit-config>` selon contenu ; DELETE→`<edit-config>` delete. Router = couche pure sans dépendance externe.
+OPTIONS / HEAD / GET / POST / PUT / PATCH / DELETE (§4) ; correspondance CRUD↔NETCONF : HEAD/GET→`<get>`/`<get-config>` ; POST→`<edit-config>` create **ou** invocation d'opération ; PUT→`<copy-config>` (datastore) **ou** `<edit-config>` create/replace (data) ; PATCH→`<edit-config>` selon contenu ; DELETE→`<edit-config>` delete. Router = couche pure sans dépendance externe. **Progress (2026-12-17)** : couche `router` câblée ; `OPTIONS` → 204 avec `Allow: GET, OPTIONS` (honnête — grandit au fil des méthodes) + `Accept-Patch: application/json-patch+json` (§4.1 MUST) ; tout le reste → 501 uniforme tant que le flux n'est pas câblé. Reste : HEAD/GET/POST/PUT/PATCH/DELETE réels.
 
 ### status-caching — Statuts & mise en cache
 **Status:** todo
