@@ -28,14 +28,14 @@ rc_media_type_matches(const char *value, const char *subtype)
     size_t prefix = strlen("application/yang-data+");
     size_t need = prefix + strlen(subtype);
 
-    if (!value || strncmp(value, "application/yang-data+", prefix) != 0) {
+    if (!value || (strncmp(value, "application/yang-data+", prefix) != 0)) {
         return 0;
     }
     /* allow an optional "; charset=..." suffix after the subtype */
     if (strncmp(value + prefix, subtype, strlen(subtype)) != 0) {
         return 0;
     }
-    if (value[need] == '\0' || value[need] == ';' || value[need] == ' ' || value[need] == '\t') {
+    if ((value[need] == '\0') || (value[need] == ';') || (value[need] == ' ') || (value[need] == '\t')) {
         return 1;
     }
     return 0;
@@ -102,7 +102,7 @@ rc_accept_item_format(const char *item, rc_encode_format_t *fmt)
 
     semi = strchr(item, ';');
     len = semi ? (size_t)(semi - item) : strlen(item);
-    if (len == 0 || len >= sizeof(media)) {
+    if ((len == 0) || (len >= sizeof(media))) {
         return -1;
     }
     memcpy(media, item, len);
@@ -111,7 +111,7 @@ rc_accept_item_format(const char *item, rc_encode_format_t *fmt)
     if (len == 0) {
         return -1;
     }
-    if (strcmp(media, "*/*") == 0 || strcmp(media, "application/yang-data/*") == 0) {
+    if ((strcmp(media, "*/*") == 0) || (strcmp(media, "application/yang-data/*") == 0)) {
         *fmt = RC_ENCODE_JSON;      /* server preference within the wildcard */
         return 0;
     }
@@ -139,7 +139,7 @@ rc_encode_select_output(const char *accept, rc_encode_format_t *fmt)
     if (!fmt) {
         return -1;
     }
-    if (!accept || accept[0] == '\0') {
+    if (!accept || (accept[0] == '\0')) {
         *fmt = RC_ENCODE_JSON;      /* server preference */
         return 0;
     }

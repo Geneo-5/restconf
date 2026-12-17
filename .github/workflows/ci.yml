@@ -52,7 +52,24 @@ jobs:
       - name: Smoke test
         env:
           LD_LIBRARY_PATH: ${{ env.PREFIX }}/lib
-        run: $BUILD_DIR/restconf
+        run: |
+          set -e
+          $BUILD_DIR/restconf --version
+          $BUILD_DIR/restconf --help
+          $BUILD_DIR/restconf --bind tcp:127.0.0.1:18080 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          code=000
+          for i in $(seq 1 50); do
+            code=$(curl -s --http2-prior-knowledge -o /dev/null --max-time 1 -w '%{http_code}' http://127.0.0.1:18080/ || true)
+            if [ "$code" != "000" ]; then break; fi
+            sleep 0.2
+          done
+          echo "smoke probe: HTTP $code"
+          [ "$code" != "000" ]
+          kill $SERVER_PID 2>/dev/null || true
+          wait $SERVER_PID 2>/dev/null || true
+          trap - EXIT
 
   static:
     name: Static analysis (cppcheck, clang-tidy)

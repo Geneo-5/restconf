@@ -32,7 +32,13 @@ Couches d'abstraction (cadre EBIOS, voir `doc/abstractions.md`) et stratégie CI
 **Complexity:** simple
 **Export:** non
 
- `.github/workflows/ci.yml` : jobs `format` (uncrustify), `build` (bootstrap caché → configure → build → smoke), `static` (cppcheck + clang-tidy), `sanitize` (ASan/UBSan, WERROR relâché). Cache `build-ext/install` clé sur `scripts/bootstrap.sh`. Tests volontairement ABSENTS — arrivent avec le groupe tests ; ne pas les simuler.
+ `.github/workflows/ci.yml` : jobs `format` (uncrustify), `build` (bootstrap caché → configure → build → smoke), `static` (cppcheck + clang-tidy + complexity), `sanitize` (ASan/UBSan, WERROR relâché). Cache `build-ext/install` clé sur `scripts/bootstrap.sh`. Tests volontairement ABSENTS — arrivent avec le groupe tests ; ne pas les simuler. Le smoke test ne lance PAS le serveur en avant-plan (il bloquerait jusqu'au timeout) : il vérifie `--version`/`--help`, démarre le serveur en arrière-plan sur `tcp:127.0.0.1:18080`, sonde le listener avec `curl --http2-prior-knowledge` (le serveur parle h2c uniquement) et tue le processus — code HTTP ≠ 000 requis.
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-17 | propriétaire | Le smoke test bloque (lance le serveur en avant-plan → timeout) et le format-check échoue. | Smoke test réécrit en sonde + kill ; `src/encode.c` reformaté (`cmake --build build --target format`). Commit unique code + roadmap quand tous les gates passent. |
 
 ### ebios-review — Revue EBIOS des dépendances
 **Status:** todo
