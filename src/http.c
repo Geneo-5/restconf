@@ -3,9 +3,16 @@
  * model). Contract: http.h. Speaks HTTP/2 Cleartext only — TLS is terminated
  * by the reverse proxy in front of this process, never here.
  *
- * Bounded by design (ANSSI): fixed header/body/path bounds, snprintf, no
- * unbounded reads, EINTR handled, everything closed on the way out. A slow
- * handler stalls every connection — the accepted price of the 2-thread model.
+ * Multiplexing: a single connection carries many streams (the reverse proxy
+ * relies on this — a page fires many parallel requests). Each stream gets its
+ * own bounded assembly state from a fixed per-connection pool; completed
+ * streams are dispatched synchronously right after the bytes that completed
+ * them are drained, and the connection stays alive for the next stream.
+ * A slow handler still stalls every connection — the accepted price of the
+ * 2-thread model.
+ *
+ * Bounded by design (ANSSI): fixed header/body/path/stream bounds, snprintf,
+ * no unbounded reads, EINTR handled, everything closed on the way out.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -31,6 +38,7 @@
 #include "http.h"
 
 #define RC_HTTP_MAX_CONNS      64
+#define RC_HTTP_MAX_STREAMS    16
 #define RC_HTTP_READ_BUF       16384
 #define RC_HTTP_WRITE_DEADLINE_MS 5000
 #define RC_HTTP_IDLE_TIMEOUT_S 30
@@ -47,27 +55,36 @@ typedef struct {
     size_t off;
 } rc_mem_body_t;
 
+/* Per-stream assembly state — one slot from the connection's fixed pool.
+ * Headers live on the heap (the big part); method/path stay inline. */
+typedef struct {
+    int32_t stream_id;
+    int in_use;
+    int ready;              /* END_STREAM seen — dispatch me */
+    int poison;
+    char method[RC_HTTP_METHOD_MAX];
+    char path[RC_HTTP_PATH_MAX];
+    size_t header_count;
+    rc_http_header_t *headers;   /* heap — http-owned */
+    unsigned char *body;         /* assembly buffer — http-owned */
+    size_t body_len;
+    size_t body_cap;
+    unsigned char *resp_copy;    /* submit-time copy — http-owned */
+    rc_mem_body_t mem_body;      /* lives across submit → flush */
+} rc_stream_t;
+
+/* Connection — fd + nghttp2 session + the stream pool. No assembly here. */
 typedef struct {
     int fd;                          /* -1 = free slot */
     nghttp2_session *session;
     rc_http_handler_t handler;
     void *user;
     size_t max_body;
-    int assembling;
-    int dispatched;
-    int poison;
-    int32_t stream_id;
-    char method[RC_HTTP_METHOD_MAX];
-    char path[RC_HTTP_PATH_MAX];
-    size_t header_count;
-    rc_http_header_t headers[RC_HTTP_MAX_HEADERS];
-    unsigned char *body;             /* assembly buffer — http-owned */
-    size_t body_len;
-    size_t body_cap;
-    unsigned char *resp_copy;        /* submit-time copy — http-owned */
-    unsigned char *resp_body;        /* router buffer — http-owned after dispatch */
-    rc_mem_body_t mem_body;          /* lives across submit → flush */
+    int teardown;                    /* pool overflow beyond reject list — drop */
     struct timespec last_activity;
+    rc_stream_t streams[RC_HTTP_MAX_STREAMS];
+    int32_t reject[RC_HTTP_MAX_STREAMS];   /* streams refused (pool full) */
+    size_t reject_count;
 } rc_conn_t;
 
 /* ------------------------------------------------------------------ */
@@ -151,55 +168,100 @@ rc_http_parse_bind(const char *spec, rc_http_bind_t *out)
 }
 
 /* ------------------------------------------------------------------ */
+/* stream allocator                                                    */
+/* ------------------------------------------------------------------ */
+
+static rc_stream_t *
+rc_stream_find(rc_conn_t *c, int32_t id)
+{
+    size_t i;
+
+    for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+        if (c->streams[i].in_use && (c->streams[i].stream_id == id)) {
+            return &c->streams[i];
+        }
+    }
+    return NULL;
+}
+
+static void
+rc_stream_init(rc_stream_t *s, int32_t id)
+{
+    memset(s, 0, sizeof(*s));
+    s->in_use = 1;
+    s->stream_id = id;
+    s->headers = malloc(RC_HTTP_MAX_HEADERS * sizeof(rc_http_header_t));
+    if (!s->headers) {
+        s->poison = RC_POISON_OTHER;   /* uniforme reject at dispatch */
+    }
+}
+
+static rc_stream_t *
+rc_stream_alloc(rc_conn_t *c, int32_t id)
+{
+    size_t i;
+
+    for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+        if (c->streams[i].in_use && (c->streams[i].stream_id == id)) {
+            return &c->streams[i];     /* already assembling — caller decides */
+        }
+    }
+    for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+        if (!c->streams[i].in_use) {
+            rc_stream_init(&c->streams[i], id);
+            return &c->streams[i];
+        }
+    }
+    return NULL;
+}
+
+/* Release the slot completely — heap + assembly + submit artifacts. */
+static void
+rc_stream_release(rc_stream_t *s)
+{
+    free(s->headers);
+    free(s->body);
+    free(s->resp_copy);
+    memset(s, 0, sizeof(*s));
+}
+
+/* ------------------------------------------------------------------ */
 /* assembly                                                            */
 /* ------------------------------------------------------------------ */
 
-static void
-rc_assembly_reset(rc_conn_t *c, int32_t stream_id)
-{
-    free(c->body);
-    c->body = NULL;
-    c->body_len = 0;
-    c->body_cap = 0;
-    c->method[0] = '\0';
-    c->path[0] = '\0';
-    c->header_count = 0;
-    c->poison = RC_POISON_NONE;
-    c->assembling = 1;
-    c->dispatched = 0;
-    c->stream_id = stream_id;
-}
-
 static int
-rc_assembly_header(rc_conn_t *c, const uint8_t *name, size_t namelen,
+rc_assembly_header(rc_stream_t *s, const uint8_t *name, size_t namelen,
         const uint8_t *value, size_t valuelen)
 {
     rc_http_header_t *h;
 
-    if (c->header_count >= RC_HTTP_MAX_HEADERS) {
+    if (!s->headers) {
         return RC_POISON_OTHER;
     }
-    h = &c->headers[c->header_count];
+    if (s->header_count >= RC_HTTP_MAX_HEADERS) {
+        return RC_POISON_OTHER;
+    }
+    h = &s->headers[s->header_count];
     if ((rc_copy_bounded(h->name, sizeof(h->name), name, namelen) != 0) ||
             (rc_copy_bounded(h->value, sizeof(h->value), value, valuelen) != 0)) {
         return RC_POISON_OTHER;
     }
-    c->header_count++;
+    s->header_count++;
     return RC_POISON_NONE;
 }
 
 static int
-rc_assembly_pseudo(rc_conn_t *c, const uint8_t *name, size_t namelen,
+rc_assembly_pseudo(rc_stream_t *s, const uint8_t *name, size_t namelen,
         const uint8_t *value, size_t valuelen)
 {
     if ((namelen == 7) && (memcmp(name, ":method", 7) == 0)) {
-        if (rc_copy_bounded(c->method, sizeof(c->method), value, valuelen) != 0) {
+        if (rc_copy_bounded(s->method, sizeof(s->method), value, valuelen) != 0) {
             return RC_POISON_OTHER;
         }
         return RC_POISON_NONE;
     }
     if ((namelen == 5) && (memcmp(name, ":path", 5) == 0)) {
-        if (rc_copy_bounded(c->path, sizeof(c->path), value, valuelen) != 0) {
+        if (rc_copy_bounded(s->path, sizeof(s->path), value, valuelen) != 0) {
             return RC_POISON_OTHER;
         }
         return RC_POISON_NONE;
@@ -208,33 +270,33 @@ rc_assembly_pseudo(rc_conn_t *c, const uint8_t *name, size_t namelen,
 }
 
 static int
-rc_assembly_body(rc_conn_t *c, const uint8_t *data, size_t len)
+rc_assembly_body(rc_stream_t *s, const uint8_t *data, size_t len, size_t max_body)
 {
     size_t need;
     size_t new_cap;
     unsigned char *nb;
 
-    if (c->body_len + len > c->max_body) {
+    if (s->body_len + len > max_body) {
         return RC_POISON_BODY;
     }
-    need = c->body_len + len;
-    if (need <= c->body_cap) {
-        memcpy(c->body + c->body_len, data, len);
-        c->body_len = need;
+    need = s->body_len + len;
+    if (need <= s->body_cap) {
+        memcpy(s->body + s->body_len, data, len);
+        s->body_len = need;
         return RC_POISON_NONE;
     }
-    new_cap = c->body_cap ? c->body_cap : 4096;
+    new_cap = s->body_cap ? s->body_cap : 4096;
     while (new_cap < need) {
         new_cap *= 2;
     }
-    nb = realloc(c->body, new_cap);
+    nb = realloc(s->body, new_cap);
     if (!nb) {
         return RC_POISON_OTHER;
     }
-    c->body = nb;
-    c->body_cap = new_cap;
-    memcpy(c->body + c->body_len, data, len);
-    c->body_len = need;
+    s->body = nb;
+    s->body_cap = new_cap;
+    memcpy(s->body + s->body_len, data, len);
+    s->body_len = need;
     return RC_POISON_NONE;
 }
 
@@ -246,9 +308,17 @@ static int
 rc_on_begin_headers(nghttp2_session *session, const nghttp2_frame *frame, void *user_data)
 {
     rc_conn_t *c = (rc_conn_t *)user_data;
+    rc_stream_t *s = rc_stream_alloc(c, frame->hd.stream_id);
 
     (void)session;
-    rc_assembly_reset(c, frame->hd.stream_id);
+    if (!s) {
+        /* pool full — refuse this stream; other streams survive */
+        if (c->reject_count < RC_HTTP_MAX_STREAMS) {
+            c->reject[c->reject_count++] = frame->hd.stream_id;
+        } else {
+            c->teardown = 1;      /* reject list exhausted — drop the connection */
+        }
+    }
     return 0;
 }
 
@@ -259,21 +329,22 @@ rc_on_header(nghttp2_session *session, const nghttp2_frame *frame,
         uint8_t flags, void *user_data)
 {
     rc_conn_t *c = (rc_conn_t *)user_data;
+    rc_stream_t *s;
     int poison;
 
     (void)session;
-    (void)frame;
     (void)flags;
-    if (!c->assembling) {
+    s = rc_stream_find(c, frame->hd.stream_id);
+    if (!s || s->ready) {
         return 0;
     }
     if ((namelen >= 1) && (name[0] == ':')) {
-        poison = rc_assembly_pseudo(c, name, namelen, value, valuelen);
+        poison = rc_assembly_pseudo(s, name, namelen, value, valuelen);
     } else {
-        poison = rc_assembly_header(c, name, namelen, value, valuelen);
+        poison = rc_assembly_header(s, name, namelen, value, valuelen);
     }
-    if ((poison != RC_POISON_NONE) && (c->poison == RC_POISON_NONE)) {
-        c->poison = poison;
+    if ((poison != RC_POISON_NONE) && (s->poison == RC_POISON_NONE)) {
+        s->poison = poison;
     }
     return 0;
 }
@@ -283,17 +354,18 @@ rc_on_data_chunk(nghttp2_session *session, uint8_t flags, int32_t stream_id,
         const uint8_t *data, size_t len, void *user_data)
 {
     rc_conn_t *c = (rc_conn_t *)user_data;
+    rc_stream_t *s;
     int poison;
 
     (void)session;
     (void)flags;
-    (void)stream_id;
-    if (!c->assembling || (c->poison != RC_POISON_NONE)) {
+    s = rc_stream_find(c, stream_id);
+    if (!s || s->ready || (s->poison != RC_POISON_NONE)) {
         return 0;
     }
-    poison = rc_assembly_body(c, data, len);
+    poison = rc_assembly_body(s, data, len, c->max_body);
     if (poison != RC_POISON_NONE) {
-        c->poison = poison;
+        s->poison = poison;
     }
     return 0;
 }
@@ -302,10 +374,22 @@ static int
 rc_on_frame_recv(nghttp2_session *session, const nghttp2_frame *frame, void *user_data)
 {
     rc_conn_t *c = (rc_conn_t *)user_data;
+    rc_stream_t *s;
 
     (void)session;
-    if ((frame->hd.flags & NGHTTP2_FLAG_END_STREAM) && c->assembling && !c->dispatched) {
-        c->dispatched = 1;
+    if (frame->hd.type == NGHTTP2_RST_STREAM) {
+        /* peer reset — free the slot now instead of at idle teardown */
+        s = rc_stream_find(c, frame->hd.stream_id);
+        if (s) {
+            rc_stream_release(s);
+        }
+        return 0;
+    }
+    if (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) {
+        s = rc_stream_find(c, frame->hd.stream_id);
+        if (s && !s->ready) {
+            s->ready = 1;
+        }
     }
     return 0;
 }
@@ -398,7 +482,7 @@ rc_build_nva(const rc_http_response_t *resp, nghttp2_nv *nva, size_t max, char *
 }
 
 static void
-rc_submit_response(rc_conn_t *c, const rc_http_response_t *resp)
+rc_submit_response(rc_conn_t *c, rc_stream_t *s, const rc_http_response_t *resp)
 {
     nghttp2_nv nva[RC_HTTP_MAX_RESP_HEADERS + 2];
     char status_buf[16];
@@ -407,18 +491,18 @@ rc_submit_response(rc_conn_t *c, const rc_http_response_t *resp)
     nghttp2_data_provider2 prd;
 
     /* copy the router body — submit copies the provider, flush dereferences it */
-    free(c->resp_copy);
-    c->resp_copy = NULL;
+    free(s->resp_copy);
+    s->resp_copy = NULL;
     if (resp->body && (resp->body_len > 0)) {
-        c->resp_copy = malloc(resp->body_len);
-        if (c->resp_copy) {
-            memcpy(c->resp_copy, resp->body, resp->body_len);
+        s->resp_copy = malloc(resp->body_len);
+        if (s->resp_copy) {
+            memcpy(s->resp_copy, resp->body, resp->body_len);
         }
     }
 
     nv = rc_build_nva(resp, nva, sizeof(nva) / sizeof(nva[0]), status_buf, sizeof(status_buf));
     if (!rc_has_content_length(resp) && (nv < sizeof(nva) / sizeof(nva[0]))) {
-        size_t body_len = c->resp_copy ? resp->body_len : 0;
+        size_t body_len = s->resp_copy ? resp->body_len : 0;
 
         snprintf(cl_buf, sizeof(cl_buf), "%zu", body_len);
         nva[nv].name = (uint8_t *)"content-length";
@@ -429,77 +513,27 @@ rc_submit_response(rc_conn_t *c, const rc_http_response_t *resp)
         nv++;
     }
 
-    c->mem_body.data = c->resp_copy;
-    c->mem_body.len = c->resp_copy ? resp->body_len : 0;
-    c->mem_body.off = 0;
-    prd.source.ptr = &c->mem_body;
+    s->mem_body.data = s->resp_copy;
+    s->mem_body.len = s->resp_copy ? resp->body_len : 0;
+    s->mem_body.off = 0;
+    prd.source.ptr = &s->mem_body;
     prd.read_callback = rc_mem_read;
 
-    if (c->mem_body.len > 0) {
-        nghttp2_submit_response2(c->session, c->stream_id, nva, nv, &prd);
+    if (s->mem_body.len > 0) {
+        nghttp2_submit_response2(c->session, s->stream_id, nva, nv, &prd);
     } else {
-        nghttp2_submit_response2(c->session, c->stream_id, nva, nv, NULL);
+        nghttp2_submit_response2(c->session, s->stream_id, nva, nv, NULL);
     }
 }
 
 static void
-rc_send_uniforme(rc_conn_t *c, int status)
+rc_send_uniforme(rc_conn_t *c, rc_stream_t *s, int status)
 {
     rc_http_response_t resp;
 
     memset(&resp, 0, sizeof(resp));
     resp.status = status;
-    rc_submit_response(c, &resp);
-}
-
-/* ------------------------------------------------------------------ */
-/* dispatch                                                            */
-/* ------------------------------------------------------------------ */
-
-static void
-rc_dispatch(rc_conn_t *c)
-{
-    rc_http_request_t req;
-    rc_http_response_t resp;
-    int rc;
-
-    memset(&req, 0, sizeof(req));
-    snprintf(req.method, sizeof(req.method), "%s", c->method);
-    snprintf(req.path, sizeof(req.path), "%s", c->path);
-    req.header_count = c->header_count;
-    memcpy(req.headers, c->headers, sizeof(req.headers));
-    req.body = c->body;      /* http-owned — router must not free */
-    req.body_len = c->body_len;
-
-    if ((c->poison != RC_POISON_NONE) || (req.method[0] == '\0') || (req.path[0] == '\0')) {
-        int status = (c->poison == RC_POISON_BODY) ? 413 : 400;
-
-        free(c->body);
-        c->body = NULL;
-        c->body_len = 0;
-        rc_send_uniforme(c, status);
-        return;
-    }
-
-    memset(&resp, 0, sizeof(resp));
-    rc = c->handler(&req, &resp, c->user);
-    free(c->body);
-    c->body = NULL;
-    c->body_len = 0;
-
-    if ((rc != 0) || (resp.status < 100) || (resp.status > 599)) {
-        free(resp.body);
-        rc_send_uniforme(c, 500);
-        return;
-    }
-    if (resp.body && (resp.body_len > c->max_body)) {
-        free(resp.body);
-        rc_send_uniforme(c, 500);
-        return;
-    }
-
-    c->resp_body = resp.body;   /* http frees after flush */
-    rc_submit_response(c, &resp);
+    rc_submit_response(c, s, &resp);
 }
 
 /* ------------------------------------------------------------------ */
@@ -562,18 +596,110 @@ rc_flush(rc_conn_t *c)
 }
 
 /* ------------------------------------------------------------------ */
+/* dispatch                                                            */
+/* ------------------------------------------------------------------ */
+
+static void
+rc_dispatch_uniforme(rc_conn_t *c, rc_stream_t *s, int status)
+{
+    free(s->body);
+    s->body = NULL;
+    s->body_len = 0;
+    rc_send_uniforme(c, s, status);
+}
+
+static void
+rc_dispatch_handler(rc_conn_t *c, rc_stream_t *s, const rc_http_request_t *req)
+{
+    rc_http_response_t resp;
+    int rc;
+
+    memset(&resp, 0, sizeof(resp));
+    rc = c->handler(req, &resp, c->user);
+    free(s->body);
+    s->body = NULL;
+    s->body_len = 0;
+
+    if ((rc != 0) || (resp.status < 100) || (resp.status > 599)) {
+        free(resp.body);
+        rc_send_uniforme(c, s, 500);
+        return;
+    }
+    if (resp.body && (resp.body_len > c->max_body)) {
+        free(resp.body);
+        rc_send_uniforme(c, s, 500);
+        return;
+    }
+
+    rc_submit_response(c, s, &resp);
+    free(resp.body);      /* submit copied it synchronously — router's buffer is ours now */
+}
+
+static void
+rc_dispatch_stream(rc_conn_t *c, rc_stream_t *s)
+{
+    rc_http_request_t req;
+
+    memset(&req, 0, sizeof(req));
+    snprintf(req.method, sizeof(req.method), "%s", s->method);
+    snprintf(req.path, sizeof(req.path), "%s", s->path);
+    req.header_count = s->header_count;
+    if (s->headers) {
+        memcpy(req.headers, s->headers, s->header_count * sizeof(rc_http_header_t));
+    }
+    req.body = s->body;      /* http-owned — router must not free */
+    req.body_len = s->body_len;
+
+    if ((s->poison != RC_POISON_NONE) || (req.method[0] == '\0') || (req.path[0] == '\0')) {
+        int status = (s->poison == RC_POISON_BODY) ? 413 : 400;
+
+        rc_dispatch_uniforme(c, s, status);
+        return;
+    }
+    rc_dispatch_handler(c, s, &req);
+}
+
+/* Refuse pool-overflow streams, dispatch every ready stream, flush once.
+ * Assembly slots are released only after the flush dereferences them. */
+static void
+rc_conn_dispatch_ready(rc_conn_t *c)
+{
+    size_t i;
+
+    for (i = 0; i < c->reject_count; i++) {
+        nghttp2_submit_rst_stream(c->session, NGHTTP2_FLAG_NONE, c->reject[i], (uint32_t)NGHTTP2_ERR_REFUSED_STREAM);
+    }
+    c->reject_count = 0;
+
+    for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+        if (c->streams[i].in_use && c->streams[i].ready) {
+            rc_dispatch_stream(c, &c->streams[i]);
+        }
+    }
+    rc_flush(c);
+    for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+        if (c->streams[i].in_use && c->streams[i].ready) {
+            rc_stream_release(&c->streams[i]);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* connection lifecycle                                                */
 /* ------------------------------------------------------------------ */
 
 static void
 rc_conn_teardown(rc_conn_t *c)
 {
-    free(c->body);
-    free(c->resp_copy);
-    free(c->resp_body);
-    c->body = NULL;
-    c->resp_copy = NULL;
-    c->resp_body = NULL;
+    size_t i;
+
+    for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+        if (c->streams[i].in_use) {
+            rc_stream_release(&c->streams[i]);
+        }
+    }
+    c->reject_count = 0;
+    c->teardown = 0;
     if (c->session) {
         nghttp2_session_del(c->session);
         c->session = NULL;
@@ -582,9 +708,6 @@ rc_conn_teardown(rc_conn_t *c)
         close(c->fd);
         c->fd = -1;
     }
-    c->assembling = 0;
-    c->dispatched = 0;
-    c->poison = RC_POISON_NONE;
 }
 
 static int
@@ -607,6 +730,10 @@ rc_conn_read_loop(rc_conn_t *c)
                 off += (size_t)processed;
             }
             clock_gettime(CLOCK_MONOTONIC, &c->last_activity);
+            rc_conn_dispatch_ready(c);
+            if (c->teardown) {
+                return -1;
+            }
             continue;
         }
         if (n == 0) {
@@ -630,32 +757,9 @@ rc_conn_service(rc_conn_t *c)
     if (rr < 0) {
         /* peer gone or unrecoverable — drop the connection */
         rc_conn_teardown(c);
-        c->fd = -1;
         return;
     }
-    if (!c->dispatched) {
-        /* request not complete yet — keep the connection in the table */
-        return;
-    }
-    rc_dispatch(c);
-    rc_flush(c);
-
-    /* graceful close — signal EOF and drain any late data so the kernel
-     * does not send RST instead of FIN */
-    shutdown(c->fd, SHUT_WR);
-    {
-        struct pollfd dp;
-        uint8_t drain[4096];
-
-        dp.fd = c->fd;
-        dp.events = POLLIN;
-        dp.revents = 0;
-        if ((poll(&dp, 1, 0) > 0) && (dp.revents & (POLLIN | POLLHUP | POLLERR))) {
-            while (read(c->fd, drain, sizeof(drain)) > 0) {}
-        }
-    }
-    rc_conn_teardown(c);
-    c->fd = -1;
+    /* alive — stay in the table for the next poll round */
 }
 
 /* ------------------------------------------------------------------ */
@@ -686,11 +790,12 @@ rc_conn_setup_session(rc_conn_t *c)
 
     /* emit the server preface (SETTINGS) immediately — the client blocks
      * on it before sending anything. nghttp2 does not queue one on its
-     * own for a server; submit it explicitly. */
+     * own for a server; submit it explicitly. Advertised concurrency matches
+     * the stream pool — overflow is refused with RST, not hoped away. */
     {
         nghttp2_settings_entry iv[1] = {
             {
-                NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS, 100
+                NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS, RC_HTTP_MAX_STREAMS
             }
         };
 
@@ -727,19 +832,13 @@ rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
         if (conns[i].fd >= 0) {
             continue;
         }
+        memset(&conns[i].streams, 0, sizeof(conns[i].streams));
+        conns[i].reject_count = 0;
+        conns[i].teardown = 0;
         conns[i].fd = fd;
         conns[i].handler = handler;
         conns[i].user = user;
         conns[i].max_body = max_body;
-        conns[i].assembling = 0;
-        conns[i].dispatched = 0;
-        conns[i].poison = RC_POISON_NONE;
-        conns[i].body = NULL;
-        conns[i].body_len = 0;
-        conns[i].body_cap = 0;
-        conns[i].resp_copy = NULL;
-        conns[i].resp_body = NULL;
-        conns[i].header_count = 0;
         clock_gettime(CLOCK_MONOTONIC, &conns[i].last_activity);
 
         if (rc_conn_setup_session(&conns[i]) != 0) {
@@ -751,7 +850,6 @@ rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
         if (rc_flush(&conns[i]) != 0) {
             fprintf(stderr, "restconf: accept flush failed fd=%d\n", conns[i].fd);
             rc_conn_teardown(&conns[i]);
-            conns[i].fd = -1;
             return 1;
         }
         return 1;
@@ -943,7 +1041,7 @@ rc_serve_setup(const rc_http_config_t *cfg, size_t *max_body_out)
 int
 rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler, void *user)
 {
-    rc_conn_t conns[RC_HTTP_MAX_CONNS];
+    rc_conn_t *conns;
     size_t max_body;
     int listen_fd;
     size_t i;
@@ -955,9 +1053,13 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler, void *user
     if (listen_fd < 0) {
         return -1;
     }
+    conns = calloc(RC_HTTP_MAX_CONNS, sizeof(rc_conn_t));
+    if (!conns) {
+        close(listen_fd);
+        return -1;
+    }
     for (i = 0; i < RC_HTTP_MAX_CONNS; i++) {
         conns[i].fd = -1;
-        conns[i].session = NULL;
     }
 
     for ( ;; ) {
