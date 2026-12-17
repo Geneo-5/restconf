@@ -179,6 +179,37 @@ else()
     message(WARNING "Server will refuse to start if the modules are not installed!")
 endif()
 
+# Unit tests — cmocka (same choice as sysrepo). Pure-function coverage only:
+# encode (media types, Accept/Content-Type selection, with-defaults mapping) and
+# http (bind spec parsing). JWT/NACM/sérialisation arrive with their layers.
+# Disable with -DRESTCONF_TESTS=OFF.
+option(RESTCONF_TESTS "Build unit tests (cmocka)" ON)
+if(RESTCONF_TESTS)
+    pkg_check_modules(CMOCKA IMPORTED_TARGET cmocka>=2.0)
+    if(CMOCKA_FOUND)
+        enable_testing()
+        file(GLOB RESTCONF_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/test/*.c)
+        add_executable(restconf-test ${RESTCONF_TEST_SOURCES} src/encode.c src/http.c)
+        target_include_directories(restconf-test PRIVATE src ${JSONC_INCLUDE_DIRS})
+        target_compile_definitions(restconf-test PRIVATE
+            RESTCONF_VERSION="${PROJECT_VERSION}"
+            RESTCONF_JWT_ALG="${RESTCONF_JWT_ALG}"
+            RESTCONF_JWT_KEYRING_ROOT="${RESTCONF_JWT_KEYRING_ROOT}"
+            RESTCONF_JWT_MAX_SIZE=${RESTCONF_JWT_MAX_SIZE}
+            RESTCONF_JWT_KEYRING=$<BOOL:${RESTCONF_JWT_KEYRING}>
+            RESTCONF_JWT_FILE_KEY_DIR="${RESTCONF_JWT_FILE_KEY_DIR}")
+        restconf_apply_ansi(restconf-test)
+        target_link_libraries(restconf-test PRIVATE
+            LibYANG::yang
+            nghttp2::nghttp2
+            PkgConfig::CMOCKA
+            Threads::Threads)
+        add_test(NAME restconf-test COMMAND restconf-test)
+    else()
+        message(STATUS "cmocka not found — 'restconf-test' disabled (install libcmocka-dev)")
+    endif()
+endif()
+
 # Static analysis — added only when the tools are present.
 if(RESTCONF_CPPCHECK)
     find_program(CPPCHECK_PROGRAM cppcheck)
@@ -222,7 +253,8 @@ endif()
 find_program(UNCRUSTIFY_PROGRAM uncrustify)
 if(UNCRUSTIFY_PROGRAM)
     file(GLOB RESTCONF_FORMAT_SOURCES CONFIGURE_DEPENDS
-        ${CMAKE_SOURCE_DIR}/src/*.c ${CMAKE_SOURCE_DIR}/src/*.h)
+        ${CMAKE_SOURCE_DIR}/src/*.c ${CMAKE_SOURCE_DIR}/src/*.h
+        ${CMAKE_SOURCE_DIR}/test/*.c ${CMAKE_SOURCE_DIR}/test/*.h)
     add_custom_target(format
         COMMAND ${UNCRUSTIFY_PROGRAM} -c ${CMAKE_SOURCE_DIR}/.uncrustify.cfg --no-backup --replace ${RESTCONF_FORMAT_SOURCES}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}

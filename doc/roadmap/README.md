@@ -63,5 +63,5 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-optio
 | 01 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (done), media-types-encoding (in_progress), methods-routing (in_progress), status-caching (done), structured-errors (done), read-query-params (done), monitoring, notifications |
 | 02 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle (in_progress), datastores-8527 (in_progress), with-defaults-operational, with-origin, libyang-context (done), errors-atomicity |
 | 03 | abstractions-ci | Abstractions & CI | active | couches (in_progress), thread-model, ci-github (done), ebios-review |
-| 04 | tests | Stratégie de tests | active | unit-tests, integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
+| 04 | tests | Stratégie de tests | active | unit-tests (in_progress), integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
 | 05 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |

@@ -9,11 +9,13 @@ Décision propriétaire (2026-12-16) : **multiplier les stratégies** — unitai
 ## Items
 
 ### unit-tests — Tests unitaires
-**Status:** todo
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
 Framework : **cmocka** (même choix que sysrepo — voir CI sysrepo, `libcmocka-dev`) plutôt qu'un harnais maison ou une dépendance exotique. Couverture visée : profil JWT (groupe jwt-profile), mapping claims→identité/NACM (groupe nacm-8341), sérialisation/désérialisation YANG↔JSON (groupe rfc8040-core, point media-types-encoding). Les tests tournent via une cible CMake branchée sur le build.
+
+**Tranche 1 (2026-12-17)** : scaffolding CMake (`restconf-test`, auto-détecté via `pkg-config cmocka`, désactivable avec `-DRESTCONF_TESTS=OFF` ; branché sur `ctest` ; format-check étendu à `test/`) + job `tests` dans le CI (installation de `libcmocka-dev`, configure keyring OFF, build + `ctest`). Couverture : fonctions pures — encode (media types, sélection Content-Type/Accept, mapping with-defaults) et http (parsing du bind) — 28 tests, tous verts. JWT/NACM/sérialisation : restants.
 
 ### integration-tests — Tests d'intégration
 **Status:** todo
