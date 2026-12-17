@@ -16,6 +16,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -255,6 +256,147 @@ rc_router_options(rc_http_response_t *resp)
     (void)rc_router_add_header(resp, "accept-patch", "application/json-patch+json");
 }
 
+/* Response-side header lookup (case-insensitive). */
+static const char *
+rc_router_resp_find_header(const rc_http_response_t *resp, const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < resp->header_count; i++) {
+        if (strcasecmp(resp->headers[i].name, name) == 0) {
+            return resp->headers[i].value;
+        }
+    }
+    return NULL;
+}
+
+/* Remove a response header by name (compaction). No-op if absent. */
+static void
+rc_router_resp_remove_header(rc_http_response_t *resp, const char *name)
+{
+    size_t i = 0;
+
+    while (i < resp->header_count) {
+        if (strcasecmp(resp->headers[i].name, name) == 0) {
+            memmove(&resp->headers[i], &resp->headers[i + 1],
+                    (resp->header_count - i - 1) * sizeof(resp->headers[0]));
+            resp->header_count--;
+        } else {
+            i++;
+        }
+    }
+}
+
+/* FNV-1a — cache validator only, not a security primitive (§5.5). */
+static uint64_t
+rc_router_fnv1a(const unsigned char *data, size_t len)
+{
+    uint64_t h = 1469598103934665603ULL;
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        h ^= data[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+/* Pose an ETag derived from the body (quoted-string, RFC 7232). */
+static void
+rc_router_pose_etag(rc_http_response_t *resp, const unsigned char *body, size_t len)
+{
+    char etag[32];
+
+    snprintf(etag, sizeof(etag), "\"%016llx\"", (unsigned long long)rc_router_fnv1a(body, len));
+    (void)rc_router_add_header(resp, "etag", etag);
+}
+
+/* Skip leading spaces and tabs. */
+static const char *
+rc_router_skip_ws(const char *p)
+{
+    while ((*p == ' ') || (*p == '\t')) {
+        p++;
+    }
+    return p;
+}
+
+/* Strip trailing spaces, tabs and commas, then surrounding quotes. */
+static void
+rc_router_etag_trim(char *dst)
+{
+    size_t n = strlen(dst);
+
+    while ((n > 0) && ((dst[n - 1] == ' ') || (dst[n - 1] == '\t') || (dst[n - 1] == ','))) {
+        dst[--n] = '\0';
+    }
+    if ((n >= 2) && (dst[0] == '\"') && (dst[n - 1] == '\"')) {
+        dst[n - 1] = '\0';
+        memmove(dst, dst + 1, n - 2);
+    }
+}
+
+/* Normalize an ETag item: strip weak prefix and surrounding quotes. */
+static void
+rc_router_etag_item(char *dst, size_t cap, const char *item)
+{
+    const char *p = rc_router_skip_ws(item);
+
+    if (((p[0] == 'W') || (p[0] == 'w')) && (p[1] == '/')) {
+        p = rc_router_skip_ws(p + 2);
+    }
+    snprintf(dst, cap, "%s", p);
+    rc_router_etag_trim(dst);
+}
+
+/* If-None-Match may hold a comma list with weak prefixes and '*'. */
+static int
+rc_router_etag_matches(const char *inm, const char *etag)
+{
+    char buf[512];
+    char want_buf[64];
+    char *save = NULL;
+    char *item;
+
+    if (!inm || !etag || (strlen(inm) >= sizeof(buf))) {
+        return 0;
+    }
+    rc_router_etag_item(want_buf, sizeof(want_buf), etag);
+    strcpy(buf, inm);
+    item = strtok_r(buf, ",", &save);
+    while (item) {
+        char norm[64];
+
+        rc_router_etag_item(norm, sizeof(norm), item);
+        if ((strcmp(norm, "*") == 0) || (strcmp(norm, want_buf) == 0)) {
+            return 1;
+        }
+        item = strtok_r(NULL, ",", &save);
+    }
+    return 0;
+}
+
+/* §5.5 — Cache-Control obligatoire sur chaque réponse ; If-None-Match → 304. */
+static void
+rc_router_finish(const rc_http_request_t *req, rc_http_response_t *resp)
+{
+    const char *inm;
+    const char *etag;
+
+    if (!rc_router_resp_find_header(resp, "cache-control")) {
+        (void)rc_router_add_header(resp, "cache-control", "no-cache");
+    }
+    inm = rc_router_find_header(req, "if-none-match");
+    etag = rc_router_resp_find_header(resp, "etag");
+    if ((resp->status == 200) && inm && etag && rc_router_etag_matches(inm, etag)) {
+        free(resp->body);
+        resp->body = NULL;
+        resp->body_len = 0;
+        rc_router_resp_remove_header(resp, "content-length");
+        resp->status = 304;
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* flux                                                                */
 /* ------------------------------------------------------------------ */
@@ -341,6 +483,7 @@ rc_router_flux_read(rc_router_t *r, rc_store_session_t *session, const char *yan
 
     resp->status = 200;
     (void)rc_router_add_header(resp, "content-type", rc_encode_media_type(fmt));
+    rc_router_pose_etag(resp, (const unsigned char *)out, out_len);
     if (is_head) {
         char cl[24];
 
@@ -428,6 +571,7 @@ rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req, rc_http_res
 
     resp->status = 200;
     (void)rc_router_add_header(resp, "content-type", rc_encode_media_type(fmt));
+    rc_router_pose_etag(resp, (const unsigned char *)out, out_len);
     if (is_head) {
         char cl[24];
 
@@ -458,21 +602,18 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req, rc_http_response_
 
     if ((strcmp(req->method, "GET") == 0) && (strcmp(path, "/.well-known/host-meta") == 0)) {
         rc_router_host_meta(r, resp);
-        return 0;
-    }
-    if (strcmp(req->method, "OPTIONS") == 0) {
+    } else if (strcmp(req->method, "OPTIONS") == 0) {
         rc_router_options(resp);
-        return 0;
-    }
-    if ((strcmp(req->method, "GET") == 0) || (strcmp(req->method, "HEAD") == 0)) {
+    } else if ((strcmp(req->method, "GET") == 0) || (strcmp(req->method, "HEAD") == 0)) {
         if (strcmp(path, r->root) == 0) {
             rc_router_api_resource(r, req, resp, strcmp(req->method, "HEAD") == 0);
-            return 0;
+        } else {
+            rc_router_flux_get(r, req, resp, strcmp(req->method, "HEAD") == 0);
         }
-        rc_router_flux_get(r, req, resp, strcmp(req->method, "HEAD") == 0);
-        return 0;
+    } else {
+        resp->status = 501;      /* uniforme — methods-routing pending */
     }
 
-    resp->status = 501;      /* uniforme — methods-routing pending */
+    rc_router_finish(req, resp);
     return 0;
 }
