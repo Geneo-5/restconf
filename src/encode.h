@@ -39,6 +39,11 @@ int rc_encode_select_output(const char *accept, rc_encode_format_t *fmt);
  * (LYD_PRINT_WD_*, 0 = explicit). Returns 0 on success, -1 on failure. */
 int rc_encode_print(const void *tree, rc_encode_format_t fmt, unsigned int wd_flags, char **out);
 
+/* Map an RFC 8040 §4.8.9 with-defaults value to a LYD_PRINT_WD_* flag.
+ * Returns 0 on success with *flag, -1 if the value is not one of
+ * explicit|trim|report-all|report-all-tagged. */
+int rc_encode_wd_flag(const char *rfc_value, unsigned int *flag);
+
 /* Parse a bounded body into an opaque libyang tree bound to the given opaque
  * ly_ctx (cast to const struct ly_ctx * here). Caller frees with
  * rc_encode_tree_free(). Returns 0 on success, -1 on failure. */

@@ -41,10 +41,11 @@ int rc_store_session_start(rc_store_t *store, rc_store_ds_t datastore, rc_store_
 /* Stop the session and free it. NULL-safe. */
 void rc_store_session_stop(rc_store_session_t *session);
 
-/* Retrieve a subtree whose root node matches the path. *out holds a CONTEXT
- * READ LOCK until rc_store_data_free(). Returns 0 on success, a sysrepo error
- * code otherwise (SR_ERR_NOT_FOUND included — the router maps it). */
-int rc_store_get_subtree(rc_store_session_t *session, const char *path, rc_store_data_t **out);
+/* Retrieve a subtree via sr_get_data with an optional max_depth (0 = unlimited,
+ * 1 = no descendants; list keys are always returned). *out holds a CONTEXT READ
+ * LOCK until rc_store_data_free(). Returns 0 on success, a sysrepo error code
+ * otherwise (SR_ERR_NOT_FOUND included — the router maps it). */
+int rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_depth, rc_store_data_t **out);
 
 /* Send an RPC/action. input is an opaque libyang tree (cast to struct lyd_node
  * * in the encode layer) borrowed by sysrepo — ownership stays with the

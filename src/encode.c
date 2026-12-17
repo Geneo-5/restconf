@@ -187,6 +187,31 @@ rc_encode_print(const void *tree, rc_encode_format_t fmt, unsigned int wd_flags,
 }
 
 int
+rc_encode_wd_flag(const char *rfc_value, unsigned int *flag)
+{
+    if (!rfc_value || !flag) {
+        return -1;
+    }
+    if (strcmp(rfc_value, "explicit") == 0) {
+        *flag = LYD_PRINT_WD_EXPLICIT;
+        return 0;
+    }
+    if (strcmp(rfc_value, "trim") == 0) {
+        *flag = LYD_PRINT_WD_TRIM;
+        return 0;
+    }
+    if (strcmp(rfc_value, "report-all") == 0) {
+        *flag = LYD_PRINT_WD_ALL;
+        return 0;
+    }
+    if (strcmp(rfc_value, "report-all-tagged") == 0) {
+        *flag = LYD_PRINT_WD_ALL_TAG;
+        return 0;
+    }
+    return -1;
+}
+
+int
 rc_encode_parse(const void *ctx, const char *body, size_t len, rc_encode_format_t fmt, void **tree_out)
 {
     LY_ERR ret;

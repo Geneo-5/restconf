@@ -99,7 +99,7 @@ rc_store_session_stop(rc_store_session_t *session)
 }
 
 int
-rc_store_get_subtree(rc_store_session_t *session, const char *path, rc_store_data_t **out)
+rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_depth, rc_store_data_t **out)
 {
     sr_data_t *data = NULL;
     rc_store_data_t *handle;
@@ -108,7 +108,7 @@ rc_store_get_subtree(rc_store_session_t *session, const char *path, rc_store_dat
     if (!session || !out) {
         return -1;
     }
-    ret = sr_get_subtree(session->session, path, 0, &data);
+    ret = sr_get_data(session->session, xpath, max_depth, 0, 0, &data);
     if (ret != SR_ERR_OK) {
         return ret;
     }
