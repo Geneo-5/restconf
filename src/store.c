@@ -99,7 +99,8 @@ rc_store_session_stop(rc_store_session_t *session)
 }
 
 int
-rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_depth, rc_store_data_t **out)
+rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_depth,
+        uint32_t oper_flags, rc_store_data_t **out)
 {
     sr_data_t *data = NULL;
     rc_store_data_t *handle;
@@ -108,7 +109,7 @@ rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_d
     if (!session || !out) {
         return -1;
     }
-    ret = sr_get_data(session->session, xpath, max_depth, 0, 0, &data);
+    ret = sr_get_data(session->session, xpath, max_depth, 0, oper_flags, &data);
     if (ret != SR_ERR_OK) {
         return ret;
     }
@@ -124,6 +125,15 @@ rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_d
     handle->data = data;
     *out = handle;
     return 0;
+}
+
+int
+rc_store_delete_item(rc_store_session_t *session, const char *path, uint32_t opts)
+{
+    if (!session || !path) {
+        return -1;
+    }
+    return sr_delete_item(session->session, path, opts);
 }
 
 int
@@ -161,6 +171,24 @@ rc_store_edit_batch(rc_store_session_t *session, const void *edit, const char *d
         return -1;
     }
     return sr_edit_batch(session->session, (const struct lyd_node *)edit, default_operation);
+}
+
+int
+rc_store_apply_changes(rc_store_session_t *session, uint32_t timeout_ms)
+{
+    if (!session) {
+        return -1;
+    }
+    return sr_apply_changes(session->session, timeout_ms);
+}
+
+int
+rc_store_discard_changes(rc_store_session_t *session)
+{
+    if (!session) {
+        return -1;
+    }
+    return sr_discard_changes(session->session);
 }
 
 const void *

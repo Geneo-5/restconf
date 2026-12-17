@@ -239,6 +239,17 @@ rc_encode_tree_free(void *tree)
     lyd_free_tree((struct lyd_node *)tree);
 }
 
+int
+rc_encode_root_is_operation(const void *tree)
+{
+    const struct lyd_node *root = (const struct lyd_node *)tree;
+
+    if (!root || !root->schema) {
+        return 0;
+    }
+    return (root->schema->nodetype & (LYS_RPC | LYS_ACTION)) != 0;
+}
+
 static const char *
 rc_api_revision(const struct ly_ctx *ly_ctx)
 {

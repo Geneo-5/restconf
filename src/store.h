@@ -22,6 +22,14 @@ typedef enum {
     RC_DS_FACTORY_DEFAULT = 4
 } rc_store_ds_t;
 
+/* Operational read flags, mirrored as independent constants (never leak
+ * SR_OPER_*). Values mirror sysrepo_types.h — only the ones this server
+ * uses are exposed. */
+#define RC_OPER_DEFAULT        0x00u   /* No special behaviour. */
+#define RC_OPER_NO_STATE       0x01u   /* Return only configuration data. */
+#define RC_OPER_NO_CONFIG      0x02u   /* Return only state data. */
+#define RC_OPER_WITH_ORIGIN    0x10u   /* Return data with [origin attributes]. */
+
 /* Opaque handles — owned by the store layer, dereferenced only in store.c. */
 typedef struct rc_store rc_store_t;
 typedef struct rc_store_session rc_store_session_t;
@@ -42,10 +50,28 @@ int rc_store_session_start(rc_store_t *store, rc_store_ds_t datastore, rc_store_
 void rc_store_session_stop(rc_store_session_t *session);
 
 /* Retrieve a subtree via sr_get_data with an optional max_depth (0 = unlimited,
- * 1 = no descendants; list keys are always returned). *out holds a CONTEXT READ
- * LOCK until rc_store_data_free(). Returns 0 on success, a sysrepo error code
- * otherwise (SR_ERR_NOT_FOUND included — the router maps it). */
-int rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_depth, rc_store_data_t **out);
+ * 1 = no descendants; list keys are always returned) and operational flags
+ * (SR_OPER_* — e.g. SR_OPER_WITH_ORIGIN, SR_OPER_NO_STATE, SR_OPER_NO_CONFIG;
+ * 0 = defaults). *out holds a CONTEXT READ LOCK until rc_store_data_free().
+ * Returns 0 on success, a sysrepo error code otherwise (SR_ERR_NOT_FOUND
+ * included — the router maps it). */
+int rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_depth,
+        uint32_t oper_flags, rc_store_data_t **out);
+
+/* Apply staged changes (sr_apply_changes). timeout_ms 0 = default. Returns 0
+ * on success, a sysrepo error code otherwise. */
+int rc_store_apply_changes(rc_store_session_t *session, uint32_t timeout_ms);
+
+/* Discard staged changes (sr_discard_changes). Always called after an edit —
+ * netopeer pattern — to throw away anything not applied. Returns 0 on
+ * success, a sysrepo error code otherwise. */
+int rc_store_discard_changes(rc_store_session_t *session);
+
+/* Delete nodes matching an xpath (sr_delete_item). opts mirror SR_EDIT_* —
+ * 0 = default (non-strict). Changes are staged; apply with
+ * rc_store_apply_changes() and always rc_store_discard_changes() after.
+ * Returns 0 on success, a sysrepo error code otherwise. */
+int rc_store_delete_item(rc_store_session_t *session, const char *path, uint32_t opts);
 
 /* Send an RPC/action. input is an opaque libyang tree (cast to struct lyd_node
  * * in the encode layer) borrowed by sysrepo — ownership stays with the
