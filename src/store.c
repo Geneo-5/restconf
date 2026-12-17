@@ -7,10 +7,12 @@
 #include <stdlib.h>
 #include <sysrepo.h>
 
+#include "encode.h"
 #include "store.h"
 
 struct rc_store {
     sr_conn_ctx_t *conn;
+    rc_store_session_t *caps_session;   /* retained operational session backing pushed capabilities */
 };
 
 struct rc_store_session {
@@ -51,6 +53,9 @@ rc_store_disconnect(rc_store_t *store)
     if (!store) {
         return;
     }
+    /* stopping the retained capabilities session frees the pushed operational
+     * data — do it before disconnect, while the connection is still usable */
+    rc_store_session_stop(store->caps_session);
     sr_disconnect(store->conn);
     free(store);
 }
@@ -189,6 +194,44 @@ rc_store_discard_changes(rc_store_session_t *session)
         return -1;
     }
     return sr_discard_changes(session->session);
+}
+
+int
+rc_store_push_oper(rc_store_t *store, const void *tree)
+{
+    rc_store_session_t *session = NULL;
+    int ret;
+
+    if (!store || !tree) {
+        return -1;
+    }
+    /* a previous retained push session would be stopped — and stopping frees
+     * the stored operational data — so replace it atomically */
+    rc_store_session_stop(store->caps_session);
+    store->caps_session = NULL;
+
+    ret = rc_store_session_start(store, RC_DS_OPERATIONAL, &session);
+    if (ret != 0) {
+        /* ownership passes to the store — free on every path */
+        rc_encode_tree_free((void *)tree);
+        return ret;
+    }
+    ret = rc_store_edit_batch(session, tree, "merge");
+    /* sysrepo borrowed the tree — free it on every path. */
+    rc_encode_tree_free((void *)tree);
+    if (ret != SR_ERR_OK) {
+        rc_store_session_stop(session);
+        return ret;
+    }
+    ret = rc_store_apply_changes(session, 0);
+    if (ret != SR_ERR_OK) {
+        rc_store_session_stop(session);
+        return ret;
+    }
+    /* retained for the process lifetime — stopping the session would free the
+     * pushed operational data (sysrepo frees push oper entries on stop) */
+    store->caps_session = session;
+    return 0;
 }
 
 const void *

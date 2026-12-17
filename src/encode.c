@@ -286,6 +286,41 @@ rc_api_build(const struct ly_ctx *ly_ctx, const char *revision, struct lyd_node 
 }
 
 int
+rc_encode_capabilities(const void *ctx, const char * const *uris, size_t count, void **tree_out)
+{
+    const struct ly_ctx *ly_ctx = (const struct ly_ctx *)ctx;
+    struct lyd_node *root = NULL;
+    struct lyd_node *caps = NULL;
+    size_t i;
+    LY_ERR ret;
+
+    if (!ly_ctx || !tree_out || (!uris && (count > 0))) {
+        return -1;
+    }
+    *tree_out = NULL;
+    ret = lyd_new_path(NULL, ly_ctx, "/ietf-restconf-monitoring:restconf-state", NULL, 0, &root);
+    if (ret != LY_SUCCESS) {
+        return -1;
+    }
+    ret = lyd_new_inner(root, NULL, "capabilities", 0, &caps);
+    if (ret != LY_SUCCESS) {
+        lyd_free_tree(root);
+        return -1;
+    }
+    for (i = 0; i < count; i++) {
+        struct lyd_node *leaf = NULL;
+
+        ret = lyd_new_term(caps, NULL, "capability", uris[i], 0, &leaf);
+        if (ret != LY_SUCCESS) {
+            lyd_free_tree(root);
+            return -1;
+        }
+    }
+    *tree_out = root;
+    return 0;
+}
+
+int
 rc_encode_api_resource(const void *ctx, const char *revision, rc_encode_format_t fmt, char **out)
 {
     const struct ly_ctx *ly_ctx = (const struct ly_ctx *)ctx;

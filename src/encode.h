@@ -64,6 +64,14 @@ int rc_encode_root_is_operation(const void *tree);
 int rc_encode_error_body(const void *ctx, const char *error_type, const char *error_tag,
         const char *error_message, rc_encode_format_t fmt, char **out);
 
+/* Build the capabilities tree (RFC 8040 §9.1):
+ * /ietf-restconf-monitoring:restconf-state > capabilities > capability
+ * (leaf-list, inet:uri). ctx is an opaque libyang context. uris is an array
+ * of capability URI strings (ownership stays with the caller). The built tree
+ * is owned by the caller — free with rc_encode_tree_free(). Returns 0 on
+ * success with *tree_out, -1 on failure (*tree_out = NULL). */
+int rc_encode_capabilities(const void *ctx, const char * const *uris, size_t count, void **tree_out);
+
 /* Build + print the conceptual API resource (RFC 8040 §3.3, Appendix B.1.1):
  * {ietf-restconf:restconf: {data: {}, operations: {}, yang-library-version: rev}}.
  * ctx is an opaque libyang context (cast to const struct ly_ctx * here).

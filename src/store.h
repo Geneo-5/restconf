@@ -84,6 +84,15 @@ int rc_store_rpc(rc_store_session_t *session, const void *input, rc_store_data_t
  * is "merge", "replace" or "none". Returns 0 on success, a sysrepo error code. */
 int rc_store_edit_batch(rc_store_session_t *session, const void *edit, const char *default_operation);
 
+/* Push a prepared operational tree (capabilities announcement — owner conseil).
+ * edit is an opaque libyang tree borrowed by sysrepo — ownership passes to the
+ * store, which frees it on every path. Stages via sr_edit_batch("merge") on a
+ * dedicated OPERATIONAL session and applies. The session is RETAINED for the
+ * process lifetime — stopping it would free the pushed operational data — and
+ * is stopped by rc_store_disconnect(). A second push replaces the retained
+ * session atomically. Returns 0 on success, a sysrepo error code otherwise. */
+int rc_store_push_oper(rc_store_t *store, const void *tree);
+
 /* Access the tree of a data handle — cast to struct lyd_node * in the encode
  * layer. NULL if the handle is NULL. */
 const void *rc_store_data_tree(rc_store_data_t *data);

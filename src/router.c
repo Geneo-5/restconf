@@ -55,6 +55,37 @@ struct rc_router {
     rc_nacm_sub_t *nacm_sub;            /* opaque, never dereferenced */
 };
 
+/* Push the implemented capabilities into operational at startup (owner conseil).
+ * Log-and-continue — a failure must not prevent the server from serving. */
+static void
+rc_router_push_capabilities(rc_router_t *r)
+{
+    static const char * const uris[] = {
+        "urn:ietf:params:restconf:capability:defaults:1.0?basic-mode=explicit",
+        "urn:ietf:params:restconf:capability:depth:1.0",
+        "urn:ietf:params:restconf:capability:with-defaults:1.0",
+        "urn:ietf:params:restconf:capability:with-operational-defaults:1.0",
+        "urn:ietf:params:restconf:capability:with-origin:1.0",
+    };
+    const void *ctx;
+    void *tree = NULL;
+
+    ctx = rc_store_acquire_context(r->store);
+    if (!ctx) {
+        fprintf(stderr, "restconf: capabilities push: no context — skipped\n");
+        return;
+    }
+    if (rc_encode_capabilities(ctx, uris, sizeof(uris) / sizeof(uris[0]), &tree) != 0) {
+        fprintf(stderr, "restconf: capabilities push: build failed — skipped\n");
+        rc_store_release_context(r->store);
+        return;
+    }
+    rc_store_release_context(r->store);
+    if (rc_store_push_oper(r->store, tree) != 0) {
+        fprintf(stderr, "restconf: capabilities push: apply failed — skipped\n");
+    }
+}
+
 rc_router_t *
 rc_router_new(const char *root)
 {
@@ -95,6 +126,7 @@ rc_router_new(const char *root)
         free(r);
         return NULL;
     }
+    rc_router_push_capabilities(r);
     return r;
 }
 
@@ -883,6 +915,31 @@ rc_router_read_oper_flags(const rc_router_read_opts_t *opts)
     return flags;
 }
 
+/* Validate the read query string: parse, map with-defaults, and enforce
+ * RFC 8527 §3.2.2 (with-origin only on data / operational fluxes). Poses the
+ * 400 error on failure. Returns 0 on success (ropts + wd_flags filled), -1 otherwise. */
+static int
+rc_router_flux_validate_query(rc_router_t *r, const rc_http_request_t *req, const char *query,
+        rc_flux_t flux, rc_router_read_opts_t *ropts, unsigned int *wd_flags, int is_head, rc_http_response_t *resp)
+{
+    if (rc_router_parse_read_query(query, ropts) != 0) {
+        rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+        return -1;
+    }
+    *wd_flags = 0;
+    if (ropts->wd_value[0] != '\0') {
+        if (rc_encode_wd_flag(ropts->wd_value, wd_flags) != 0) {
+            rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+            return -1;
+        }
+    }
+    if (ropts->with_origin && ((flux != RC_FLUX_DATA) && (flux != RC_FLUX_DS_OPERATIONAL))) {
+        rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+        return -1;
+    }
+    return 0;
+}
+
 static void
 rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req, rc_http_response_t *resp, int is_head)
 {
@@ -909,15 +966,8 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req, rc_http_respons
         rc_router_error(r, req, resp, 404, "unknown-element", is_head);      /* intended différé / hors racine */
         return;
     }
-    if (rc_router_parse_read_query(query, &ropts) != 0) {
-        rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+    if (rc_router_flux_validate_query(r, req, query, flux, &ropts, &wd_flags, is_head, resp) != 0) {
         return;
-    }
-    if (ropts.wd_value[0] != '\0') {
-        if (rc_encode_wd_flag(ropts.wd_value, &wd_flags) != 0) {
-            rc_router_error(r, req, resp, 400, "invalid-value", is_head);
-            return;
-        }
     }
     if (rc_router_flux_begin(r, req, ds, &id, &session, resp) != 0) {
         return;
