@@ -84,7 +84,7 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-optio
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
-| 00 | ci-stabilization | Stabiliser le CI | active | criterion-worker-reentry (done), bootstrap-python3-venv (todo) |
+| 00 | ci-stabilization | Stabiliser le CI | active | criterion-worker-reentry (done), bootstrap-python3-venv (done) |
 | 01 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (in_progress), filtered-reads (in_progress), filtered-notifications |
 | 02 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (done), media-types-encoding (in_progress), plain-patch (in_progress), methods-routing (in_progress), content-param (done), depth-param (done), fields-param, insert-point, location-header (done), put-creation-status (done), xml-multi-instance, leaf-default-get, operations-listing, entity-tag-datastore (done), too-big-413 (done), status-caching (done), structured-errors (done), read-query-params (done), capabilities (done), monitoring, notifications |
 | 03 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle (in_progress), datastores-8527 (in_progress), with-defaults-operational (done), with-origin (done), libyang-context (done), errors-atomicity |
