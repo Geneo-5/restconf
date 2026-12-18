@@ -53,7 +53,14 @@ couverte ; sérialisation/désérialisation YANG↔JSON : restant.
 Le serveur démarre contre le repo sysrepo de dev (`build-ext/install/sysrepo-repo`, chemins runtime via
 `SYSREPO_REPOSITORY_PATH`/`SYSREPO_SHM_DIR`) ; des requêtes h2c réelles (curl `--http2-prior-knowledge` ou client
 nghttp2) vérifient les réponses RFC 8040 et l'état du datastore. Bloqué par
-l'implémentation (groupes rfc8040-core et sysrepo-8527).
+l'implémentation (groupes rfc8040-core et sysrepo-8527). **Suggestion
+propriétaire (2026-12-17)** : build de
+sysrepo avec les exemples — plugin **oven** + son YANG à installer via
+`sysrepo-plugind` et `sysrepoctl`, puis lancer le service plugind — donne un
+service sysrepo fonctionnel pour les tests système ( get, set, rpc, notif, del
+).
+À évaluer pour integration-tests / e2e-gate plutôt que de dépendre uniquement du
+repo de dev vide.
 
 ### e2e-gate — E2E scripté (gate)
 **Status:** todo

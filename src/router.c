@@ -608,17 +608,17 @@ rc_router_host_meta(rc_router_t *r, rc_http_response_t *resp)
 		"application/xrd+xml");
 }
 
-/* §4.1 — MUST implement OPTIONS; Accept-Patch MUST be returned (RFC 5789). */
+/* §4.1 — MUST implement OPTIONS; Accept-Patch MUST be returned (RFC 5789).
+ * Plain patch (§4.6.1) : corps yang-data+xml|json — les deux médias sont
+ * annoncés. YANG Patch (RFC 8072) n'est PAS supporté — non annoncé. */
 static void
 rc_router_options(rc_http_response_t *resp)
 {
 	resp->status = 204;
-	/* honest Allow: only what answers today — grows as methods land.
-	 * Pas d'Accept-Patch : plain patch (application/json-patch+json) n'est
-	 * PAS implémenté — le corps PATCH est traité comme un arbre YANG brut.
-	 */
 	( void )rc_router_add_header(resp, "allow",
 		"GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE");
+	( void )rc_router_add_header(resp, "accept-patch",
+		"application/yang-data+json, application/yang-data+xml");
 }
 
 /* Response-side header lookup (case-insensitive). */
@@ -1202,6 +1202,61 @@ rc_router_edit_pose_success(rc_router_t *r, const rc_http_request_t *req,
 	}
 }
 
+/* §4.6/§4.6.1 — lecture préalable pour PATCH : la cible ne DOIT PAS être
+ * créée. NOT_FOUND (ou arbre vide) → poser 404 et retourner -1 ; leaf-list
+ * cible → poser 405 (MUST NOT changer la valeur — politique consignée) et
+ * retourner -1 ; toute autre erreur → retourner 0 (laisser apply décider —
+ * pas de devinette). Data libéré sur tous les chemins. */
+static int
+rc_router_patch_precheck(rc_router_t *r, const rc_http_request_t *req,
+	rc_store_session_t *session, const char *yang_path,
+	rc_http_response_t *resp)
+{
+	rc_store_data_t *data = NULL;
+	int ret;
+
+	ret = rc_store_get_data(session, yang_path, 0, RC_OPER_DEFAULT, &data);
+	if ((ret == 5) || ((ret == 0) && !data)) {  /* SR_ERR_NOT_FOUND */
+		rc_router_error(r, req, resp, 404, "unknown-element", 0);
+		return -1;
+	}
+	if (ret != 0) {
+		return 0; /* autre erreur — laisser apply décider */
+	}
+	if (rc_encode_root_is_leaf_list(rc_store_data_tree(data))) {
+		rc_store_data_free(data);
+		rc_router_error(r, req, resp, 405, "operation-not-supported",
+			0);
+		return -1;
+	}
+	rc_store_data_free(data);
+	return 0;
+}
+
+static int rc_router_put_is_create(rc_store_session_t *session,
+	const char *yang_path);
+
+/* Lecture préalable selon la méthode : PUT → création ? (*put_create_out
+ * rempli) ; PATCH → refus uniforme (cible introuvable / leaf-list) ; sinon
+ * *put_create_out = 0. Retourne 0 en succès, -1 si l'erreur est posée. */
+static int
+rc_router_edit_precheck(rc_router_t *r, const rc_http_request_t *req,
+	rc_store_session_t *session, const char *yang_path,
+	rc_http_response_t *resp, int *put_create_out)
+{
+	if (strcmp(req->method, "PUT") == 0) {
+		*put_create_out = rc_router_put_is_create(session, yang_path);
+		return 0;
+	}
+	if (strcmp(req->method, "PATCH") == 0) {
+		*put_create_out = 0;
+		return rc_router_patch_precheck(r, req, session, yang_path,
+			    resp);
+	}
+	*put_create_out = 0;
+	return 0;
+}
+
 /* §4.5 — lecture préalable : NOT_FOUND (ou arbre vide) → création. Toute
    autre erreur → modification (laisser apply décider — pas de devinette). */
 static int
@@ -1255,10 +1310,15 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 		}
 		defop = (strcmp(req->method, "PUT") == 0) ? "replace" : "merge";
 	}
-	/* §4.5 — PUT distingue création (201) de modification (204) : lecture
-	   préalable avant application. Échec autre → laisser apply décider. */
-	if ((!is_delete) && (strcmp(req->method, "PUT") == 0)) {
-		put_create = rc_router_put_is_create(session, yang_path);
+	/* §4.5/§4.6 — lecture préalable avant application : PUT distingue
+	   création (201) de modification (204) ; PATCH refuse si la cible
+	   n'existe pas ou est une leaf-list. Échec autre → apply décide. */
+	if (!is_delete) {
+		if (rc_router_edit_precheck(r, req, session, yang_path, resp,
+			    &put_create) != 0) {
+			rc_router_flux_end(&id, session);
+			return;
+		}
 	}
 	ret = rc_router_edit_apply(r, req, resp, session, yang_path, tree,
 		    defop, is_delete);

@@ -58,6 +58,10 @@ void rc_encode_tree_free(void *tree);
  * must have been parsed with schema resolution, not OPAQ). False otherwise. */
 int rc_encode_root_is_operation(const void *tree);
 
+/* True if the tree's root node is a leaf-list (schema-backed — the tree must
+ * have been parsed with schema resolution, not OPAQ). False otherwise. */
+int rc_encode_root_is_leaf_list(const void *tree);
+
 /* Build + print an errors body (RFC 8040 §3.9, grouping "errors" of
  * ietf-restconf): one error entry with error-type (transport|rpc|protocol|
  * application), error-tag and optional error-message. ctx is an opaque

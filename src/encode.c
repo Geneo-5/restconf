@@ -258,6 +258,17 @@ rc_encode_root_is_operation(const void *tree)
 	return (root->schema->nodetype & (LYS_RPC | LYS_ACTION)) != 0;
 }
 
+int
+rc_encode_root_is_leaf_list(const void *tree)
+{
+	const struct lyd_node *root = ( const struct lyd_node * )tree;
+
+	if (!root || !root->schema) {
+		return 0;
+	}
+	return (root->schema->nodetype & LYS_LEAFLIST) != 0;
+}
+
 static const char *
 rc_api_revision(const struct ly_ctx *ly_ctx)
 {

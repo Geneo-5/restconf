@@ -171,3 +171,9 @@ Test(Encode, wd_flag_garbage)
 	cr_assert_eq(rc_encode_wd_flag("explicit", NULL), -1,
 		"NULL flag rejected");
 }
+
+Test(Encode, root_is_leaf_list_null)
+{
+	cr_assert_eq(rc_encode_root_is_leaf_list(NULL), 0,
+		"NULL tree rejected");
+}

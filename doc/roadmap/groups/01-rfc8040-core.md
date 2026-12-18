@@ -61,8 +61,8 @@ défaut JSON ) ; sélection entrée câblée au routeur sur les flux avec corps 
 **400 invalid-value** ; parse → **400 invalid-value** si arbre invalide. Sonde
 verte. **Reste** : plain patch ( point séparé ci-dessous ).
 
-### plain-patch — Plain patch (application/json-patch+json)
-**Status:** todo
+### plain-patch — Plain patch (yang-data+xml|json)
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
@@ -71,11 +71,26 @@ OPTIONS `Accept-Patch` (§4.1 **MUST** retourné) ; corps **MUST être
 yang-data+xml|json** fusionné ; cible ne DOIT PAS être créée ; succès → **200 si
 corps, sinon 204** ; non autorisé → **403 SHOULD / MAY 404 invalid-value** ;
 leaf-list PATCH → **MUST NOT changer la valeur** ; list PATCH → clés corps
-**MUST égaler** celles de l'URI. **Décision propriétaire (2026-12-17)** :
-implémenter maintenant. **Programmé** : réannoncer
-`Accept-Patch: application/json-patch+json` dans OPTIONS ; câbler le corps PATCH
-comme patch JSON ( fusion ) au lieu d'arbre YANG brut ; statuts 200/204 ;
-mapping d'erreurs.
+**MUST égaler** celles de l'URI. **Implémenté (2026-12-17)** : OPTIONS pose
+`accept-patch: application/yang-data+json, application/yang-data+xml` ( §4.1
+MUST ) ; flux PATCH câblé via le flux édition existant ( fusion — sysrepo
+applique
+la fusion en interne ) ; pré-vérification avant apply : lecture préalable →
+cible introuvable → **404 unknown-element** ( politique consignée — le RFC dit
+MUST NOT créer sans statut imposé ; cohérent avec le flux lecture ) ; cible
+leaf-list → **405 operation-not-supported** ( politique consignée — le RFC dit
+MUST NOT changer sans statut imposé ; tag operation-not-supported cohérent avec
+les datastores read-only ) ; statut succès **204** ( pas de corps — cohérent
+avec
+§4.6 « 200 si corps, sinon 204 » ). Sonde verte : OPTIONS ✓ ; corps invalide →
+**400 invalid-value** ✓ ; cible introuvable → **404 unknown-element** ✓ ; GET
+operational ✓. **Non vérifié localement** : fusion positive sur conteneur
+existant
+( running vide — polluer le repo de dev non voulu ) ; leaf-list refusé ( pas de
+leaf-list dans running connu ) ; list PATCH clés corps≡URI ( sysrepo non sondé —
+consigner, ne pas deviner ). **Reste** : sonde fusion positive + leaf-list +
+list-clé ; statut 200 si corps envoyé ( politique actuelle : toujours 204 — à
+réévaluer si un corps de réponse est voulu ).
 
 ### methods-routing — Méthodes & routage
 **Status:** in_progress
@@ -92,10 +107,9 @@ sélection sortie → lecture → print → **200** ; HEAD garde les en-têtes )
 édition câblé ( POST/PUT/PATCH/DELETE sur `/data` et `/ds/<datastore>` ; query
 non vide → **400** — insert/point programmé ci-dessous ; prepare → apply →
 statuts ) ; flux RPC câblé ( POST sur `/ds/ietf-datastores:operational` ) ;
-OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` —
-**Accept-Patch retiré** car plain patch non implémenté — à réannoncer avec le
-point plain-patch ). Sonde verte. **Reste** : insert/point ( point séparé ) ;
-fields ( point séparé ) ; plain patch ( point séparé ).
+OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` +
+**Accept-Patch annoncé** — yang-data+json|xml, point plain-patch ). Sonde verte.
+**Reste** : insert/point ( point séparé ) ; fields ( point séparé ).
 
 ### content-param — Paramètre content
 **Status:** done
