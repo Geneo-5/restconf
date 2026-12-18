@@ -26,46 +26,50 @@
 #define RC_HTTP_VALUE_MAX 1024
 
 typedef enum {
-    RC_BIND_TCP,
-    RC_BIND_UNIX
+	RC_BIND_TCP,
+	RC_BIND_UNIX
 } rc_bind_kind_t;
 
 typedef struct {
-    rc_bind_kind_t kind;
-    /* RC_BIND_TCP */
-    char host[64];
-    uint16_t port;
-    /* RC_BIND_UNIX */
-    char sock_path[256];
+	rc_bind_kind_t kind;
+	/* RC_BIND_TCP */
+	char host[64];
+	uint16_t port;
+	/* RC_BIND_UNIX */
+	char sock_path[256];
 } rc_http_bind_t;
 
 typedef struct {
-    char name[RC_HTTP_NAME_MAX];
-    char value[RC_HTTP_VALUE_MAX];
+	char name[RC_HTTP_NAME_MAX];
+	char value[RC_HTTP_VALUE_MAX];
 } rc_http_header_t;
 
 typedef struct {
-    char method[RC_HTTP_METHOD_MAX];
-    char path[RC_HTTP_PATH_MAX];
-    size_t header_count;
-    rc_http_header_t headers[RC_HTTP_MAX_HEADERS];
-    unsigned char *body;   /* http-owned; valid only during the handler call; router must not free */
-    size_t body_len;
+	char method[RC_HTTP_METHOD_MAX];
+	char path[RC_HTTP_PATH_MAX];
+	size_t header_count;
+	rc_http_header_t headers[RC_HTTP_MAX_HEADERS];
+	unsigned char *body; /* http-owned; valid only during the handler call;
+	                        router must not free */
+	size_t body_len;
 } rc_http_request_t;
 
 typedef struct {
-    int status;            /* e.g. 200, 404, 501 */
-    size_t header_count;
-    rc_http_header_t headers[RC_HTTP_MAX_RESP_HEADERS];
-    unsigned char *body;   /* router-malloc'd; http copies it synchronously at submit time and frees it after flush; router must not free */
-    size_t body_len;
+	int status;        /* e.g. 200, 404, 501 */
+	size_t header_count;
+	rc_http_header_t headers[RC_HTTP_MAX_RESP_HEADERS];
+	unsigned char *body; /* router-malloc'd; http copies it synchronously at
+	                        submit time and frees it after flush; router
+	                        must not free */
+	size_t body_len;
 } rc_http_response_t;
 
-typedef int (*rc_http_handler_t)(const rc_http_request_t *req, rc_http_response_t *resp, void *user);
+typedef int (*rc_http_handler_t)(const rc_http_request_t *req,
+	rc_http_response_t *resp, void *user);
 
 typedef struct {
-    rc_http_bind_t bind;
-    size_t max_body;       /* request body bound; 0 → RC_HTTP_MAX_BODY */
+	rc_http_bind_t bind;
+	size_t max_body;   /* request body bound; 0 → RC_HTTP_MAX_BODY */
 } rc_http_config_t;
 
 /* Parse a bind spec: "tcp:host:port" | "unix:/path" | "host:port" (→ TCP).
@@ -73,7 +77,9 @@ typedef struct {
 int rc_http_parse_bind(const char *spec, rc_http_bind_t *out);
 
 /* Blocking accept loop. Returns 0 on clean exit (never in practice), -1 on
- * setup failure. cfg->max_body bounds the request body; 0 selects the default. */
-int rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler, void *user);
+ * setup failure. cfg->max_body bounds the request body; 0 selects the default.
+ */
+int rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
+	void *user);
 
 #endif

@@ -1,23 +1,19 @@
 /*
- * restconf unit tests — single entry point running every layer's group.
- * Each layer exposes rc_run_<layer>_tests() returning the failure count.
+ * restconf unit tests — criterion entry point. All Test() definitions in the
+ * test sources are discovered automatically; this is the only main.
  */
 
-#include <stdio.h>
-
-int rc_run_encode_tests(void);
-int rc_run_http_tests(void);
+#include <criterion/criterion.h>
 
 int
-main(void)
+main(int argc, char **argv)
 {
-    int failures = 0;
+	if (criterion_handle_args(argc, argv, true) == 0) {
+		return 0;
+	}
+	struct criterion_test_set *tests = criterion_initialize();
+	int ok = criterion_run_all_tests(tests);
 
-    failures += rc_run_encode_tests();
-    failures += rc_run_http_tests();
-    if (failures > 0) {
-        fprintf(stderr, "restconf-test: %d test(s) failed\n", failures);
-        return 1;
-    }
-    return 0;
+	criterion_finalize(tests);
+	return ok ? 0 : 1;
 }

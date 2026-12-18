@@ -17,8 +17,8 @@
 #include <stddef.h>
 
 typedef enum {
-    RC_ENCODE_JSON = 0,
-    RC_ENCODE_XML = 1
+	RC_ENCODE_JSON = 0,
+	RC_ENCODE_XML = 1
 } rc_encode_format_t;
 
 /* Media type string for a format — for Content-Type / Accept headers. */
@@ -37,7 +37,8 @@ int rc_encode_select_output(const char *accept, rc_encode_format_t *fmt);
 /* Serialize an opaque libyang tree (cast to struct lyd_node * here) to a
  * malloc'd string — caller frees. wd_flags selects the with-defaults mode
  * (LYD_PRINT_WD_*, 0 = explicit). Returns 0 on success, -1 on failure. */
-int rc_encode_print(const void *tree, rc_encode_format_t fmt, unsigned int wd_flags, char **out);
+int rc_encode_print(const void *tree, rc_encode_format_t fmt,
+	unsigned int wd_flags, char **out);
 
 /* Map an RFC 8040 §4.8.9 with-defaults value to a LYD_PRINT_WD_* flag.
  * Returns 0 on success with *flag, -1 if the value is not one of
@@ -47,7 +48,8 @@ int rc_encode_wd_flag(const char *rfc_value, unsigned int *flag);
 /* Parse a bounded body into an opaque libyang tree bound to the given opaque
  * ly_ctx (cast to const struct ly_ctx * here). Caller frees with
  * rc_encode_tree_free(). Returns 0 on success, -1 on failure. */
-int rc_encode_parse(const void *ctx, const char *body, size_t len, rc_encode_format_t fmt, void **tree_out);
+int rc_encode_parse(const void *ctx, const char *body, size_t len,
+	rc_encode_format_t fmt, void **tree_out);
 
 /* Free a tree from rc_encode_parse. NULL-safe. */
 void rc_encode_tree_free(void *tree);
@@ -61,8 +63,9 @@ int rc_encode_root_is_operation(const void *tree);
  * application), error-tag and optional error-message. ctx is an opaque
  * libyang context. fmt selects JSON/XML. Returns a malloc'd string — caller
  * frees. Returns 0 on success, -1 on failure. */
-int rc_encode_error_body(const void *ctx, const char *error_type, const char *error_tag,
-        const char *error_message, rc_encode_format_t fmt, char **out);
+int rc_encode_error_body(const void *ctx, const char *error_type,
+	const char *error_tag,
+	const char *error_message, rc_encode_format_t fmt, char **out);
 
 /* Build the capabilities tree (RFC 8040 §9.1):
  * /ietf-restconf-monitoring:restconf-state > capabilities > capability
@@ -70,14 +73,17 @@ int rc_encode_error_body(const void *ctx, const char *error_type, const char *er
  * of capability URI strings (ownership stays with the caller). The built tree
  * is owned by the caller — free with rc_encode_tree_free(). Returns 0 on
  * success with *tree_out, -1 on failure (*tree_out = NULL). */
-int rc_encode_capabilities(const void *ctx, const char * const *uris, size_t count, void **tree_out);
+int rc_encode_capabilities(const void *ctx, const char * const *uris,
+	size_t count, void **tree_out);
 
 /* Build + print the conceptual API resource (RFC 8040 §3.3, Appendix B.1.1):
- * {ietf-restconf:restconf: {data: {}, operations: {}, yang-library-version: rev}}.
+ * {ietf-restconf:restconf: {data: {}, operations: {}, yang-library-version:
+ *   rev}}.
  * ctx is an opaque libyang context (cast to const struct ly_ctx * here).
  * If revision is NULL, the implemented ietf-yang-library revision is fetched
  * from ctx. fmt selects JSON/XML. Returns a malloc'd string — caller frees.
  * Returns 0 on success, -1 on failure. */
-int rc_encode_api_resource(const void *ctx, const char *revision, rc_encode_format_t fmt, char **out);
+int rc_encode_api_resource(const void *ctx, const char *revision,
+	rc_encode_format_t fmt, char **out);
 
 #endif

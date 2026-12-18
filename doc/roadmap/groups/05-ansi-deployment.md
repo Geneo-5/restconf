@@ -11,7 +11,11 @@
 **Complexity:** ambiguous
 **Export:** oui
 
-`cmake/ANSSI.cmake` implémente l'intention documentée des recommandations ANSSI (warnings, stack protector, FORTIFY, PIE, CET, RELRO/NOW, noexecstack, sanitizers en dev) MAIS ne cite aucune clause numérotée — c'est délibéré. Il faut consulter le document ANSSI en vigueur et tracer chaque flag/exigence vers sa clause, ou corriger ce qui manque.
+`cmake/ANSSI.cmake` implémente l'intention documentée des recommandations ANSSI
+(warnings, stack protector, FORTIFY, PIE, CET, RELRO/NOW, noexecstack,
+sanitizers en dev) MAIS ne cite aucune clause numérotée — c'est délibéré. Il
+faut consulter le document ANSSI en vigueur et tracer chaque flag/exigence vers
+sa clause, ou corriger ce qui manque.
 
 ```export
 Tu es un expert des recommandations ANSSI de développement sécurisé en C qui audite un module de durcissement CMake.
@@ -27,7 +31,11 @@ Question : (1) lister les exigences du document ANSSI en vigueur pertinentes pou
 Livrable attendu : tableau exigence ANSSI ↔ mécanisme ↔ statut (couvert / partiel / manquant) + liste des ajouts recommandés. Ne cite QUE des clauses que tu peux vérifier dans le document ; sinon marque « à vérifier ».
 ```
 
-**Progress (2026-12-16):** Audit **terminé** — document consulté : Guide ANSSI « Règles de programmation pour le développement sécurisé de logiciels en langage C », **ANSSI-PA-073, v1.2, 21/07/2020** (fourni par le propriétaire ; 176 p., extrait via pdftotext). Trace clause-par-clause consignée dans `cmake/ANSSI.cmake` (bloc de traceability en tête) et ci-dessous.
+**Progress (2026-12-16):** Audit **terminé** — document consulté : Guide ANSSI «
+Règles de programmation pour le développement sécurisé de logiciels en langage C
+», **ANSSI-PA-073, v1.2, 21/07/2020** (fourni par le propriétaire ; 176 p.,
+extrait via pdftotext). Trace clause-par-clause consignée dans
+`cmake/ANSSI.cmake` (bloc de traceability en tête) et ci-dessous.
 
 | Exigence (clause v1.2) | Mécanisme | Statut |
 |---|---|---|
@@ -55,16 +63,39 @@ Livrable attendu : tableau exigence ANSSI ↔ mécanisme ↔ statut (couvert / p
 **Complexity:** complex
 **Export:** non
 
-Remplacer le préfixe de dev (`build-ext/install`) par une installation propre : chemins de déploiement validés par le propriétaire (2026-12-16) — binaire `/usr/sbin`, modules YANG `/usr/share/yang/modules/restconf`, docs/scripts `/usr/share/restconf`, conf `/etc/restconf/`, données `/var/lib/restconf/` ; paquet **deb `restconf`** ; systemd **optionnel** ; utilisateur du service = **même que netconf/sysrepo** (à vérifier dans sysrepo — sysrepo semble ne supporter qu'un seul user/groupe avec le droit de changer le nom d'utilisateur de session) ; repo sysrepo = **défaut sysrepo** (shm dans `/dev/shm`) en production, **autre chemin pour les tests**. Bloqué par ansi-audit pour les choix de durcissement finaux.
+Remplacer le préfixe de dev (`build-ext/install`) par une installation propre : chemins de
+déploiement validés par le propriétaire (2026-12-16) — binaire `/usr/sbin`, modules YANG
+`/usr/share/yang/modules/restconf`, docs/scripts `/usr/share/restconf`, conf `/etc/restconf/`, données `/var/lib/restconf/` ; paquet **deb
+`restconf`** ; systemd **optionnel** ; utilisateur du service = **même que
+netconf/sysrepo** (à vérifier dans sysrepo — sysrepo semble ne supporter qu'un
+seul user/groupe avec le droit de changer le nom d'utilisateur de session) ;
+repo sysrepo = **défaut sysrepo** (shm dans `/dev/shm`) en production, **autre chemin
+pour les tests**. Bloqué par ansi-audit pour les choix de durcissement finaux.
 
-**Progress (2026-12-16):** deb → oui ; systemd optionnel ; chemins exacts validés ( binaire `/usr/sbin`, YANG `/usr/share/yang/modules/restconf`, docs/scripts `/usr/share/restconf`, conf `/etc/restconf/`, données `/var/lib/restconf/` ). Utilisateur du service — faits vérifiés dans la source sysrepo 5.5.2 :
-- `sr_nacm_set_user()` (chemin NACM retenu) stocke juste le label — **aucune vérification de superuser, aucune résolution de mot de passe** → le `sub` du JWT passe tel quel, le service n'a PAS besoin d'être le superuser sysrepo pour NACM.
-- `sr_session_set_user()` exige `geteuid() == SR_SU_UID` (compile-time `SYSREPO_SUPERUSER_UID`, **défaut 0 = root**) — **non requis** pour NACM ; à n'utiliser que si l'identité d'édition doit changer (hors scope actuel).
-- Conséquence : l'utilisateur du service reste configurable (défaut = celui de netconf/sysrepo côté intégrateur) mais n'est PAS contraint par NACM ; seul le provisionnement (`sysrepoctl`, droits sur le repo) dépend du superuser sysrepo. Chemins de déploiement posés via options CMake (`RESTCONF_YANG_MODULE_DIR`, `RESTCONF_DATA_DIR`, `RESTCONF_MODULES_PERMS`, `RESTCONF_MODULES_OWNER/GROUP`, `SR_YANG_MODULE_DIR` dérivé, `RESTCONF_SYSREPO_SETUP`) ; `share/restconf/scripts/setup.sh` + `common.sh` posés (miroir netopeer2, installation des modules via `sysrepoctl` à l'install) ; binaire en `CMAKE_INSTALL_SBINDIR`. deb/systemd en suspens.
+**Progress (2026-12-16):** deb → oui ; systemd optionnel ; chemins exacts
+validés ( binaire `/usr/sbin`, YANG `/usr/share/yang/modules/restconf`, docs/scripts `/usr/share/restconf`, conf `/etc/restconf/`, données
+`/var/lib/restconf/` ). Utilisateur du service — faits vérifiés dans la source
+sysrepo 5.5.2 :
+- `sr_nacm_set_user()` (chemin NACM retenu) stocke juste le label — **aucune
+  vérification de superuser, aucune résolution de mot de passe** → le `sub` du
+  JWT passe tel quel, le service n'a PAS besoin d'être le superuser sysrepo pour
+  NACM.
+- `sr_session_set_user()` exige `geteuid() == SR_SU_UID` (compile-time `SYSREPO_SUPERUSER_UID`,
+  **défaut 0 = root**) — **non requis** pour NACM ; à n'utiliser que si
+  l'identité d'édition doit changer (hors scope actuel).
+- Conséquence : l'utilisateur du service reste configurable (défaut = celui de
+  netconf/sysrepo côté intégrateur) mais n'est PAS contraint par NACM ; seul le
+  provisionnement (`sysrepoctl`, droits sur le repo) dépend du superuser sysrepo. Chemins
+  de déploiement posés via options CMake (`RESTCONF_YANG_MODULE_DIR`, `RESTCONF_DATA_DIR`, `RESTCONF_MODULES_PERMS`, `RESTCONF_MODULES_OWNER/GROUP`,
+  `SR_YANG_MODULE_DIR` dérivé, `RESTCONF_SYSREPO_SETUP`) ; `share/restconf/scripts/setup.sh` +
+  `common.sh` posés (miroir netopeer2, installation des modules via `sysrepoctl`
+  à l'install) ; binaire en `CMAKE_INSTALL_SBINDIR`. deb/systemd en suspens.
 
 ### reverse-proxy — Reverse proxy & déploiement
 **Status:** todo
 **Complexity:** simple
 **Export:** non
 
-Documentation de la topologie : reverse proxy terminant HTTPS (HTTP/1.1, h2 ou h3) devant le serveur h2c. Pas de TLS dans le processus. **Haproxy** installé — proxy retenu (2026-12-16). Bloqué par install-packaging.
+Documentation de la topologie : reverse proxy terminant HTTPS (HTTP/1.1, h2 ou
+h3) devant le serveur h2c. Pas de TLS dans le processus. **Haproxy** installé —
+proxy retenu (2026-12-16). Bloqué par install-packaging.

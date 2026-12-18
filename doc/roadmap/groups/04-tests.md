@@ -4,7 +4,9 @@
 **Created:** 2026-12-16
 **Archived:** —
 
-Décision propriétaire (2026-12-16) : **multiplier les stratégies** — unitaires + intégration + e2e dès le départ + fuzzing sur la sérialisation/désérialisation. Sanitizers en gate. Objectif : repérer les problèmes tôt.
+Décision propriétaire (2026-12-16) : **multiplier les stratégies** — unitaires +
+intégration + e2e dès le départ + fuzzing sur la sérialisation/désérialisation.
+Sanitizers en gate. Objectif : repérer les problèmes tôt.
 
 ## Items
 
@@ -13,34 +15,71 @@ Décision propriétaire (2026-12-16) : **multiplier les stratégies** — unitai
 **Complexity:** complex
 **Export:** non
 
-Framework : **cmocka** (même choix que sysrepo — voir CI sysrepo, `libcmocka-dev`) plutôt qu'un harnais maison ou une dépendance exotique. Couverture visée : profil JWT (groupe jwt-profile), mapping claims→identité/NACM (groupe nacm-8341), sérialisation/désérialisation YANG↔JSON (groupe rfc8040-core, point media-types-encoding). Les tests tournent via une cible CMake branchée sur le build.
+Framework : **criterion** ( propriétaire, 2026-12-17 — `libcriterion-dev` ;
+rapport propre ) plutôt que cmocka ou un harnais maison. Couverture visée :
+profil JWT (groupe jwt-profile), mapping claims→identité/NACM (groupe
+nacm-8341), sérialisation/désérialisation YANG↔JSON (groupe rfc8040-core, point
+media-types-encoding). Les tests tournent via une cible CMake branchée sur le
+build (`restconf-test`, auto-détecté via `pkg-config criterion`, désactivable avec `-DRESTCONF_TESTS=OFF` ;
+format-check étendu à `test/` ).
 
-**Tranche 1 (2026-12-17)** : scaffolding CMake (`restconf-test`, auto-détecté via `pkg-config cmocka`, désactivable avec `-DRESTCONF_TESTS=OFF` ; branché sur `ctest` ; format-check étendu à `test/`) + job `tests` dans le CI (installation de `libcmocka-dev`, configure keyring OFF, build + `ctest`). Couverture : fonctions pures — encode (media types, sélection Content-Type/Accept, mapping with-defaults) et http (parsing du bind) — 28 tests, tous verts. JWT/NACM/sérialisation : restants.
+**Tranche 1 (2026-12-17)** : scaffolding CMake + job `tests` dans le CI (
+installation de `libcriterion-dev`, configure keyring OFF, build + `ctest` ). Couverture :
+fonctions pures — encode ( media types, sélection Content-Type/Accept, mapping
+with-defaults ) et http ( parsing du bind ) — 28 tests, tous verts.
+
+**Tranche 2 (2026-12-17)** : migration cmocka→criterion complète ; nouveaux
+fichiers `test/test_auth.c` ( 12 tests — tokens frappés IN-TEST via libjwt :
+valide→0+identité ; NULL/vide/Basic → -1 ; clé fausse → -1 ; sub/exp manquants →
+-1 ; expiré → -1 ; typ faux → -1 ; émetteur inconnu → -1 ; token > maxsize → -1
+) et `test/test_nacm.c` ( 9 tests — mapping pur §3.2.3 : OPTIONS→NONE ;
+HEAD/GET→READ ; POST data|datastore→CREATE ; POST operation→EXECUTE ; PUT
+data→CREATE ; PUT datastore|operation→UPDATE ; PATCH→UPDATE ; DELETE→DELETE ;
+autre/NULL→NONE ) ; `test/main.c` réécrit ( entry point criterion ) ;
+`test/test_encode.c` et `test/test_http.c` réécrits ( 18 + 10 tests ) ; bloc
+tests CMake étendu ( store.c ajouté — nacm.c appelle `rc_store_session_raw` ;
+définitions forcées `RESTCONF_JWT_KEYRING=0` +
+`RESTCONF_JWT_FILE_KEY_DIR="test-keys"` ; liens Sysrepo::sysrepo + LibJWT::jwt +
+OpenSSL::SSL + PkgConfig::JSONC + PkgConfig::CRITERION ) ; CI mis à jour (
+`libcriterion-dev` ). Gates verts : build ✓ ; ctest ✓ **49/49** ; complexity ✓ ;
+cppcheck ✓ ; clang-tidy ✓ ; format-check ✓. JWT/NACM/sérialisation : tranche 2
+couverte ; sérialisation/désérialisation YANG↔JSON : restant.
 
 ### integration-tests — Tests d'intégration
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
-Le serveur démarre contre le repo sysrepo de dev (`build-ext/install/sysrepo-repo`, chemins runtime via `SYSREPO_REPOSITORY_PATH`/`SYSREPO_SHM_DIR`) ; des requêtes h2c réelles (curl `--http2-prior-knowledge` ou client nghttp2) vérifient les réponses RFC 8040 et l'état du datastore. Bloqué par l'implémentation (groupes rfc8040-core et sysrepo-8527).
+Le serveur démarre contre le repo sysrepo de dev (`build-ext/install/sysrepo-repo`, chemins runtime via
+`SYSREPO_REPOSITORY_PATH`/`SYSREPO_SHM_DIR`) ; des requêtes h2c réelles (curl `--http2-prior-knowledge` ou client
+nghttp2) vérifient les réponses RFC 8040 et l'état du datastore. Bloqué par
+l'implémentation (groupes rfc8040-core et sysrepo-8527).
 
 ### e2e-gate — E2E scripté (gate)
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
-Script obligatoire : démarre le serveur, envoie des requêtes h2c, vérifie statuts + corps + effets sur le repo, nettoie. Gate avant tout merge — pas de "ça compile" seul. **Ajout en CI dès que integration passe** (validé propriétaire, 2026-12-16). Bloqué par integration-tests.
+Script obligatoire : démarre le serveur, envoie des requêtes h2c, vérifie
+statuts + corps + effets sur le repo, nettoie. Gate avant tout merge — pas de
+"ça compile" seul. **Ajout en CI dès que integration passe** (validé
+propriétaire, 2026-12-16). Bloqué par integration-tests.
 
 ### fuzz-serialization — Fuzzing sérialisation/désérialisation
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
- cibles de fuzz sur les chemins de parsing (YANG↔JSON, Bearer/JWT, edit-config). Choix : **libFuzzer via clang** (LLVM déjà présent pour clang-tidy) avec corpus de graines ; repli : harnais maison + boucle de mutation si libFuzzer indisponible. **Après media-types vert** (validé propriétaire, 2026-12-16). Bloqué par media-types-encoding.
+ cibles de fuzz sur les chemins de parsing (YANG↔JSON, Bearer/JWT, edit-config).
+ Choix : **libFuzzer via clang** (LLVM déjà présent pour clang-tidy) avec corpus
+ de graines ; repli : harnais maison + boucle de mutation si libFuzzer
+ indisponible. **Après media-types vert** (validé propriétaire, 2026-12-16).
+ Bloqué par media-types-encoding.
 
 ### sanitizers-gate — Sanitizers en gate
 **Status:** todo
 **Complexity:** simple
 **Export:** non
 
-Build `-DRESTCONF_SANITIZE=ON` (ASan/UBSan) comme gate de vérification en plus des niveaux ci-dessus. Ne jamais embarquer en production.
+Build `-DRESTCONF_SANITIZE=ON` (ASan/UBSan) comme gate de vérification en plus
+des niveaux ci-dessus. Ne jamais embarquer en production.

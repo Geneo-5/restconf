@@ -179,34 +179,40 @@ else()
     message(WARNING "Server will refuse to start if the modules are not installed!")
 endif()
 
-# Unit tests — cmocka (same choice as sysrepo). Pure-function coverage only:
-# encode (media types, Accept/Content-Type selection, with-defaults mapping) and
-# http (bind spec parsing). JWT/NACM/sérialisation arrive with their layers.
+# Unit tests — criterion (clean report). Pure-function coverage:
+# encode (media types, Accept/Content-Type selection, with-defaults mapping),
+# http (bind spec parsing), auth (JWT validation via the test-only file backend),
+# nacm (method × target → operation mapping). JWT runs with the file backend
+# forced here — it is reserved for CI/tests and never used in production.
 # Disable with -DRESTCONF_TESTS=OFF.
-option(RESTCONF_TESTS "Build unit tests (cmocka)" ON)
+option(RESTCONF_TESTS "Build unit tests (criterion)" ON)
 if(RESTCONF_TESTS)
-    pkg_check_modules(CMOCKA IMPORTED_TARGET cmocka>=2.0)
-    if(CMOCKA_FOUND)
+    pkg_check_modules(CRITERION IMPORTED_TARGET criterion>=2.0)
+    if(CRITERION_FOUND)
         enable_testing()
         file(GLOB RESTCONF_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/test/*.c)
-        add_executable(restconf-test ${RESTCONF_TEST_SOURCES} src/encode.c src/http.c)
+        add_executable(restconf-test ${RESTCONF_TEST_SOURCES} src/encode.c src/http.c src/auth.c src/nacm.c src/store.c)
         target_include_directories(restconf-test PRIVATE src ${JSONC_INCLUDE_DIRS})
         target_compile_definitions(restconf-test PRIVATE
             RESTCONF_VERSION="${PROJECT_VERSION}"
             RESTCONF_JWT_ALG="${RESTCONF_JWT_ALG}"
             RESTCONF_JWT_KEYRING_ROOT="${RESTCONF_JWT_KEYRING_ROOT}"
             RESTCONF_JWT_MAX_SIZE=${RESTCONF_JWT_MAX_SIZE}
-            RESTCONF_JWT_KEYRING=$<BOOL:${RESTCONF_JWT_KEYRING}>
-            RESTCONF_JWT_FILE_KEY_DIR="${RESTCONF_JWT_FILE_KEY_DIR}")
+            RESTCONF_JWT_KEYRING=0
+            RESTCONF_JWT_FILE_KEY_DIR="test-keys")
         restconf_apply_ansi(restconf-test)
         target_link_libraries(restconf-test PRIVATE
+            Sysrepo::sysrepo
             LibYANG::yang
             nghttp2::nghttp2
-            PkgConfig::CMOCKA
+            LibJWT::jwt
+            OpenSSL::SSL
+            PkgConfig::CRITERION
+            PkgConfig::JSONC
             Threads::Threads)
         add_test(NAME restconf-test COMMAND restconf-test)
     else()
-        message(STATUS "cmocka not found — 'restconf-test' disabled (install libcmocka-dev)")
+        message(STATUS "criterion not found — 'restconf-test' disabled (install libcriterion-dev)")
     endif()
 endif()
 

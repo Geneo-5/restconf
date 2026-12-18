@@ -3,212 +3,171 @@
  * Accept selection, with-defaults flag mapping. No sysrepo, no tree building.
  */
 
-#include <cmocka.h>
+#include <criterion/criterion.h>
 #include <libyang/libyang.h>
 #include <string.h>
 
 #include "encode.h"
 
-static void
-test_media_type_json(void **state)
+Test(Encode, media_type_json)
 {
-    (void) state;
-    assert_string_equal(rc_encode_media_type(RC_ENCODE_JSON), "application/yang-data+json");
+	cr_assert_str_eq(rc_encode_media_type(RC_ENCODE_JSON),
+		"application/yang-data+json", "json media type");
 }
 
-static void
-test_media_type_xml(void **state)
+Test(Encode, media_type_xml)
 {
-    (void) state;
-    assert_string_equal(rc_encode_media_type(RC_ENCODE_XML), "application/yang-data+xml");
+	cr_assert_str_eq(rc_encode_media_type(RC_ENCODE_XML),
+		"application/yang-data+xml", "xml media type");
 }
 
-static void
-test_select_input_json(void **state)
+Test(Encode, select_input_json)
 {
-    rc_encode_format_t fmt = RC_ENCODE_XML;
+	rc_encode_format_t fmt = RC_ENCODE_XML;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_input("application/yang-data+json", &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_JSON);
+	cr_assert_eq(rc_encode_select_input("application/yang-data+json", &fmt),
+		0, "json accepted");
+	cr_assert_eq(fmt, RC_ENCODE_JSON, "json selected");
 }
 
-static void
-test_select_input_json_charset(void **state)
+Test(Encode, select_input_json_charset)
 {
-    rc_encode_format_t fmt = RC_ENCODE_XML;
+	rc_encode_format_t fmt = RC_ENCODE_XML;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_input("application/yang-data+json; charset=utf-8", &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_JSON);
+	cr_assert_eq(rc_encode_select_input(
+		    "application/yang-data+json; charset=utf-8", &fmt), 0,
+		"charset accepted");
+	cr_assert_eq(fmt, RC_ENCODE_JSON, "json selected");
 }
 
-static void
-test_select_input_xml(void **state)
+Test(Encode, select_input_xml)
 {
-    rc_encode_format_t fmt = RC_ENCODE_JSON;
+	rc_encode_format_t fmt = RC_ENCODE_JSON;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_input("application/yang-data+xml", &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_XML);
+	cr_assert_eq(rc_encode_select_input("application/yang-data+xml", &fmt),
+		0, "xml accepted");
+	cr_assert_eq(fmt, RC_ENCODE_XML, "xml selected");
 }
 
-static void
-test_select_input_unsupported(void **state)
+Test(Encode, select_input_unsupported)
 {
-    rc_encode_format_t fmt = RC_ENCODE_JSON;
+	rc_encode_format_t fmt = RC_ENCODE_JSON;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_input("text/html", &fmt), -1);
-    assert_int_equal(rc_encode_select_input("application/yang-data+yaml", &fmt), -1);
-    assert_int_equal(rc_encode_select_input("", &fmt), -1);
-    assert_int_equal(rc_encode_select_input(NULL, &fmt), -1);
+	cr_assert_eq(rc_encode_select_input("text/html", &fmt), -1,
+		"html rejected");
+	cr_assert_eq(rc_encode_select_input("application/yang-data+yaml", &fmt),
+		-1, "yaml rejected");
+	cr_assert_eq(rc_encode_select_input("", &fmt), -1, "empty rejected");
+	cr_assert_eq(rc_encode_select_input(NULL, &fmt), -1, "NULL rejected");
 }
 
-static void
-test_select_input_null_fmt(void **state)
+Test(Encode, select_input_null_fmt)
 {
-    (void) state;
-    assert_int_equal(rc_encode_select_input("application/yang-data+json", NULL), -1);
+	cr_assert_eq(rc_encode_select_input("application/yang-data+json", NULL),
+		-1, "NULL fmt rejected");
 }
 
-static void
-test_select_output_absent_is_server_preference(void **state)
+Test(Encode, select_output_absent_is_server_preference)
 {
-    rc_encode_format_t fmt = RC_ENCODE_XML;
+	rc_encode_format_t fmt = RC_ENCODE_XML;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_output(NULL, &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_JSON);
-    assert_int_equal(rc_encode_select_output("", &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_JSON);
+	cr_assert_eq(rc_encode_select_output(NULL, &fmt), 0,
+		"NULL accept accepted");
+	cr_assert_eq(fmt, RC_ENCODE_JSON, "server preference json");
+	cr_assert_eq(rc_encode_select_output("", &fmt), 0,
+		"empty accept accepted");
+	cr_assert_eq(fmt, RC_ENCODE_JSON, "server preference json");
 }
 
-static void
-test_select_output_single(void **state)
+Test(Encode, select_output_single)
 {
-    rc_encode_format_t fmt = RC_ENCODE_JSON;
+	rc_encode_format_t fmt = RC_ENCODE_JSON;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_output("application/yang-data+xml", &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_XML);
+	cr_assert_eq(rc_encode_select_output("application/yang-data+xml", &fmt),
+		0, "xml accepted");
+	cr_assert_eq(fmt, RC_ENCODE_XML, "xml selected");
 }
 
-static void
-test_select_output_wildcard_is_server_preference(void **state)
+Test(Encode, select_output_wildcard_is_server_preference)
 {
-    rc_encode_format_t fmt = RC_ENCODE_XML;
+	rc_encode_format_t fmt = RC_ENCODE_XML;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_output("*/*", &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_JSON);
-    assert_int_equal(rc_encode_select_output("application/yang-data/*", &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_JSON);
+	cr_assert_eq(rc_encode_select_output("*/*", &fmt), 0, "star accepted");
+	cr_assert_eq(fmt, RC_ENCODE_JSON, "server preference json");
+	cr_assert_eq(rc_encode_select_output("application/yang-data/*", &fmt),
+		0, "yang-data star accepted");
+	cr_assert_eq(fmt, RC_ENCODE_JSON, "server preference json");
 }
 
-static void
-test_select_output_q_value_wins(void **state)
+Test(Encode, select_output_q_value_wins)
 {
-    rc_encode_format_t fmt = RC_ENCODE_XML;
+	rc_encode_format_t fmt = RC_ENCODE_XML;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_output(
-            "application/yang-data+xml;q=0.5, application/yang-data+json;q=0.9", &fmt), 0);
-    assert_int_equal(fmt, RC_ENCODE_JSON);
+	cr_assert_eq(rc_encode_select_output(
+		    "application/yang-data+xml;q=0.5, application/yang-data+json;q=0.9",
+		    &fmt), 0, "q-values accepted");
+	cr_assert_eq(fmt, RC_ENCODE_JSON, "higher q wins");
 }
 
-static void
-test_select_output_nothing_acceptable(void **state)
+Test(Encode, select_output_nothing_acceptable)
 {
-    rc_encode_format_t fmt = RC_ENCODE_JSON;
+	rc_encode_format_t fmt = RC_ENCODE_JSON;
 
-    (void) state;
-    assert_int_equal(rc_encode_select_output("text/html", &fmt), -1);
-    assert_int_equal(rc_encode_select_output("application/yang-data+yaml", &fmt), -1);
+	cr_assert_eq(rc_encode_select_output("text/html", &fmt), -1,
+		"html rejected");
+	cr_assert_eq(rc_encode_select_output("application/yang-data+yaml",
+		    &fmt), -1, "yaml rejected");
 }
 
-static void
-test_select_output_null_fmt(void **state)
+Test(Encode, select_output_null_fmt)
 {
-    (void) state;
-    assert_int_equal(rc_encode_select_output("*/*", NULL), -1);
+	cr_assert_eq(rc_encode_select_output("*/*", NULL), -1,
+		"NULL fmt rejected");
 }
 
-static void
-test_wd_flag_explicit(void **state)
+Test(Encode, wd_flag_explicit)
 {
-    unsigned int flag = 0xdead;
+	unsigned int flag = 0xdead;
 
-    (void) state;
-    assert_int_equal(rc_encode_wd_flag("explicit", &flag), 0);
-    assert_int_equal(flag, LYD_PRINT_WD_EXPLICIT);
+	cr_assert_eq(rc_encode_wd_flag("explicit", &flag), 0,
+		"explicit accepted");
+	cr_assert_eq(flag, LYD_PRINT_WD_EXPLICIT, "explicit flag");
 }
 
-static void
-test_wd_flag_trim(void **state)
+Test(Encode, wd_flag_trim)
 {
-    unsigned int flag = 0xdead;
+	unsigned int flag = 0xdead;
 
-    (void) state;
-    assert_int_equal(rc_encode_wd_flag("trim", &flag), 0);
-    assert_int_equal(flag, LYD_PRINT_WD_TRIM);
+	cr_assert_eq(rc_encode_wd_flag("trim", &flag), 0, "trim accepted");
+	cr_assert_eq(flag, LYD_PRINT_WD_TRIM, "trim flag");
 }
 
-static void
-test_wd_flag_report_all(void **state)
+Test(Encode, wd_flag_report_all)
 {
-    unsigned int flag = 0xdead;
+	unsigned int flag = 0xdead;
 
-    (void) state;
-    assert_int_equal(rc_encode_wd_flag("report-all", &flag), 0);
-    assert_int_equal(flag, LYD_PRINT_WD_ALL);
+	cr_assert_eq(rc_encode_wd_flag("report-all", &flag), 0,
+		"report-all accepted");
+	cr_assert_eq(flag, LYD_PRINT_WD_ALL, "report-all flag");
 }
 
-static void
-test_wd_flag_report_all_tagged(void **state)
+Test(Encode, wd_flag_report_all_tagged)
 {
-    unsigned int flag = 0xdead;
+	unsigned int flag = 0xdead;
 
-    (void) state;
-    assert_int_equal(rc_encode_wd_flag("report-all-tagged", &flag), 0);
-    assert_int_equal(flag, LYD_PRINT_WD_ALL_TAG);
+	cr_assert_eq(rc_encode_wd_flag("report-all-tagged", &flag), 0,
+		"report-all-tagged accepted");
+	cr_assert_eq(flag, LYD_PRINT_WD_ALL_TAG, "report-all-tagged flag");
 }
 
-static void
-test_wd_flag_garbage(void **state)
+Test(Encode, wd_flag_garbage)
 {
-    unsigned int flag = 0xdead;
+	unsigned int flag = 0xdead;
 
-    (void) state;
-    assert_int_equal(rc_encode_wd_flag("report-all-tagged2", &flag), -1);
-    assert_int_equal(rc_encode_wd_flag("", &flag), -1);
-    assert_int_equal(rc_encode_wd_flag(NULL, &flag), -1);
-    assert_int_equal(rc_encode_wd_flag("explicit", NULL), -1);
-}
-
-int
-rc_run_encode_tests(void)
-{
-    static const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_media_type_json),
-        cmocka_unit_test(test_media_type_xml),
-        cmocka_unit_test(test_select_input_json),
-        cmocka_unit_test(test_select_input_json_charset),
-        cmocka_unit_test(test_select_input_xml),
-        cmocka_unit_test(test_select_input_unsupported),
-        cmocka_unit_test(test_select_input_null_fmt),
-        cmocka_unit_test(test_select_output_absent_is_server_preference),
-        cmocka_unit_test(test_select_output_single),
-        cmocka_unit_test(test_select_output_wildcard_is_server_preference),
-        cmocka_unit_test(test_select_output_q_value_wins),
-        cmocka_unit_test(test_select_output_nothing_acceptable),
-        cmocka_unit_test(test_select_output_null_fmt),
-        cmocka_unit_test(test_wd_flag_explicit),
-        cmocka_unit_test(test_wd_flag_trim),
-        cmocka_unit_test(test_wd_flag_report_all),
-        cmocka_unit_test(test_wd_flag_report_all_tagged),
-        cmocka_unit_test(test_wd_flag_garbage),
-    };
-
-    return cmocka_run_group_tests(tests, NULL, NULL);
+	cr_assert_eq(rc_encode_wd_flag("report-all-tagged2", &flag), -1,
+		"suffix rejected");
+	cr_assert_eq(rc_encode_wd_flag("", &flag), -1, "empty rejected");
+	cr_assert_eq(rc_encode_wd_flag(NULL, &flag), -1, "NULL rejected");
+	cr_assert_eq(rc_encode_wd_flag("explicit", NULL), -1,
+		"NULL flag rejected");
 }

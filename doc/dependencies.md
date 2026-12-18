@@ -1,8 +1,13 @@
 # Dépendances — restconf
 
-Deux catégories : **dépenses** (runtime, requises pour construire et faire tourner le serveur) et **dépenses de dev** (outillage de développement, absentes en production).
+Deux catégories : **dépenses** (runtime, requises pour construire et faire
+tourner le serveur) et **dépenses de dev** (outillage de développement, absentes
+en production).
 
-Les dépendances runtime sont construites par le bootstrap (`scripts/bootstrap.sh`) dans un préfixe de développement (`build-ext/install`) car la cible n'a pas de droits root. En déploiement, elles doivent être installées proprement (voir le point install-packaging dans `doc/roadmap/`).
+Les dépendances runtime sont construites par le bootstrap (`scripts/bootstrap.sh`) dans un préfixe
+de développement (`build-ext/install`) car la cible n'a pas de droits root. En déploiement,
+elles doivent être installées proprement (voir le point install-packaging dans
+`doc/roadmap/`).
 
 ## Dépenses (runtime)
 
@@ -18,13 +23,27 @@ Les dépendances runtime sont construites par le bootstrap (`scripts/bootstrap.s
 
 Notes :
 
-- **libyang** : sysrepo v5.5.2 exige `LibYANG 5.13.19` (CONFIG) ; la SOVERSION 5.13.21 de libyang 6.5.2 la satisfait.
-- **nghttp2** : construit avec `ENABLE_LIB_ONLY=1` — pas de crypto, pas de proxy ; le TLS est terminé par le reverse proxy en amont.
-- **libjwt** : construit avec `WITH_JSON_C=ON` contre le json-c système ; `WITH_GNUTLS=OFF`, `WITH_OPENSSL=ON`, `WITH_TESTS=OFF`.
-- **sysrepo** : construit avec notifd/plugins/mongo/redis désactivés, `REPO_PATH` et `SHM_DIR` pointés vers `build-ext/install/{sysrepo-repo,shm}` (chemins de dev, jamais `/dev/shm` ni `/var/lib`). Chemins runtime surchargeables via `SYSREPO_REPOSITORY_PATH`, `SYSREPO_SHM_DIR`, `SYSREPO_PLUGINS_DIR`.
-- **json-c** : imposé par ffrouting sur la cible — ne pas introduire jansson ou autre parser JSON.
-- **OpenSSL** : backend crypto imposé par libjwt ; pas de TLS dans le serveur lui-même.
-- **libkeyutils** : nouvelle dépendance système pour la couche `auth` ( lecture du keyring Linux — topologie racine + sous-keyring par émetteur, sélection par `iss`, relecture à chaque validation ). Headers/`.pc` absents côté dev tant que `libkeyutils-dev` n'est pas installé ; la détection pkg-config arrive avec l'implémentation de la validation (point implement-validation) — ne pas casser le configure tant qu'aucun consommateur n'existe. Installation : `sudo apt install libkeyutils-dev` (candidat Kali 1.6.3-6+b2).
+- **libyang** : sysrepo v5.5.2 exige `LibYANG 5.13.19` (CONFIG) ; la SOVERSION
+  5.13.21 de libyang 6.5.2 la satisfait.
+- **nghttp2** : construit avec `ENABLE_LIB_ONLY=1` — pas de crypto, pas de proxy
+  ; le TLS est terminé par le reverse proxy en amont.
+- **libjwt** : construit avec `WITH_JSON_C=ON` contre le json-c système ; `WITH_GNUTLS=OFF`,
+  `WITH_OPENSSL=ON`, `WITH_TESTS=OFF`.
+- **sysrepo** : construit avec notifd/plugins/mongo/redis désactivés,
+  `REPO_PATH` et `SHM_DIR` pointés vers `build-ext/install/{sysrepo-repo,shm}`
+  (chemins de dev, jamais `/dev/shm` ni `/var/lib`). Chemins runtime surchargeables via
+  `SYSREPO_REPOSITORY_PATH`, `SYSREPO_SHM_DIR`, `SYSREPO_PLUGINS_DIR`.
+- **json-c** : imposé par ffrouting sur la cible — ne pas introduire jansson ou
+  autre parser JSON.
+- **OpenSSL** : backend crypto imposé par libjwt ; pas de TLS dans le serveur
+  lui-même.
+- **libkeyutils** : nouvelle dépendance système pour la couche `auth` ( lecture
+  du keyring Linux — topologie racine + sous-keyring par émetteur, sélection par
+  `iss`, relecture à chaque validation ). Headers/`.pc` absents côté dev tant que
+  `libkeyutils-dev` n'est pas installé ; la détection pkg-config arrive avec
+  l'implémentation de la validation (point implement-validation) — ne pas casser
+  le configure tant qu'aucun consommateur n'existe. Installation :
+  `sudo apt install libkeyutils-dev` (candidat Kali 1.6.3-6+b2).
 
 ## Dépenses de dev
 
@@ -43,11 +62,17 @@ Notes :
 
 ## Formatage
 
-La mise en page suit le style du kernel Linux via `.uncrustify.cfg` (dérivé de celui de sysrepo v5.5.2, 3615 lignes, GPL-2.0-or-later — voir en-tête du fichier pour la provenance). Invoquer via `cmake --build build --target format` (réécrit en place) ou `format-check` (vérifie, pour la CI).
+La mise en page suit le style du kernel Linux via `.uncrustify.cfg` (dérivé de
+celui de sysrepo v5.5.2, 3615 lignes, GPL-2.0-or-later — voir en-tête du fichier
+pour la provenance). Invoquer via `cmake --build build --target format` (réécrit
+en place) ou `format-check` (vérifie, pour la CI).
 
 ## Complexité cyclomatique
 
-**CCN ≤ 10 imposé dès maintenant.** La cible `complexity` (lizard, `-C 10 -i 0`) analyse `src/` et échoue si une fonction dépasse le seuil. Le venv est créé par le bootstrap dans `build-ext/lizard-venv` (gitignoré) ; ne pas installer lizard globalement.
+**CCN ≤ 10 imposé dès maintenant.** La cible `complexity` (lizard, `-C 10 -i 0`) analyse
+`src/` et échoue si une fonction dépasse le seuil. Le venv est créé par le
+bootstrap dans `build-ext/lizard-venv` (gitignoré) ; ne pas installer lizard
+globalement.
 
 ## Bootstrap
 
@@ -55,4 +80,6 @@ La mise en page suit le style du kernel Linux via `.uncrustify.cfg` (dérivé de
 scripts/bootstrap.sh     # clones épinglés → libyang → nghttp2 → libjwt → sysrepo → venv lizard, préfixe build-ext/install
 ```
 
-Le bootstrap vit dans `scripts/bootstrap.sh` (versionné) et construit dans `build-ext/` (gitignoré). Il clone les dépendances épinglées si absentes et est idempotent. Ne jamais committer `build-ext/` ni `build/`.
+Le bootstrap vit dans `scripts/bootstrap.sh` (versionné) et construit dans
+`build-ext/` (gitignoré). Il clone les dépendances épinglées si absentes et est
+idempotent. Ne jamais committer `build-ext/` ni `build/`.

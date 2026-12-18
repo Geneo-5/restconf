@@ -13,13 +13,14 @@
 #ifndef RESTCONF_STORE_H
 #define RESTCONF_STORE_H
 
-/* sysrepo datastores, mirrored as an independent enum (never leak sr_datastore_t). */
+/* sysrepo datastores, mirrored as an independent enum (never leak
+   sr_datastore_t). */
 typedef enum {
-    RC_DS_STARTUP = 0,
-    RC_DS_RUNNING = 1,
-    RC_DS_CANDIDATE = 2,
-    RC_DS_OPERATIONAL = 3,
-    RC_DS_FACTORY_DEFAULT = 4
+	RC_DS_STARTUP = 0,
+	RC_DS_RUNNING = 1,
+	RC_DS_CANDIDATE = 2,
+	RC_DS_OPERATIONAL = 3,
+	RC_DS_FACTORY_DEFAULT = 4
 } rc_store_ds_t;
 
 /* Operational read flags, mirrored as independent constants (never leak
@@ -28,7 +29,8 @@ typedef enum {
 #define RC_OPER_DEFAULT        0x00u   /* No special behaviour. */
 #define RC_OPER_NO_STATE       0x01u   /* Return only configuration data. */
 #define RC_OPER_NO_CONFIG      0x02u   /* Return only state data. */
-#define RC_OPER_WITH_ORIGIN    0x10u   /* Return data with [origin attributes]. */
+#define RC_OPER_WITH_ORIGIN    0x10u   /* Return data with [origin attributes].
+	                                */
 
 /* Opaque handles — owned by the store layer, dereferenced only in store.c. */
 typedef struct rc_store rc_store_t;
@@ -44,7 +46,8 @@ void rc_store_disconnect(rc_store_t *store);
 
 /* Start a session on the given datastore. Returns 0 on success, a sysrepo
  * error code otherwise. */
-int rc_store_session_start(rc_store_t *store, rc_store_ds_t datastore, rc_store_session_t **out);
+int rc_store_session_start(rc_store_t *store, rc_store_ds_t datastore,
+	rc_store_session_t **out);
 
 /* Stop the session and free it. NULL-safe. */
 void rc_store_session_stop(rc_store_session_t *session);
@@ -55,8 +58,9 @@ void rc_store_session_stop(rc_store_session_t *session);
  * 0 = defaults). *out holds a CONTEXT READ LOCK until rc_store_data_free().
  * Returns 0 on success, a sysrepo error code otherwise (SR_ERR_NOT_FOUND
  * included — the router maps it). */
-int rc_store_get_data(rc_store_session_t *session, const char *xpath, uint32_t max_depth,
-        uint32_t oper_flags, rc_store_data_t **out);
+int rc_store_get_data(rc_store_session_t *session, const char *xpath,
+	uint32_t max_depth,
+	uint32_t oper_flags, rc_store_data_t **out);
 
 /* Apply staged changes (sr_apply_changes). timeout_ms 0 = default. Returns 0
  * on success, a sysrepo error code otherwise. */
@@ -71,18 +75,22 @@ int rc_store_discard_changes(rc_store_session_t *session);
  * 0 = default (non-strict). Changes are staged; apply with
  * rc_store_apply_changes() and always rc_store_discard_changes() after.
  * Returns 0 on success, a sysrepo error code otherwise. */
-int rc_store_delete_item(rc_store_session_t *session, const char *path, uint32_t opts);
+int rc_store_delete_item(rc_store_session_t *session, const char *path,
+	uint32_t opts);
 
 /* Send an RPC/action. input is an opaque libyang tree (cast to struct lyd_node
  * * in the encode layer) borrowed by sysrepo — ownership stays with the
  * caller. *out holds a CONTEXT READ LOCK until rc_store_data_free(). Returns 0
  * on success, a sysrepo error code otherwise. */
-int rc_store_rpc(rc_store_session_t *session, const void *input, rc_store_data_t **out);
+int rc_store_rpc(rc_store_session_t *session, const void *input,
+	rc_store_data_t **out);
 
 /* Provide a prepared edit tree to be applied later. edit is an opaque libyang
  * tree borrowed by sysrepo — ownership stays with the caller. default_operation
- * is "merge", "replace" or "none". Returns 0 on success, a sysrepo error code. */
-int rc_store_edit_batch(rc_store_session_t *session, const void *edit, const char *default_operation);
+ * is "merge", "replace" or "none". Returns 0 on success, a sysrepo error code.
+ */
+int rc_store_edit_batch(rc_store_session_t *session, const void *edit,
+	const char *default_operation);
 
 /* Push a prepared operational tree (capabilities announcement — owner conseil).
  * edit is an opaque libyang tree borrowed by sysrepo — ownership passes to the

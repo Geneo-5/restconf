@@ -21,19 +21,19 @@
 
 /* Target of a request, driving the RFC 8341 §3.2.3 RESTCONF→NETCONF table. */
 typedef enum {
-    RC_NACM_TARGET_DATA,       /* a data node */
-    RC_NACM_TARGET_DATASTORE,  /* a datastore (running/intended) */
-    RC_NACM_TARGET_OPERATION   /* an RPC/operation */
+	RC_NACM_TARGET_DATA,   /* a data node */
+	RC_NACM_TARGET_DATASTORE, /* a datastore (running/intended) */
+	RC_NACM_TARGET_OPERATION /* an RPC/operation */
 } rc_nacm_target_t;
 
 /* NACM operation kinds derived from the §3.2.3 table. */
 typedef enum {
-    RC_NACM_OP_READ,     /* HEAD/GET */
-    RC_NACM_OP_CREATE,   /* POST(data), PUT(data) — create+update */
-    RC_NACM_OP_UPDATE,   /* PUT(datastore), PATCH */
-    RC_NACM_OP_DELETE,   /* DELETE */
-    RC_NACM_OP_EXECUTE,  /* POST(operation) */
-    RC_NACM_OP_NONE      /* OPTIONS, unknown — no control */
+	RC_NACM_OP_READ, /* HEAD/GET */
+	RC_NACM_OP_CREATE, /* POST(data), PUT(data) — create+update */
+	RC_NACM_OP_UPDATE, /* PUT(datastore), PATCH */
+	RC_NACM_OP_DELETE, /* DELETE */
+	RC_NACM_OP_EXECUTE, /* POST(operation) */
+	RC_NACM_OP_NONE  /* OPTIONS, unknown — no control */
 } rc_nacm_op_t;
 
 /* Opaque subscription handle — owned by sysrepo, never dereferenced here. */

@@ -33,6 +33,7 @@ void rc_router_free(rc_router_t *r);
 /* Dispatch a request and fill resp (status, headers, malloc'd body — the
  * http layer owns and frees it). Always returns 0; unimplemented resources
  * answer 501 uniforme, discovery answers per RFC 8040 §3.1/§4.1. */
-int rc_router_handle(rc_router_t *r, const rc_http_request_t *req, rc_http_response_t *resp);
+int rc_router_handle(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp);
 
 #endif

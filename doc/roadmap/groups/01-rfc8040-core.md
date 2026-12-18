@@ -4,7 +4,9 @@
 **Created:** 2026-12-16
 **Archived:** —
 
-Attentes issues de RFC 8040 ( lus directement — ne pas réinventer ). Transport : h2c uniquement, TLS terminé par le proxy.
+Attentes issues de RFC 8040 ( lu directement — ne pas réinventer ). Transport :
+h2c uniquement, TLS terminé par le proxy. Chaque point cite la section exacte du
+RFC ; aucune exigence n'est interprétée.
 
 ## Items
 
@@ -13,70 +15,319 @@ Attentes issues de RFC 8040 ( lus directement — ne pas réinventer ). Transpor
 **Complexity:** complex
 **Export:** non
 
-Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir doc/abstractions.md) ; une session nghttp2 par connexion ; livraison requête→handler→réponse sans exposer nghttp2 ailleurs. **Jamais de TLS dans le processus.** Thread 1 du modèle à 2 threads (voir groupe abstractions-ci, point thread-model). **Progress (2026-12-16):** bind configurable en ligne de commande ou fichier de conf ; socket unix préféré, TCP local par défaut — défaut validé par le propriétaire : `127.0.0.1:8080` (2026-12-16). **Implémenté (2026-12-16, fa7c771)** : boucle poll (listen + ≤64 connexions non-bloquantes, sweep idle 30 s, deadline write 5 s) ; assembly bornée ( pseudo `:method`/`:path`, ≤64 en-têtes, ≤1 MiB body ) ; dispatch différé après `mem_recv` ; handler synchrone ; rejets uniformes 400/413/500 ; fermeture gracieuse (shutdown + drain borné) ; preface SETTINGS soumis explicitement (nghttp2 n'en queue aucun pour un serveur) ; composition root (`--bind`/`--config`/`--help`/`--version`, priorité `--bind` > `--config` > défaut, handler stub 501 uniforme). Gates verts (complexity/format/cppcheck/build) ; smoke 15/15 TCP + unix + config + POST. **Multiplexage (2026-12-17)** : une connexion = plusieurs streams — `rc_conn_t` coupé en connexion (fd/session/handler/pool) + `rc_stream_t` (assembly par stream, pool borné de 16, en-têtes sur le tas) ; advertisement `MAX_CONCURRENT_STREAMS=16` ; dispatch synchrone par stream après chaque `mem_recv` ; connexion conservée entre requêtes ( plus de teardown par requête ) ; pool saturé → RST uniforme (`REFUSED_STREAM`) par stream, liste de refus bornée, débordement → fermeture ; RST peer → libération immédiate du slot ; GOAWAY ignoré ( sweep idle ). Sondes : 20 requêtes parallèles sur UNE connexion (ss : 1 connexion établie), 16 parallèles au plafond → 16×200, séquentiel survit, POST 2KB → 501, POST 1.1 MiB → 413, connexion survit aux corps. Non sondé : chemin RST pool-saturé ( client bien élevé queue ; nécessite un client qui ignore le setting ).
+Boucle d'acceptation sur socket h2c via nghttp2 (couche `http`, voir
+doc/abstractions.md) ; une session nghttp2 par connexion ; livraison
+requête→handler→réponse sans exposer nghttp2 ailleurs. **Jamais de TLS dans le
+processus.** Thread 1 du modèle à 2 threads (voir groupe abstractions-ci, point
+thread-model). **Progress (2026-12-17)** : bind configurable (`--bind` > `--config` >
+défaut `127.0.0.1:8080`) ; socket unix préféré ; boucle poll (listen + ≤64 connexions
+non-bloquantes, sweep idle 30 s, deadline write 5 s) ; assembly bornée ( pseudo
+`:method`/`:path`, ≤64 en-têtes, ≤1 MiB body ) ; dispatch différé après `mem_recv` ;
+rejets uniformes 400/413/500 ; fermeture gracieuse ; SETTINGS soumis
+explicitement ; multiplexage ( une connexion = plusieurs streams — pool borné de
+16, advertisement `MAX_CONCURRENT_STREAMS=16`, RST uniforme pool saturé ). Gates verts ; sondes vertes (
+TCP + unix + config + POST + parallélisme ).
 
 ### root-discovery — Découverte racine
 **Status:** done
 **Complexity:** simple
 **Export:** non
 
-`GET /restconf` → relation `restconf` **exactement une** (§3.1, best practice RFC 7320) ; corps YANG-encodé indiquant où vit l'API. **Implémenté (2026-12-17, flux API resource)** : `GET /.well-known/host-meta` → 200 `application/xrd+xml`, corps XRD fixe avec **exactement une** relation `restconf` (href = racine `/restconf`), tolérant la query string ; `GET /restconf` → 200 avec corps §3.3 — JSON `{"ietf-restconf:restconf": {"data": {}, "operations": {}, "yang-library-version": "<rev>"}}` et XML `<restconf xmlns="urn:ietf:params:xml:ns:yang:ietf-restconf"><data/><operations/><yang-library-version><rev></yang-library-version></restconf>` ; sélection sortie via `Accept` ( rien d'accepté → **406** ; pas d'`Accept` → défaut JSON) ; query présente → **400 uniforme** ; HEAD garde les en-têtes (content-length explicite) et jette le corps ; revision = révision de `ietf-yang-library` **implémentée** (`ly_ctx_get_module_implemented`, netopeer pattern — défaut sysrepo : 2019-01-04) ; construction conceptuelle via `lyd_new_path` + `lyd_new_inner`/`lyd_new_term` sur le template `yang-api` (extension) puis `lyd_print_mem` avec `LYD_PRINT_EMPTY_CONT` ( sinon les conteneurs vides `data`/`operations` sont jetés par le printer — piège relevé : `lyd_new_inner` marque les conteneurs `LYD_DEFAULT` ) ; pas d'auth sur la ressource API ( métadonnées statiques, comme host-meta/OPTIONS — décision consignée ). Gates verts (complexity ≤ 10 après découpage en `rc_api_revision`/`rc_api_build`, format, cppcheck, clang-tidy) ; sonde JSON/XML/HEAD/406/400 verte.
+`GET /restconf` → relation `restconf` **exactement une** (§3.1, best practice
+RFC 7320) ; corps YANG-encodé indiquant où vit l'API (§3.3). **Implémenté
+(2026-12-17)** : `GET /.well-known/host-meta` → 200 `application/xrd+xml` ( une
+relation `restconf`, tolérant la query ) ; `GET /restconf` → 200 corps §3.3 ( JSON
+`{"ietf-restconf:restconf": {"data": {}, "operations": {}, "yang-library-version": "<rev>"}}`
+et XML équivalent ) ; sélection sortie via `Accept` ( rien d'accepté → **406** ;
+défaut JSON ) ; query présente → **400 uniforme** ; revision = révision de
+`ietf-yang-library` implémentée ( `ly_ctx_get_module_implemented`, défaut sysrepo : 2019-01-04 ) ; pas
+d'auth sur la ressource API ( métadonnées statiques — décision consignée ).
+Gates verts ; sonde verte.
 
 ### media-types-encoding — Médias & encodage
 **Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-`application/yang-data+json` et `application/yang-data+xml` (§3.2, §11.3) ; **MUST** supporter ≥1, **SHOULD** les deux ; `Content-Type` requis si body ; `Accept` géré → **406** si rien d'accepté ; **415** si input non supporté (§5.2) ; défaut = préférence serveur si pas d'`Accept`. **UN chemin d'encodage** via la couche `encode` (libyang : `lyd_print_mem` sortie, `lyd_parse_data` entrée) — aucune duplication JSON/XML ailleurs. **Progress (2026-12-17)** : sélection sortie câblée pour GET — `Accept` géré, rien d'accepté → **406 uniforme**, défaut = JSON si pas d'`Accept` ; sortie via `rc_encode_print(tree, fmt, 0, &out)` ; `Content-Type: application/yang-data+<fmt>` ; sélection entrée câblée au routeur sur les flux avec corps (édition + RPC) — `rc_encode_select_input` → **415 uniforme** si Content-Type non supporté ; corps vide → **400 invalid-value** ; parse via `rc_encode_parse` → **400 invalid-value** si arbre invalide ; UN chemin d'encodage respecté (entrée et sortie passent par la couche encode ; le routeur ne voit ni `lyd_*` ni `ly_*`) ; corps d'erreur pose son propre encodage via Accept/défaut JSON. Sonde verte (backend fichier, token typ=at+jwt) : POST /data sans content-type → 415 ; text/plain → 415 ; corps invalide → 400. Reste : plain patch (application/json-patch+json) NON implémenté — corps PATCH traité comme un arbre YANG brut ; Accept-Patch retiré d'OPTIONS.
+`application/yang-data+json` et `application/yang-data+xml` (§3.2, §11.3) ;
+**MUST** supporter ≥1, **SHOULD** les deux ; `Content-Type` requis si body ;
+`Accept` géré → **406** si rien d'accepté ; **415** si input non supporté (§5.2)
+; défaut = préférence serveur si pas d'`Accept`. **UN chemin d'encodage** via la
+couche `encode` (libyang : `lyd_print_mem` sortie, `lyd_parse_data` entrée) —
+aucune duplication JSON/XML ailleurs. **Progress (2026-12-17)** : sélection
+sortie câblée pour GET ( `Accept` géré, rien d'accepté → **406 uniforme**,
+défaut JSON ) ; sélection entrée câblée au routeur sur les flux avec corps (
+édition + RPC ) — **415 uniforme** si Content-Type non supporté ; corps vide →
+**400 invalid-value** ; parse → **400 invalid-value** si arbre invalide. Sonde
+verte. **Reste** : plain patch ( point séparé ci-dessous ).
+
+### plain-patch — Plain patch (application/json-patch+json)
+**Status:** todo
+**Complexity:** complex
+**Export:** non
+
+§4.6 : **MUST** supporter plain patch ; autres media types MAY ; découverte via
+OPTIONS `Accept-Patch` (§4.1 **MUST** retourné) ; corps **MUST être
+yang-data+xml|json** fusionné ; cible ne DOIT PAS être créée ; succès → **200 si
+corps, sinon 204** ; non autorisé → **403 SHOULD / MAY 404 invalid-value** ;
+leaf-list PATCH → **MUST NOT changer la valeur** ; list PATCH → clés corps
+**MUST égaler** celles de l'URI. **Décision propriétaire (2026-12-17)** :
+implémenter maintenant. **Programmé** : réannoncer
+`Accept-Patch: application/json-patch+json` dans OPTIONS ; câbler le corps PATCH
+comme patch JSON ( fusion ) au lieu d'arbre YANG brut ; statuts 200/204 ;
+mapping d'erreurs.
 
 ### methods-routing — Méthodes & routage
 **Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-OPTIONS / HEAD / GET / POST / PUT / PATCH / DELETE (§4) ; correspondance CRUD↔NETCONF : HEAD/GET→`<get>`/`<get-config>` ; POST→`<edit-config>` create **ou** invocation d'opération ; PUT→`<copy-config>` (datastore) **ou** `<edit-config>` create/replace (data) ; PATCH→`<edit-config>` selon contenu ; DELETE→`<edit-config>` delete. Router = couche pure sans dépendance externe. **Progress (2026-12-17)** : couche `router` câblée ; `OPTIONS` → 204 avec `Allow: GET, HEAD, OPTIONS` + `Accept-Patch: application/json-patch+json` (§4.1 MUST) ; flux HEAD/GET complet : split path/query → parsing query borné (depth/with-defaults honorés ; autres → **400 invalid-value** — read-query-params) → auth (extraction `authorization` insensible à la casse ; `rc_auth_validate` ; échec → **401 uniforme**) → session opérationnelle (échec → 500) → `rc_nacm_set_user(session, sub)` (échec → 500) → traduction URI→chemin YANG (strip racine + `/data` littéral ; percent-decode borné ; hors racine → **404 uniforme**) → sélection sortie via `Accept` (échec → **406 uniforme**) → `rc_store_get_data` (ret != 0 sauf NOT_FOUND(5) → 500 ; NOT_FOUND ou data NULL → **404 uniforme**) → `rc_encode_print` (échec → 500) → **200** avec `content-type: <média>` ; HEAD garde les en-têtes (dont `content-length` explicite = longueur du corps qu'il aurait eu) et jette le corps. Flux édition câblé (POST/PUT/PATCH/DELETE sur `/data` et `/ds/<datastore>`) : split path/query → **query non vide → 400** (insert/point différés — consigné) → sélection datastore (operational → RPC pour POST, sinon **405 operation-not-supported** ; intended/autre → **404** ; sinon running) → prepare (sélection Content-Type → 415 ; corps vide → 400 ; acquire ctx → parse → 400 ; release) → apply (DELETE → `rc_store_delete_item` sinon `rc_store_edit_batch` ; puis `rc_store_apply_changes` ; **toujours** `rc_store_discard_changes`) → statuts : POST → **201 + Location** (approximation consignée — pose seulement si tient dans RC_HTTP_VALUE_MAX) ; sinon **204** (PUT création non distinguée — consigné ; PATCH pas de corps ; DELETE). Erreurs sysrepo mappées : INVAL_ARG/VALIDATION_FAILED → 400 invalid-value ; NOT_FOUND → 404 unknown-element ; EXISTS → 409 resource-denied ; UNAUTHORIZED → 403 access-denied ; défaut → 500. Flux RPC câblé (POST sur `/ds/ietf-datastores:operational`) : prepare → `rc_encode_root_is_operation` sinon **405 operation-not-supported** → `rc_nacm_check_operation` sinon **403 access-denied** → `rc_store_rpc` → UNAUTHORIZED(11) → **403** sinon **500** → pose ( acquire ctx → print → **200 corps / 204 si vide** ; pose etag ; libère data+ctx ). OPTIONS étendu : `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` ( **Accept-Patch retiré** — plain patch NON implémenté ; corps PATCH traité comme arbre YANG brut ). Bug spec lengths corrigé dans `rc_router_ds_match_ds` ( longueurs codées en dur off-by-one : operational 30→strlen, running 26→strlen, intended 27→strlen — tableau réduit à prefix+flux, longueur via `strlen` ). Sonde verte (backend fichier, token typ=at+jwt) : POST /data sans content-type → 415 ; text/plain → 415 ; corps invalide → 400 ; ?insert=last → 400 ; corps {} → 500 ( arbre vide rejeté par sysrepo — consigné ) ; feuille simple → 400 ; POST /ds/operational corps {} → 405 ; feuille → 400 ; corps plausible → 400 ( repo vide ) ; PUT/DELETE /ds/operational → 405 ; POST /ds/intended → 404 ; POST hors racine → 404 ; DELETE /data, /data/system, /ds/running → 500 ( sr_delete_item erreur non mappée — consigné ) ; PUT/PATCH /data corps vide → 400 ; lecture ?depth=0 → 400 ; lecture ?content=config → 404 ( repo vide filtré — cohérent ). Reste : plain patch ( corps PATCH traité comme arbre YANG brut ) ; insert/point ( query mutation → 400 consigné ) ; Location exacte ( approximation ) ; statut PUT création vs modification ( non distingué ) ; mapping error-tag complet ( too-big → 413 NON câblé ).
+OPTIONS / HEAD / GET / POST / PUT / PATCH / DELETE (§4) ; correspondance
+CRUD↔NETCONF : HEAD/GET→`<get>`/`<get-config>` ; POST→`<edit-config>` create **ou** invocation d'opération
+; PUT→`<copy-config>` (datastore) **ou** `<edit-config>` create/replace (data) ; PATCH→`<edit-config>`
+selon contenu ; DELETE→`<edit-config>` delete. Router = couche pure sans dépendance externe.
+**Progress (2026-12-17)** : couche `router` câblée ; flux HEAD/GET complet (
+split path/query → parsing query → auth → session → traduction URI→chemin →
+sélection sortie → lecture → print → **200** ; HEAD garde les en-têtes ) ; flux
+édition câblé ( POST/PUT/PATCH/DELETE sur `/data` et `/ds/<datastore>` ; query
+non vide → **400** — insert/point programmé ci-dessous ; prepare → apply →
+statuts ) ; flux RPC câblé ( POST sur `/ds/ietf-datastores:operational` ) ;
+OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` —
+**Accept-Patch retiré** car plain patch non implémenté — à réannoncer avec le
+point plain-patch ). Sonde verte. **Reste** : insert/point ( point séparé ) ;
+Location exacte ( point séparé ) ; statut PUT création ( point séparé ) ;
+mapping too-big → 413 ( point séparé ).
+
+### content-param — Paramètre content
+**Status:** todo
+**Complexity:** complex
+**Export:** non
+
+§4.8.1 : `content` contrôle comment les nœuds descendants sont traités dans la
+réponse ; valeurs **config | nonconfig | all** ( défaut **all** ) ; uniquement
+GET sur datastore + data ; sinon **400 invalid-value** ; **MUST être supporté**.
+**Décision propriétaire (2026-12-17)** : implémenter maintenant. **Programmé** :
+parsing + validation du param ; filtrage config/nonconfig côté routeur ( sysrepo
+ne filtre pas par content — programmation requise ) ; capability NON listée par
+§9.1.1 ( content n'a pas de capability URI — vérifier ) ; sonde.
+
+### depth-param — Paramètre depth
+**Status:** todo
+**Complexity:** simple
+**Export:** non
+
+§4.8.2 : `depth` limite la profondeur des sous-arbres retournés ; entier
+**1..65535** ou **« unbounded »** ( défaut ) ; uniquement GET sur
+API/datastore/data ; sinon **400 invalid-value** ; capability
+`urn:ietf:params:restconf:capability:depth:1.0` listée ( déjà poussée ).
+**Décision propriétaire (2026-12-17)** : lever la borne d'implémentation de
+1..1000 à **1..65535**. **Programmé** : lever la borne dans le parsing ; sonde.
+
+### fields-param — Paramètre fields
+**Status:** todo
+**Complexity:** complex
+**Export:** non
+
+§4.8.3 : `fields` identifie les nœuds à récupérer ; grammaire
+`path "(" fields-expr ")" / path ";" fields-expr / path` ;
+`path = api-identifier [ "/" path ]` ; uniquement GET sur API/datastore/data ;
+sinon **400 invalid-value** ; capability `urn:ietf:params:restconf:capability:fields:1.0`. **Programmé** : grammaire maison
+risquée ( sysrepo ne filtre pas ) — programmation requise ; capability à pousser
+si implémenté.
+
+### insert-point — Paramètres insert & point
+**Status:** todo
+**Complexity:** complex
+**Export:** non
+
+§4.8.5 / §4.8.6 : `insert` ( first | last | before | after ; défaut **last** )
+et `point` ( chemin de l'instance d'insertion ) ; uniquement POST/PUT sur data ;
+uniquement si la liste/leaf-list est **ordered-by user** ; `before`/`after` exigent
+`point` ; sinon **400 invalid-value** ; **MUST être supportés** par POST
+(§4.4.1) et PUT (§4.5) pour data. **Décision propriétaire (2026-12-17)** :
+implémenter maintenant. **Programmé** : câbler `sr_move_item` ( before/after
+requis ) ; statuts ; sonde.
+
+### location-header — En-tête Location sur création
+**Status:** todo
+**Complexity:** simple
+**Export:** non
+
+§4.4.1 : succès POST → **201 Created** + corps vide + **Location MUST**
+identifiant la ressource créée. **Décision propriétaire (2026-12-17)** :
+implémenter maintenant. **Programmé** : construction exacte du Location depuis
+l'URI créée ( remplacer l'approximation consignée ) ; sonde.
+
+### put-creation-status — Statut PUT création vs modification
+**Status:** todo
+**Complexity:** simple
+**Export:** non
+
+§4.5 : PUT crée → **201 Created** ; PUT modifie → **204 No Content**. **Décision
+propriétaire (2026-12-17)** : implémenter maintenant. **Programmé** : distinguer
+création vs modification dans le flux PUT ; sonde.
+
+### xml-multi-instance — XML > 1 instance → 400
+**Status:** todo
+**Complexity:** simple
+**Export:** non
+
+§4.3 : retrieval sur leaf-list/list identifiant **plus d'une instance** + XML →
+**400 invalid-value** MUST ; JSON → tableau JSON ( timestamp/entity-tag associé
+au premier ) ; >1 élément XML MUST NOT être retourné. **Programmé** : détecter
+>1 instance + XML dans le flux lecture ; sonde.
+
+### leaf-default-get — Défaut leaf/leaf-list sur GET
+**Status:** todo
+**Complexity:** simple
+**Export:** non
+
+§3.5.4 : leaf/leaf-list manquant + défaut YANG → serveur **MUST utiliser le
+défaut YANG** ; GET sur leaf/leaf-list avec défaut non instancié → serveur
+**MUST retourner la valeur par défaut, MUST ignorer basic-mode** ;
+conteneur/liste → MAY retourner les défauts selon basic-mode. **Programmé** :
+vérifier le comportement sysrepo ( renvoie-t-il les défauts ? ) ; câbler si
+nécessaire ; sonde.
+
+### operations-listing — Opérations identifiées dans /operations
+**Status:** todo
+**Complexity:** complex
+**Export:** non
+
+§3.3.2 : ressource optionnelle `{+restconf}/operations` — conteneur donnant
+accès aux RPC spécifiques au data-model ; toute RPC définie dans les modules
+annoncés **MUST être disponible** comme nœud enfant ; représentée comme feuille
+vide ; accès via `{+restconf}/operations/<operation>` (§3.6) ; actions NON
+identifiées là ( appelées via `/data/<rd-identifier>/<action>` ). **Décision
+propriétaire (2026-12-17)** : implémenter maintenant. **Programmé** : servir la
+liste des opérations ; sonde.
+
+### entity-tag-datastore — Entity-tag du datastore
+**Status:** todo
+**Complexity:** complex
+**Export:** non
+
+§3.4 : le datastore **MUST maintenir un entity-tag unique opaque** et **MUST le
+retourner dans ETag des réponses de récupération** ; chaque représentation = un
+entity-tag différent ; co-located → running. §9.1 : conteneur capabilities
+SHOULD maintenir entity-tag. **Décision propriétaire (2026-12-17)** :
+implémenter un entity-tag de datastore réel ( remplacer l'approximation dérivée
+du corps ). **Programmé** : maintenir un tag par datastore ( changement =
+nouveau tag ) ; poser dans ETag ; sonde.
+
+### too-big-413 — too-big → 413
+**Status:** todo
+**Complexity:** simple
+**Export:** non
+
+§7 : mapping error-tag→statut — **too-big requête → 413** ; too-big réponse →
+400. sysrepo ne signale pas explicitement — programmation requise. **Programmé**
+: câbler too-big → 413 ; sonde.
 
 ### status-caching — Statuts & mise en cache
 **Status:** done
 **Complexity:** simple
 **Export:** non
 
-`Cache-Control` **obligatoire** sur chaque réponse (§5.5) ; pas de cache par défaut ; `ETag`/`Last-Modified` émis ; `If-None-Match`/`If-Modified-Since` → **304** ; HEAD renvoie les en-têtes (§3.4.1, §3.5.2).
-**Progress (2026-12-17)** : `rc_router_finish()` appliqué à TOUS les chemins de dispatch (host-meta, OPTIONS, API resource, flux, 501) — pose `cache-control: no-cache` si absent (§5.5 MUST) ; si statut==200 ET `if-none-match` présent ET `etag` posé ET match → libère le corps, statut=**304**, retire `content-length` (nghttp2 ré-ajoute `content-length: 0`), garde cache-control/etag/content-type. `ETag` posé sur les réponses 200 avec corps (flux + API resource, GET et HEAD — HEAD transporte l'ETag) dérivé du corps via **FNV-1a** (16 hex, guillemets — pas une primitive de sécurité, juste un validateur de cache). `If-None-Match` : liste séparée par virgules, préfixe faible `W/`/`w/` retiré, guillemets retirés, `*` matche ; côté attendu normalisé SYMÉTRIQUEMENT. **Politique consignée** : `Last-Modified` NON émis (métadonnée non maintenue — conforme à « if this metadata is maintained ») ; `If-Modified-Since` NON honoré (pas de Last-Modified à comparer) ; access control peut rendre l'ETag peu fiable sur ressources filtrées (consigné — flux filtré par NACM peut changer entre deux lectures identiques). Sonde verte : 304 exact/faible/liste/étoile (GET+HEAD), mismatch→200, flux sans auth→401 avec Cache-Control, host-meta/OPTIONS avec Cache-Control, corps API resource inchangé.
+`Cache-Control` **obligatoire** sur chaque réponse (§5.5) ; pas de cache par
+défaut ; `ETag` émis ; `If-None-Match` → **304** ; HEAD renvoie les en-têtes
+(§3.4.1, §3.5.2). **Progress (2026-12-17)** : `rc_router_finish()` pose
+`cache-control: no-cache` (§5.5 MUST) ; si statut==200 ET `if-none-match`
+présent ET `etag` posé ET match → **304** ; `ETag` posé sur les réponses 200
+avec corps ( dérivé du corps via FNV-1a — **approximation consignée**, à
+remplacer par l'entity-tag de datastore — point entity-tag-datastore ) ;
+`Last-Modified` NON émis ( métadonnée non maintenue — conforme ) ;
+`If-Modified-Since` NON honoré. Sonde verte.
 
 ### structured-errors — Erreurs structurées
 **Status:** done
 **Complexity:** complex
 **Export:** non
 
-Corps `<errors>` (§3.9, §7.1) : `error-type` / `error-tag` / `error-path` / `error-message` ; mapping error-tag→statut : `in-use`→409, `invalid-value`→400/404/406, `too-big`→413, autres selon YANG ; **4xx** → corps SHOULD ; **5xx** → corps MAY ; **1xx/2xx/3xx** → pas de corps d'erreur (§5.4). **Politique validée (propriétaire, 2026-12-16)** : sur `/restconf/`, suivre les erreurs 4xx de la RFC — corps JSON/XML avec info **générique** ; sur les autres chemins (`/yang/`, …), corps générique **sans plus d'info**.
-**Progress (2026-12-17)** : `rc_encode_error_body()` (couche encode, UN chemin d'encodage — construction conceptuelle via le grouping `errors` de `ietf-restconf` : `lyd_new_path("/ietf-restconf:errors")` + `lyd_new_list("error")` + `lyd_new_term` error-type/error-tag/error-message puis `lyd_print_mem`) ; politique de routage consignée — **4xx (sauf 401) → corps** errors (error-type=protocol + error-tag générique ; **pas de error-path ni error-message** — info générique, pas de fuite d'interne ; même corps sur `/restconf/` et ailleurs aujourd'hui — la distinction consignée reviendra avec les chemins `/yang/`) ; **401 → pas de corps** (uniforme — ni cause ni statut ne fuient) ; **5xx → pas de corps** (corps MAY ; uniforme ; pas de fuite) ; encodage selon `Accept` si sélectionnable, sinon JSON (défaut serveur) ; HEAD → en-têtes conservés (content-length explicite), corps jeté. Mapping statut→tag consigné : **400/406 → invalid-value ; 404 → unknown-element**. Sites câblés : flux (400 query, 404 hors racine, 404 NOT_FOUND, 406 accept, 500×3), API resource (400, 406, 500×2), dispatch 501 ; host-meta laisse ses 500 nus (5xx — conforme). Sonde verte : corps JSON/XML ( Accept honoré ), HEAD 400 ( en-têtes + corps jeté ), 401/501 nus, 200 inchangé. **Non fait / consigné** : error-path et error-message NON émis (info générique) ; mapping YANG→statut (`in-use`→409, `too-big`→413) NON câblé — viendra avec edit-config (erreurs sysrepo) ; chemins authentifiés câblés mais non sondés localement (pas de JWT — consigner ; même chemin de code que les sites sondés).
+Corps `<errors>` (§3.9, §7.1) : `error-type` / `error-tag` / `error-path` /
+`error-message` ; mapping error-tag→statut (§7 : `in-use`→409 ; `invalid-value`→400/404/406 ;
+`too-big`→413 ; autres selon YANG ) ; **4xx** → corps SHOULD ; **5xx** → corps MAY ;
+**1xx/2xx/3xx** → pas de corps d'erreur (§5.4). **Politique validée
+(propriétaire, 2026-12-16)** : sur `/restconf/`, suivre les erreurs 4xx de la RFC — corps
+JSON/XML avec info **générique** ; sur les autres chemins, corps générique
+**sans plus d'info**. **Progress (2026-12-17)** : `rc_encode_error_body()` (
+construction conceptuelle via le grouping `errors` de `ietf-restconf` puis
+`lyd_print_mem` ) ; politique consignée — **4xx (sauf 401) → corps** errors (
+error-type=protocol + error-tag générique ; pas de error-path ni error-message )
+; **401 → pas de corps** ; **5xx → pas de corps** ; encodage selon `Accept`
+sinon JSON ; HEAD → en-têtes conservés. Sonde verte. **Non fait / consigné** :
+error-path et error-message NON émis ; mapping YANG→statut ( `in-use`→409, `too-big`→413
+) NON câblé — viendra avec too-big-413 et edit-config.
 
 ### read-query-params — Query params lecture
 **Status:** done
 **Complexity:** complex
 **Export:** non
 
-`content`, `depth`, `fields`, `filter`, `insert`, `point`, `with-defaults` (§4.8 ; `with-defaults` : explicit/trim/report-all/report-all-tagged selon RFC 6243 via libyang `LYD_PRINT_WD_*`) ; `start-time`/`stop-time` relèvent des notifications → voir point notifications ci-dessous.
-**Progress (2026-12-17)** : parsing borné de la query (`rc_router_parse_query` + sous-helpers — chaque param au plus une fois ; clés vides/valeurs vides/segments vides → **400 invalid-value** ; param inattendu → **400 invalid-value** consigné : `content`/`fields` non offerts par sysrepo ici ; `filter`/`insert`/`point`/`start-time`/`stop-time` relèvent des notifications/édition — différés) ; **depth** honoré (1..1000 — borne d'implémentation consignée, RFC ne fixe pas de max ; absent → illimité) via `rc_store_get_data` (wrapper sysrepo `sr_get_data` avec `max_depth` natif ; clés de liste toujours renvoyées) ; **with-defaults** honoré (`explicit`→`LYD_PRINT_WD_EXPLICIT`, `trim`→`TRIM`, `report-all`→`ALL`, `report-all-tagged`→`ALL_TAG` — mapping dans la couche encode via `rc_encode_wd_flag`, le routeur ne voit jamais les flags libyang) ; valeur invalide → **400 invalid-value** ; HEAD identique à GET (même parsing, même traitement) ; API resource : toute query → **400 invalid-value** (statique — paramètres non applicables, consigné) ; ordre consigné : parsing AVANT auth (les 400 ne fuient ni identité ni cause). Sonde verte (build jetable backend fichier, serveur réel sur `tcp:127.0.0.1:18082`, token typ=at+jwt émis localement) : no-auth→401 ; no-query→404 (repo opérationnel vide — attendu) ; depth=1→404 ; wd=trim→404 ; dup depth→400 ; param inconnu→400 ; wd invalide→400 ; depth=0→400 ; combo→404 ; API+?depth=1→400 ; API normale→200 ; HEAD depth=1→404. **Non sondé / consigné** : rendu 200 avec données opérationnelles (repo de dev vide — même consignation que structured-errors ; chemin d'encodage identique au site API resource sondé) ; mapping depth/wd vers l'output réel ( flags passés tels quels à `lyd_print_mem` — revue à l'œil ).
+`content`, `depth`, `fields`, `filter`, `insert`, `point`, `with-defaults` (§4.8 ; `with-defaults` :
+explicit/trim/report-all/report-all-tagged selon RFC 6243 via libyang
+`LYD_PRINT_WD_*` ) ; `start-time`/`stop-time` relèvent des notifications → voir point
+notifications ci-dessous. **Progress (2026-12-17)** : parsing borné de la query
+( chaque param au plus une fois ; clés vides/valeurs vides/segments vides →
+**400 invalid-value** ; param inattendu → **400 invalid-value** consigné :
+`content`/`fields`/`filter`/`insert`/`point`/`start-time`/`stop-time` différés ) ; **depth** honoré ( borne
+d'implémentation 1..1000 consignée — à lever à 65535, point depth-param ) via
+`rc_store_get_data` ; **with-defaults** honoré ( mapping dans la couche encode )
+; HEAD identique à GET ; API resource : toute query → **400 invalid-value**.
+Sonde verte. **Reste** : content ( point séparé ) ; fields ( point séparé ) ;
+depth 65535 ( point séparé ) ; filter/start-time/stop-time ( point notifications
+).
 
 ### capabilities — Annonce des capacités
 **Status:** done
 **Complexity:** complex
 **Export:** non
 
-`{+restconf}/restconf-state/capabilities` (§9.1 ; module `ietf-restconf-monitoring@2017-01-26`) — conteneur **mandatoire** tenant les URI de capacités supportées ; serveur maintient entity-tag SHOULD (non maintenu — consigné) ; MUST inclure une entrée leaf-list `capability` pour le mode "defaults" utilisé (`urn:ietf:params:restconf:capability:defaults:1.0?basic-mode=<report-all|trim|explicit>` — notre flux passe wd_flags=0 → `explicit`) et une entrée par feature optionnelle supportée (§9.1.1 : depth, fields, filter, replay, with-defaults + autres hors doc). **Implémenté (2026-12-17)** : annonce construite au démarrage via `rc_encode_capabilities` (arbre `/ietf-restconf-monitoring:restconf-state/capabilities` construit avec `lyd_new_path`/`lyd_new_inner`/`lyd_new_term` sur le template `yang-api` puis `lyd_print_mem`) puis poussée en **operational** via `rc_store_push_oper` (session OPERATIONAL dédiée, `sr_edit_batch` "merge" + `sr_apply_changes` ; la session est **retenue** toute la vie du processus — `sr_session_stop` libère les données push oper, sysrepo.c:910 — et arrêtée par `rc_store_disconnect` ; un second push remplace la session retenue atomiquement) ; servie par le flux /data existant ( lecture normale, NACM inclus ) ; URIs annoncées : `defaults:1.0?basic-mode=explicit` ( MUST ) + `depth:1.0` + `with-defaults:1.0` + `with-operational-defaults:1.0` + `with-origin:1.0` ; NON annoncées : fields, filter, replay, start-time, stop-time, with-immutability ; log-and-continue sur échec ctx/build/apply ( le serveur démarre quand même — consigné ) ; ownership de l'arbre → store ( libéré sur tous les chemins ). Sonde verte (build jetable backend fichier, serveur réel sur `tcp:127.0.0.1:18099`, token typ=at+jwt frais) : GET capacités ( token ) → **200** avec les 5 URI ; sans token → **401** ; lecture passe par le flux NACM habituel ( pas de contournement ). **Non sondé / consigné** : entity-tag/Last-Modified non maintenus ( métadonnées non tenues — ne pas les émettre ) ; lecture vide si NACM filtre tout ( confiance pure retenue — voir groupe nacm-8341 ).
+`{+restconf}/restconf-state/capabilities` (§9.1 ; module `ietf-restconf-monitoring@2017-01-26`) — conteneur
+**mandatoire** tenant les URI de capacités supportées ; serveur maintient
+entity-tag SHOULD ( non maintenu — consigné ) ; MUST inclure une entrée
+leaf-list `capability` pour le mode "defaults" utilisé (§9.1.2 :
+`urn:ietf:params:restconf:capability:defaults:1.0?basic-mode=<report-all|trim|explicit>`
+— notre flux passe wd_flags=0 → `explicit` ) et une entrée par feature
+optionnelle supportée (§9.1.1 : depth, fields, filter, replay, with-defaults +
+autres hors doc ). **Implémenté (2026-12-17)** : annonce construite au démarrage
+via `rc_encode_capabilities` puis poussée en **operational** via
+`rc_store_push_oper` ( session OPERATIONAL retenue toute la vie du processus ) ;
+servie par le flux /data existant ; URIs annoncées :
+`defaults:1.0?basic-mode=explicit` ( MUST ) + `depth:1.0` + `with-defaults:1.0`
++ `with-operational-defaults:1.0` + `with-origin:1.0` ; NON annoncées : fields,
+filter, replay, start-time, stop-time, with-immutability ; log-and-continue sur
+échec. Sonde verte. **Reste** : pousser les nouvelles capacités quand les
+features sont implémentées ( fields, content n'a pas de capability URI —
+vérifier §9.1.1 ).
 
 ### monitoring — Monitoring
 **Status:** todo
 **Complexity:** simple
 **Export:** non
 
-`restconf-state/streams` (§9 ; module `ietf-restconf-monitoring`) ; MAY — **différé après le cœur** (validé propriétaire, 2026-12-16). `restconf-state/capabilities` vit dans le point capabilities ci-dessus ( done ).
+`restconf-state/streams` (§9 ; module `ietf-restconf-monitoring`) ; MAY — programmé après le cœur
+(validé propriétaire, 2026-12-16). `restconf-state/capabilities` vit dans le
+point capabilities ci-dessus ( done ). **Programmé** : servir `streams` ( liste
+des flux de notifications ) ; capability `replay` si start-time/stop-time
+implémentés.
 
 ### notifications — Notifications
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
-SSE (§6 ; RFC 5277 via Server-Sent Events) ; ressource `stream` ; `start-time` pour reprise ; MAY — **inclus après le cœur** (validé propriétaire, 2026-12-16). Alimentées par le thread 2 (souscription sysrepo, voir groupe abstractions-ci, point thread-model). `with-origin` (RFC 8527) vit dans le groupe sysrepo-8527, point with-origin.
+SSE (§6 ; RFC 5277 via Server-Sent Events) ; ressource `stream` ; `start-time`
+pour reprise ; MAY — programmé après le cœur (validé propriétaire, 2026-12-16).
+Alimentées par le thread 2 (souscription sysrepo, voir groupe abstractions-ci,
+point thread-model). Query params programmés : `filter` (§4.8.4 — XPath 1.0 sur
+text/event-stream uniquement ) ; `start-time` (§4.8.7 — replay ) ; `stop-time`
+(§4.8.8 — replay, MUST avec start-time ) ; capability `replay` (§9.1.1) si
+supporté. `with-origin` (RFC 8527) vit dans le groupe sysrepo-8527, point
+with-origin.
+
+## Q&A
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-17 | Propriétaire | Écarts MUST : content, Accept-Patch/plain patch, ETag datastore, insert/point, Location+statut PUT, /ds/ ressources, depth max, /operations — que faire ? | **Tous implémentés maintenant** : content (§4.8.1) ; plain patch + Accept-Patch (§4.6/§4.1) ; entity-tag de datastore réel (§3.4) ; insert/point (§4.8.5/§4.8.6) ; Location exacte + statut PUT création (§4.4.1/§4.5) ; depth lever à 65535 (§4.8.2) ; /operations servi (§3.3.2). /ds/ : operational+running maintenant ; candidate/startup/factory-default programmés ; intended confirmé non implémentable ( absent de l'enum sysrepo ). |

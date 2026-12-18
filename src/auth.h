@@ -17,9 +17,9 @@
 /* Verified identity extracted from a validated token. All fields are owned
  * by the caller (strdup'd) and must be released with rc_identity_free(). */
 typedef struct {
-    char *sub;          /* subject — the identity handed to NACM */
-    char *iss;          /* issuer — available for audit and mapping */
-    char *alg;          /* verified algorithm, e.g. "HS256" */
+	char *sub;      /* subject — the identity handed to NACM */
+	char *iss;      /* issuer — available for audit and mapping */
+	char *alg;      /* verified algorithm, e.g. "HS256" */
 } rc_identity_t;
 
 /* Parse and verify an "Authorization: Bearer <token>" header value.
