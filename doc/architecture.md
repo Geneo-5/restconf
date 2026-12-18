@@ -71,13 +71,16 @@ existante est un signal d'alarme.
 - Boucle h2c complète dans nghttp2 : sessions, multiplexage de flux, HPACK,
   SETTINGS, RST.
 - **Headers** : callback `nghttp2_session_callbacks_set_on_header_callback2` →
-  `nghttp2_rcbuf *name, *value` (référence comptée). On fait
+  `nghttp2_rcbuf *name, *value` (référence comptée). Stratégie visée :
   `nghttp2_rcbuf_incref()` pour garder sans copier ; `nghttp2_rcbuf_decref()` à
-  la libération. **Aucune copie de chaîne pour les headers.**
+  la libération. **État réel : les headers sont encore copiés**
+  (`rc_copy_bounded`) — migration programmée (groupe abstractions-ci, point
+  headers-refcounted).
 - **Body** : le callback `on_data_chunk_recv` donne
   `const uint8_t *data, size_t len` pointant dans le buffer d'entrée (réutilisé
-  à chaque `mem_recv`) — **pas de référence comptée disponible pour les chunks de
-  corps**. Le corps est assemblé dans un buffer borné (`max_body`, défaut 16384) ;
+  à chaque `mem_recv`) — **pas de référence comptée disponible pour les chunks
+  de corps**. Le corps est assemblé dans un buffer borné (`max_body`, défaut
+  16384) ;
   au-delà → poison → 413. C'est le seul endroit où une copie est inévitable, et
   elle est bornée.
 - **Réponses** : `nghttp2_submit_response2` + provider de corps ; le corps du
@@ -105,20 +108,30 @@ existante est un signal d'alarme.
   (vérifié dans `modinfo.c` : `sr_modinfo_get_filter` appelle
   `sr_nacm_dup_subtree_read_filter` AVANT le filtrage, RFC 8341 §3.2.4) quand
   `session->nacm_user` est défini. **Le routeur ne filtre PAS.**
+- Conversion URI→XPath : le format URI (`name=k1,k2`, virgules) diffère du
+  format XPath libyang (`name[k1='v1'][k2='v2']`, leaf-list `name[.='v']`).
+  **État réel : pas encore implémenté** — le router passe le chemin
+  percent-décodé tel quel à sysrepo, ce qui casse les lectures sur chemins avec
+  clés de liste. Programmé : `rc_store_uri_to_xpath` dans store.c (couche
+  libyang).
 - Édition : `sr_edit_batch` (arbre NETCONF `<edit-config>` ; merge/replace ;
-  prepare, appliqué après `sr_apply_changes`) + `sr_apply_changes` ; `sr_delete_item` pour
-  DELETE. Atomicité consignée : scope = running, pas de candidat.
+  prepare, appliqué après `sr_apply_changes`) + `sr_apply_changes` ;
+  `sr_delete_item` pour DELETE. Atomicité consignée : scope = running, pas de
+  candidat.
 - RPC : `sr_rpc_send_tree` — NACM vérifié en interne (`sysrepo.c:8119` appelle
   `sr_nacm_check_op` sur l'entrée quand `nacm_user` est défini).
 - Push operational (capacités) : session OPERATIONAL **retenue toute la vie du
-  processus** — stopper la session libère les données push oper (`sysrepo.c:910`).
+  processus** — stopper la session libère les données push oper
+  (`sysrepo.c:910`).
   Remplacement atomique : arrêter la session retenue précédente AVANT de
-  démarrer la nouvelle.
+  démarrer la nouvelle. **Implémenté** (`rc_store_push_oper`, appelé au
+  démarrage après `rc_nacm_init`) — annonce les URIs de capacités supportées.
 - NACM : `sr_nacm_init` (une fois par processus, `SR_SUBSCR_NO_THREAD`) ;
   `sr_nacm_set_user(session, sub)` par session utilisateur ; `sr_nacm_destroy` à
   l'arrêt. Le mapping identité→utilisateur est résolu : `sub` du JWT passé tel
   quel.
-- Souscription thread 2 : modules `ietf-restconf@2017-01-26`, `ietf-restconf-subscribed-notifications@2019-11-17`,
+- Souscription thread 2 : modules `ietf-restconf@2017-01-26`,
+  `ietf-restconf-subscribed-notifications@2019-11-17`,
   `ietf-restconf-monitoring@2017-01-26` — notifications, différé par décision
   propriétaire.
 
@@ -157,18 +170,22 @@ faite là où une référence comptée existe.**
   réutilisé — copie bornée obligatoire.
 - Corps réponse au submit : nghttp2 copie le provider — une copie synchronisée,
   puis libération.
-- Headers : **aucune copie** (référence comptée, voir Transport).
+- Headers : migration programmée vers référence comptée — **actuellement
+  copiés**
+  (voir Transport).
 
 **Drop à la volée avant auth** : un flux dont la requête n'a pas passé
 l'authentification ne doit PAS accumuler de corps — le corps est jeté dans le
 callback dès réception (pas d'assembly), et la réponse uniforme est soumise à la
-fin du flux. Voir « Flux de requête ».
+fin du flux. **État réel : programmé** (groupe abstractions-ci, point
+drop-body-pre-auth) — le corps est encore assemblé puis rejeté par le routeur.
+Voir « Flux de requête ».
 
 ## Flux de requête (thread 1)
 
 ```
 nghttp2 mem_recv
-  → assembly bornée (headers ref-comptés, corps borné ou jeté pré-auth)
+  → assembly bornée (headers copiés — migration programmée, corps borné)
   → END_STREAM → ready
   → dispatch synchrones :
       poison ? → réponse uniforme (400/413)
@@ -184,13 +201,14 @@ nghttp2 mem_recv
 **Auth avant assembly du corps** : le statut d'authentification est connu dès
 les headers (présence/validité du Bearer) ; si le flux n'est pas authentifié, le
 corps est jeté dans le callback de données — jamais assemblé, jamais transmis au
-routeur.
+routeur. **État réel : programmé** — le corps est encore assemblé puis rejeté.
 
 ## Modèle de threads (2 maximum, jamais plus)
 
 - **Thread 1** : boucle h2c — acceptation, sessions nghttp2, assembly, dispatch,
   validation JWT, application NACM (interne sysrepo), réponses.
-- **Thread 2** : souscription sysrepo aux modules `ietf-restconf@2017-01-26`, `ietf-restconf-subscribed-notifications@2019-11-17`,
+- **Thread 2** : souscription sysrepo aux modules `ietf-restconf@2017-01-26`,
+  `ietf-restconf-subscribed-notifications@2019-11-17`,
   `ietf-restconf-monitoring@2017-01-26` — alimente le chemin de notifications.
 
 Communication : file bornée en mémoire (taille 256, drop + compteur) ; ni l'un
@@ -199,9 +217,9 @@ explicite du propriétaire du projet.
 
 ## Limites connues et points bloqués
 
-- **intended** : absent de l'enum sysrepo (`SR_DS_*` = STARTUP, RUNNING, CANDIDATE,
-  OPERATIONAL, FACTORY_DEFAULT) — **non implémentable** ; consigné, à trancher
-  par le propriétaire (voir roadmap).
+- **intended** : absent de l'enum sysrepo (`SR_DS_*` = STARTUP, RUNNING,
+  CANDIDATE, OPERATIONAL, FACTORY_DEFAULT) — **non implémentable** ; consigné,
+  à trancher par le propriétaire (voir roadmap).
 - **candidate / startup / factory-default** : supportés par sysrepo mais **non
   définis comme ressources RESTCONF par RFC 8527** (qui ne définit que
   operational MUST + running/intended MAY) ; RFC 8808 définit `factory-default`
@@ -210,5 +228,12 @@ explicite du propriétaire du projet.
   — suivre l'évolution.
 - **Notifications** : streams, start-time/stop-time, filter — différés par
   décision propriétaire antérieure.
-- ** fields / insert-point / plain patch** : différés ou consignés — voir
-  roadmap.
+- **Conversion URI→XPath** : pas encore implémenté — lectures sur chemins avec
+  clés de liste cassées ; programmation consignée (voir roadmap).
+- **insert / point** : MUST pour POST/PUT sur data (RFC 8040 §4.4.1/§4.5) —
+  investigation faite (sr_move_item inutilisable après edit_batch ; construction
+  manuelle de l'arbre d'édition consignée) ; programmation consignée.
+- **fields** : grammaire maison risquée — programmation requise (voir roadmap).
+- **plain patch** : **FAIT** (OPTIONS annonce yang-data+json|xml ; fusion via
+  edit_batch ; statuts consignés).
+- **xml-multi-instance** : sonde requise — ne pas deviner (voir roadmap).
