@@ -1,7 +1,7 @@
 /*
  * nacm — NACM enforcement (RFC 8341) behind the sysrepo boundary.
  *
- * Profile: doc/roadmap/groups/00-nacm-8341.md. sysrepo applies NACM natively
+ * Profile: groupe nacm-8341. sysrepo applies NACM natively
  * (sr_nacm_*); this layer owns every call and exposes no sysrepo or libyang
  * type to the rest of the server. Trees (operation, data) are opaque void*
  * built by the store/encode layers and only dereferenced here.

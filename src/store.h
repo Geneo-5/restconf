@@ -1,7 +1,7 @@
 /*
  * store — sysrepo backend boundary (RFC 8527 / NMDA datastores).
  *
- * Profile: doc/roadmap/groups/02-sysrepo-8527.md (session-lifecycle). This
+ * Profile: groupe sysrepo-8527 (session-lifecycle). This
  * layer owns every sr_* call and exposes no sysrepo or libyang type to the
  * rest of the server: trees are opaque handles dereferenced only here, and
  * the libyang context is an opaque pointer cast by the encode layer.

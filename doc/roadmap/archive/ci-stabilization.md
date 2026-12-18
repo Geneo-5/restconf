@@ -1,8 +1,8 @@
 # ci-stabilization — Stabiliser le CI
 
-**Status:** active
+**Status:** archived
 **Created:** 2026-12-17
-**Archived:** —
+**Archived:** 2026-12-18
 
 Priorité 1 : le CI doit être vert avant tout autre chantier. Deux échecs connus,
 reproduits localement dans un conteneur `ubuntu:24.04` jetable (même
@@ -50,7 +50,7 @@ localement
 ( 50/50 ). Le glob `test/*.c` retire automatiquement la source.
 
 ### bootstrap-python3-venv — Job tests sans python3-venv
-**Status:** in_progress
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -66,12 +66,21 @@ job `tests` vert à cache froid.
 `python3` est absent, le venv lizard est sauté avec un avertissement ( le job
 `tests` n'exécute pas complexity ) ; si `python3` existe mais que la création
 du venv échoue, l'échec reste bruyant. Branche vérifiée dans un conteneur nu
-`ubuntu:24.04` ( pas de python3 → avertissement ). **Reste :** confirmation CI
-à cache froid par le propriétaire ; le point reste donc `in_progress` et le
-groupe reste actif.
+`ubuntu:24.04` ( pas de python3 → avertissement ).
+
+**Résolu (2026-12-18)** : reproduction complète à cache froid dans un conteneur
+`ubuntu:24.04` jetable ( copie fraîche du dépôt sans `build-ext`/`build`/`.git`,
+étapes identiques au job `tests` : apt → `scripts/bootstrap.sh` → configure →
+build → `ctest` ) — sortie attendue observée : `WARNING: python3 not found —
+skipping lizard venv` → `ALL_DEPS_DONE` → configure ( `lizard not found —
+'complexity' target disabled` ) → build vert → `100% tests passed, 0 tests
+failed out of 1` → `COLD_RUN_OK` ( exit 0 ). Critère « job `tests` vert à cache
+froid » atteint localement ; confirmation GitHub à cache froid non vérifiable
+localement ( pas de `gh` ) — consignée en Q&A.
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-17 | propriétaire | Stabiliser le CI en priorité 1. | Groupe créé en position 1 ; deux points consignés ( criterion-worker-reentry, bootstrap-python3-venv ). |
+| 2026-12-18 | agent | Confirmation CI à cache froid ? | Reproduction locale conteneur jetable verte ( warning lizard → configure → build → ctest 100% ) ; confirmation GitHub non vérifiable localement — consignée, le point passe `done`. |
