@@ -4,9 +4,17 @@
 **Created:** 2026-12-16
 **Archived:** —
 
-Attentes issues de RFC 8527 ( extensions RESTCONF pour NMDA, RFC 8342 ) et de
-l'API sysrepo réelle. Chaque point cite la section exacte du RFC ; aucune
-exigence n'est interprétée.
+Attentes issues de RFC 8527 (extensions RESTCONF pour NMDA, RFC 8342) et de
+l’API sysrepo réelle. Chaque point cite la section exacte du RFC ; les choix
+d’interprétation sont marqués. Voir aussi `rfc-profiles-audit` et
+[doc/rfc-audit.md](../../rfc-audit.md).
+
+> **Audit 2026-12-18 :** les progress et sondes historiques ne valent pas
+> validation de conformité. La cible initiale couvrait **toutes les options RFC** ;
+> l’arbitrage interactif ultérieur limite le périmètre à **tous les datastores
+> gérés par sysrepo**. Les datastores RFC non gérés restent des résidus explicites
+> dans `datastore-profile`, et les limites sysrepo sont distinguées des exigences
+> RFC dans `datastore-profile` et `with-origin-defaults`, sans exclusion silencieuse.
 
 ## Items
 
@@ -18,7 +26,8 @@ exigence n'est interprétée.
 `sr_connect` → `sr_session_start(conn, datastore, &session)` → `sr_get_subtree`
 / `sr_edit_batch` / `sr_rpc_send_tree` → `sr_disconnect` ; couche `store` (voir
 doc/abstractions.md) ; candidate vs running selon RFC 8342 ; atomicité des
-edit-config (tout ou rien). **Progress (2026-12-17)** : construction du router —
+edit-config à vérifier (RFC 6241 §7.2 et §8.5, pas une garantie implicite).
+**Progress (2026-12-17)** : construction du router —
 `sr_connect` + session globale RUNNING + `rc_nacm_init` ; par requête — session
 opérationnelle (`RC_DS_OPERATIONAL`) démarrée puis stoppée ; lecture via `sr_get_subtree`. **Édition/RPC
 câblés (2026-12-17)** : flux édition — session RUNNING démarrée par requête ;
@@ -34,76 +43,98 @@ verte. **Reste** : atomicité candidate ( scope = running au départ — consign
 
 Ressources `{+restconf}/ds/<datastore>` où `<datastore>` = identityref dérivé de
 l'identité `datastore` (ietf-datastores, forme namespace-qualifiée obligatoire,
-encodage RFC 7951 §6.8) ; **operational MUST** ; running/intended MAY —
-**operational uniquement au départ** (validé propriétaire, 2026-12-16) ; **YANG
-actions uniquement en operational** ; datastores read-only → **405 Method Not
-Allowed** + error-tag `operation-not-supported` ; détection NMDA via HEAD/GET
+encodage RFC 7951 §6.8) ; **operational MUST** ; running/intended MAY, et les autres datastores MAY ;
+la cible exhaustive doit les inventorier et les traiter, pas les omettre sur la
+base de la décision historique « operational uniquement ». **YANG actions
+uniquement en operational**, avec le nœud action présent dans operational
+(RFC 8342 §6.2). Pour les datastores en lecture seule **par nature** (ex.
+intended), une modification doit produire **405 Method Not Allowed** +
+`operation-not-supported` (RFC 8527 §3.2), pas pour toute ressource read-only.
+Les datastores de configuration dynamiques sont exclus des opérations génériques
+de §3.2 et exigent une revue propre de leurs opérations. Détection NMDA via HEAD/GET
 sur `{+restconf}/ds/ietf-datastores:operational` ; découverte via YANG library
 (ietf-yang-library ≥ 2019-01-04, RFC 8525). **Câblé (2026-12-17)** : flux
 lecture — `/ds/ietf-datastores:operational` et `/ds/ietf-datastores:running` lus
-via `sr_get_subtree` ( intended → 404 — non implémentable, voir ci-dessous ) ;
+via `sr_get_subtree` ( intended → 404 dans l’état actuel, limite backend à
+documenter et non conclusion RFC, voir ci-dessous ) ;
 flux édition — `/ds/ietf-datastores:running` édité ;
 `/ds/ietf-datastores:operational` en édition → **405 operation-not-supported** ;
-flux RPC — `/ds/ietf-datastores:operational` uniquement. Sonde verte. **Revue
+**écart d’URI :** un POST RPC ne doit pas être routé sur `/ds/ietf-datastores:operational` ;
+RFC 8040 §3.6/§4.4.2 utilise `/operations/<operation>`, tandis que RFC 8527
+§3.1 réserve les actions YANG à operational. Voir `operation-uri`. Sonde verte.
+**Revue
 /ds/ (2026-12-17, décision propriétaire)** :
 
 - **operational** ( identity `operational`, dérivée de `datastore` ) — **MUST** ( RFC 8527
   §3.1 ) ; câblé.
 - **running** ( identity `running`, dérivée de `datastore` ) — **MAY** ( RFC 8527 §3.1
   ) ; câblé.
-- **intended** ( identity `intended`, dérivée de `datastore` ) — **MAY** ( RFC 8527
-  §3.1 ) MAIS **NON IMPLÉMENTABLE** : absent de l'enum sysrepo ( `SR_DS_*` =
-  STARTUP, RUNNING, CANDIDATE, OPERATIONAL, FACTORY_DEFAULT ) ; consigné, à
-  réévaluer à chaque mise à jour de sysrepo.
-- **candidate** ( identity `candidate`, dérivée de `datastore` ) — supporté par sysrepo
-  MAIS **NON défini comme ressource RESTCONF par RFC 8527** ( qui ne définit que
-  operational MUST + running/intended MAY ) ; programmé comme ressource
-  optionnelle à évaluer ( RFC 8342 §5.1.2 décrit candidate comme manipulable
-  sans impacter la config courante ).
-- **startup** ( identity `startup`, dérivée de `datastore` ) — supporté par sysrepo
-  MAIS **NON défini comme ressource RESTCONF par RFC 8527** ; programmé comme
-  ressource optionnelle à évaluer ( RFC 8342 §5.1.1 décrit startup comme chargé
-  au boot ).
-- **factory-default** ( identity `factory-default`, dérivée de `datastore` ) — défini par
-  **RFC 8808** comme ressource **optionnelle** RESTCONF ( read-only, contenu
-  défini par serveur, MUST persister, MUST être inclus dans la YANG library si
-  supporté ) ; supporté par sysrepo ; programmé.
+- **intended** (identity `intended`, dérivée de `datastore`) — ressource MAY
+  selon RFC 8527 §3.1, mais absente de l’enum sysrepo relu (`SR_DS_*` = STARTUP,
+  RUNNING, CANDIDATE, OPERATIONAL, FACTORY_DEFAULT). C’est une limite backend,
+  pas une interdiction RFC ; à réévaluer avec le profil `datastore-profile`.
+- **candidate** (identity `candidate`, dérivée de `datastore`) — datastore
+  décrit par RFC 8342 §5.1.2 et identité définie dans le module YANG §7 ;
+  sysrepo supporte le datastore. RFC 8527 §3.1 permet d’autres ressources de
+  datastore ; l’exposition doit être couverte par la cible exhaustive, pas
+  présentée comme une absence de définition RFC.
+- **startup** (identity `startup`, dérivée de `datastore`) — datastore décrit
+  par RFC 8342 §5.1.1 et identité définie dans le module YANG §7 ; sysrepo
+  supporte le datastore. Même règle : point `datastore-profile`, pas affirmation
+  qu’il est « non défini » par RFC 8527.
+- **factory-default** (identity `factory-default`, dérivée de `datastore`) —
+  datastore **optionnel** défini par RFC 8808 §3, avec l’identité YANG en §4 :
+  en lecture seule, contenu persistant, inclusion dans la YANG library si
+  supporté. L’URI suit le gabarit `/ds/...` de RFC 8527 §3.1. Le RPC
+  `factory-reset`, également optionnel dans RFC 8808 §3, doit être couvert par
+  `datastore-profile` dans la cible exhaustive, pas écarté silencieusement.
 
 **Décision propriétaire (2026-12-17)** : operational + running maintenant ;
-candidate/startup/factory-default programmés ; intended confirmé non
-implémentable.
+candidate/startup/factory-default à évaluer. **Arbitrage interactif du
+2026-12-18 :** le périmètre retenu est **tous les datastores gérés par sysrepo**.
+Intended est absent de l’énum sysrepo relue : c’est une limite backend à
+documenter, pas une interdiction RFC. Les datastores définis par les RFC mais
+absents de sysrepo (`intended`, `system`, et tout autre cas non géré) restent
+inventoriés comme écarts résiduels ; ils ne sont pas présentés comme couverts
+par cette décision de périmètre.
 
 ### with-defaults-operational — with-defaults sur operational
-**Status:** done
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-Optionnel ; capability
-`urn:ietf:params:restconf:capability:with-operational-defaults:1.0` ; sans
-paramètre ou `explicit`/`report-all`/`report-all-tagged` → valeurs « in use » même si défaut YANG ; `trim` →
-exclut les valeurs égales au défaut ; valeur non supportée → **400** + error-tag
-`invalid-value`. **Câblé (2026-12-17)** : le param `with-defaults` est honoré sur le flux
-lecture et s'applique identiquement sur `/ds/ietf-datastores:operational` ;
-capability poussée en operational. Sonde verte. **Non sondé / consigné** : rendu
-200 avec données opérationnelles réelles ( repo de dev vide ).
+Optionnel dans RFC 8527, mais inclus dans la cible exhaustive ; capability
+`urn:ietf:params:restconf:capability:with-operational-defaults:1.0`.
+RFC 8527 §3.2.1 distingue cette sémantique du basic-mode générique de RFC 8040
+§4.8.9 : sans paramètre ou avec `explicit`/`report-all`/`report-all-tagged`,
+retourner les valeurs operational « in use » ; `trim` exclut les valeurs
+égales au défaut ; valeur non supportée → **400** + `invalid-value`. Le RFC
+permet de ne pas supporter toutes les valeurs operational ; la cible exhaustive
+doit donc les couvrir ou bloquer explicitement ce choix, sans présenter cette
+liberté du RFC comme une implémentation complète. **Câblé (2026-12-17)** : le param `with-defaults` est honoré sur le flux
+lecture et la capability operational est poussée. **Audit :** ne pas dire
+« applique identiquement » : la sémantique operational est spécifique
+(RFC 8527 §3.2.1). Le rendu 200 avec données opérationnelles réelles n’est pas
+vérifié ; le point reste `in_progress`.
 
 ### with-origin — with-origin
-**Status:** done
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-Optionnel ; capability `urn:ietf:params:restconf:capability:with-origin:1.0` ;
-ajout d'annotations `origin` (ietf-origin, RFC 8342 §5.3.4) ; **400** +
-error-tag `invalid-value` si datastore invalide ; annotations omises pour
-enfants dont la valeur matche le parent. **Promu de différé (2026-12-17,
-décision propriétaire — FLAGGER )** : sémantique câblée en lecture — le param
-`with-origin` est honoré via `SR_OPER_WITH_ORIGIN` et la validation RFC 8527
-§3.2.2 corrigée ( `with-origin` n'est valide que sur `/data` ou
-`/ds/ietf-datastores:operational` sinon **400 invalid-value** ) ; capability
-poussée en operational. Sonde verte. **Non sondé / consigné** : annotations
-`origin` réelles dans le corps ( repo de dev vide ) ; annotations omises pour
-enfants dont la valeur matche le parent ( comportement sysrepo — confiance pure
-).
+Optionnel dans RFC 8527, mais inclus dans la cible exhaustive ; capability
+`urn:ietf:params:restconf:capability:with-origin:1.0`.
+RFC 8527 §3.2.2 : `with-origin` est valide sur
+`{+restconf}/ds/ietf-datastores:operational` ou sur un datastore **dont
+l’identité de `<datastore>` dans `/ds/<datastore>`** dérive de operational ; oute autre cible `/ds` doit retourner **400 `invalid-value`**. La règle ne
+s’applique pas à `/data` en soi : ne pas déduire qu’une identité dérivée rend
+`/data` valide. Les annotations `origin` sont définies par RFC 8342 §5.3.4 et
+§7 : elles concernent les configuration data nodes, hors non-presence containers ;
+l’omission hérite du parent, et l’origin doit être spécifiée pour les top-level
+configuration data nodes. `default` n’est utilisé que sans autre source et
+`unknown` est recommandé si la source ne peut pas être déterminée avec exactitude.
+**Audit :** le point reste `in_progress` ; vérifier le flag sysrepo, les annotations
+réelles et l’omission avant de le marquer done.
 
 ### libyang-context — Contexte libyang & modules
 **Status:** done
@@ -119,16 +150,17 @@ avec la couche `encode` (même contexte que sysrepo).
 **Complexity:** complex
 **Export:** non
 
-Propager les erreurs sysrepo vers le corps d'erreur RFC 8040 structuré (groupe
-rfc8040-core, point structured-errors) ; garanties d'atomicité des edit-config ;
-chemins d'erreur candidate vs running distingués. **Programmé** : mapping
-complet des erreurs sysrepo vers les error-tags RFC 8040 ( in-use→409,
-resource-denied→409, data-exists→409, data-missing→409,
-operation-not-supported→405, operation-failed→412/500, malformed-message→400 ) ;
-sonde.
+Propager les erreurs sysrepo vers le corps d’erreur RFC 8040 structuré
+(`structured-errors`) et reprendre la table complète RFC 8040 §7, y compris
+`access-denied`→401/403, `lock-denied`→409, `partial-operation`→500 et les
+alternatives `operation-not-supported`→405/501. **Atomicité :** ne pas affirmer
+« tout ou rien » sans garantie sysrepo ; RFC 6241 §7.2 définit `error-option`
+et §8.5 rend `rollback-on-error` conditionnel à une capability. Documenter le
+comportement réel en cas d’erreur et distinguer candidate/running. **Programmé** :
+mapping complet des erreurs sysrepo et vérification du rollback ; sonde.
 
 ## Q&A
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-17 | Propriétaire | /ds/ : plus que 3 cas ? candidate, startup, factory-default existent ? intended possible ? | operational MUST ; running MAY ; intended **NON IMPLÉMENTABLE** ( absent de l'enum sysrepo ) ; candidate/startup supportés par sysrepo mais NON définis comme ressources RESTCONF par RFC 8527 ( programmés ) ; factory-default défini par RFC 8808 comme ressource optionnelle ( programmé ). Décision : operational+running maintenant ; le reste programmé. |
+| 2026-12-17 | Propriétaire | /ds/ : plus que 3 cas ? candidate, startup, factory-default existent ? intended possible ? | **Arbitrage interactif du 2026-12-18 :** operational est MUST, running/intended sont MAY, et RFC 8527 §3.1 permet d’autres ressources. Le périmètre retenu est tous les datastores gérés par sysrepo. intended est absent de l’enum sysrepo relu (limite backend) ; intended/system et les autres datastores RFC non gérés restent des résidus explicites dans `datastore-profile`. |

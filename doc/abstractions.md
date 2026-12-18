@@ -1,9 +1,10 @@
 # Couches d'abstraction & risque de dépendance (cadre EBIOS)
 
-Proposition — pas encore implémentée. Objectif : limiter le risque lié aux
-dépendances (nghttp2, libjwt, sysrepo, libyang) en isolant chaque choix derrière
-une interface étroite, pour pouvoir remplacer une dépendance sans réécrire le
-serveur.
+Les couches sont présentes dans l’état relu, mais leurs frontières restent à
+auditer. Objectif : limiter le risque lié aux dépendances (nghttp2, libjwt,
+sysrepo, libyang) en isolant chaque choix derrière une interface étroite, pour
+pouvoir remplacer une dépendance sans réécrire le serveur. Voir l’audit
+[rfc-audit.md](rfc-audit.md), point `doc-state`.
 
 ## Cadre EBIOS
 
@@ -19,7 +20,7 @@ introduit deux risques :
 Conséquence : chaque dépendance externe est isolée derrière une couche avec une
 interface minimale, et le reste du code ne voit que cette interface.
 
-## Couches proposées
+## Couches et frontières
 
 ```
 src/
@@ -46,7 +47,7 @@ Interface minimale : `auth_validate(token, &identity)` →
 `identity { subject, claims… }` ou erreur typée (401/403). Le reste du code ne
 voit **jamais** `jwt_*`. Remplaçable par une autre lib JWT ou une vérification
 maison (OpenSSL directement) sans toucher à NACM. Risque résiduel : le profil
-JWT (define-profile) reste externe — l'abstraction ne résout pas la décision,
+JWT reste externe (voir jwt-rfc9068) — l'abstraction ne résout pas la décision,
 elle la isole.
 
 ### encode — libyang (PAS de couche par format)
@@ -59,14 +60,18 @@ elle la isole.
 
 Aucune duplication JSON/XML nulle part ailleurs dans le code. Le format vient du
 `Content-Type`/`Accept` de la requête. Risque résiduel : les règles d'encodage YANG sont celles
-de libyang — c'est voulu (elles sont normatives pour RFC 7951/7950).
+de libyang — c'est voulu : RFC 7951 pour JSON, RFC 7950 pour YANG et ses
+règles XML associées, RFC 7952 pour les métadonnées YANG. RFC 7953 n'est pas
+une référence de ce projet.
 
 ### nacm — sysrepo
 
 Interface minimale : `nacm_apply(session, identity)` câble `sr_nacm_init` /
 `sr_nacm_set_user` / `sr_nacm_check_operation` / `sr_nacm_filter_data_read`. Le reste du code ne voit
-**jamais** `sr_nacm_*`. Le mapping identité→utilisateur reste bloqué par
-define-profile/map-identity — l'abstraction isole ce point sans le résoudre.
+**jamais** `sr_nacm_*`. Le passage de `sub` est un choix local du propriétaire ;
+la résolution des utilisateurs/groupes et les contrôles restent à auditer
+(`nacm-enforcement`) : `edit-config` §3.2.5, RPC entrants/exécution §3.4.4,
+nœuds de données/actions §3.4.5, et les cinq contrôles globaux §3.3.4.
 
 ### store — sysrepo
 
@@ -74,10 +79,13 @@ Interface minimale : `store_connect/disconnect`, `store_session_start(ds)`, `sto
 **jamais** `sr_*`. Remplaçable si sysrepo devait être remplacé (gros chantier, mais
 contenu).
 
-### router — aucune dépendance
+### router — dispatch et orchestration
 
-Dispatch méthode × URI → handler, statuts, en-têtes, corps d'erreur structuré.
-Logique métier pure, testable sans socket ni dépendance externe.
+Dispatch méthode × URI → handler, statuts, en-têtes et corps d'erreur. Le routeur
+appelle les interfaces `auth`, `nacm`, `store` et `encode` : il n'est pas une
+couche sans dépendances, mais il ne doit pas appeler directement `nghttp2_*`,
+`jwt_*`, `sr_*` ou `lyd_*`. La pureté de la logique métier et les frontières exactes
+restent à vérifier (`couches`).
 
 ## Matrice risque → atténuation
 
@@ -93,7 +101,8 @@ Logique métier pure, testable sans socket ni dépendance externe.
 
 - **json-c** : imposé par ffrouting — ne pas contourner, ne pas remplacer.
 - **Le profil JWT** et le **mapping JWT→utilisateur NACM** : décisions métier,
-  pas des dépendances — isolés mais non résolus (define-profile, map-identity).
+  pas des dépendances. Le passage de `sub` est décidé ; la cohérence RFC 9068
+  et la résolution NACM restent à auditer (`jwt-rfc9068`, `nacm-enforcement`).
 - **sysrepo lui-même** : c'est le backend ; l'abstraction confine mais ne
   supprime pas la dépendance. Remplacement = chantier majeur, à documenter si
   jamais engagé.

@@ -3,44 +3,73 @@
 Décisions propriétaire du 2026-12-16 (Q&A du groupe `jwt-profile`). Émetteur hors scope —
 rien ci-dessous ne suppose son implémentation.
 
+> **Arbitrage interactif du 2026-12-18 :** le propriétaire conserve un profil
+> local avec HMAC symétrique et des clés dans un **user keyring partagé entre
+> les containers** d’authentification et RESTCONF sur la même machine. Ce choix
+> est une dérogation explicite à la cible exhaustive RFC 9068/RFC 6750, pas une
+> alternative conforme. Les règles ci-dessous décrivent cet état local ; les
+> écarts résiduels restent dans `jwt-rfc9068` et `bearer-methods`. Une propriété
+> post-quantique ne doit pas être déduite automatiquement du seul choix HMAC.
+
 ## Règles
 
 1. **Algorithme** : symétrique, configurable à la compilation (option CMake `RESTCONF_JWT_ALG`,
    défaut `HS256` ; valeurs admises `HS256` | `HS384` | `HS512`). Jamais `alg:none`.
    Encodage libjwt : `jwt_checker_setalgs({choix})` — l'allowlist bloque aussi
-   la dégradation `alg:none`.
-2. **Clés** : symétriques stockées dans un **keyring Linux** — jamais de fichier
-   de clé en clair, jamais de clé dans le processus au repos. Topologie :
-   keyring racine (nom configurable, défaut `restconf`) contenant **un sous-keyring par
-   émetteur connu** ; la clé vit dans le sous-keyring de l'émetteur du token.
-   Nom du sous-keyring = valeur exacte de `iss`, **limitée à 31 caractères**
-   (description noyau ≤ 32 octets) ; le provisionnement refuse un `iss` plus
-   long.
+   la dégradation `alg:none`. **Décision du 2026-12-18 :** ce profil HMAC local
+   est conservé ; RS256 n’est pas supporté par ce profil et la non-conformité
+   à RFC 9068 §2.1 reste explicitement documentée.
+2. **Clés** : symétriques stockées dans un **user keyring Linux** — jamais de
+   fichier de clé en clair. Topologie actée le 2026-12-18 : le keyring est
+   partagé entre les deux containers (authentification et RESTCONF) sur la même
+   machine ; la racine configurable (défaut `restconf`) contient **un
+   sous-keyring par émetteur connu** et la clé vit dans le sous-keyring de
+   l’émetteur du token. Nom du sous-keyring = valeur exacte de `iss`, **limitée
+   à 31 caractères** (description noyau ≤ 32 octets) ; le provisionnement refuse
+   un `iss` plus long. Le contrat de provisionnement doit documenter la source
+   de confiance locale, le partage entre containers et la rotation. RFC 9068
+   §4 prévoit plutôt AS Metadata (SHOULD) ou OpenID Connect discovery (MAY) ;
+   ce keyring local est une dérogation explicite, pas une équivalence.
 3. **Sélection** : parse **non vérifié** du claim `iss` du token → sous-keyring
    `<iss>` → lecture de la clé. `iss` absent ou sous-keyring inconnu → 401. La
-   sélection ne fait que choisir la clé — elle n'autorise jamais ; la
-   vérification libjwt re-vérifie `iss` (pin) et la signature.
+   sélection ne fait que choisir la clé — elle n’autorise jamais ; la
+   vérification libjwt re-vérifie la signature. Elle ne valide pas un issuer
+   attendu au sens de RFC 9068 §4 : cette limite fait partie du profil local.
 4. **Fraîcheur** : la clé est **relue depuis le keyring à chaque validation**
    (rotation immédiate ; syscall noyau local, coût faible).
-5. **Claims requis** : `iss`, `sub`, `exp` (`jwt_checker_require`). Pas de pin `iss` (émetteur inconnu
-   — pin viendrait d'une config absente) ; pas d'`aud` requis pour l'instant.
+5. **Claims requis** : `iss`, `sub`, `exp` (`jwt_checker_require`). `iss` sert
+   uniquement à sélectionner la clé ; aucun issuer attendu n’est validé
+   indépendamment et `aud` n’est pas requis dans ce profil local. Cette règle
+   ne satisfait pas RFC 9068 §2.2/§4 et reste un écart documenté.
    Leeway `exp`/`nbf` : **tolérance 0** (propriétaire, 2026-12-16) — service d'auth
    local dont l'horloge peut ne pas être à jour au démarrage ; on reste strict
-   plutôt que de tolérer un token expiré.
+   plutôt que de tolérer un token expiré. **Audit :** RFC 9068 §4 autorise une
+   petite leeway pour l’horloge ; tolérance zéro est donc un choix strict du
+   propriétaire, pas une obligation du RFC.
 6. **Identité** : claim `sub` (string), extraite **après** vérification →
    identité pour NACM (mapping JWT→utilisateur : groupe `nacm-8341`, point
    `map-identity` — séparé). `iss` reste disponible pour audit/mapping.
-7. **Erreurs** : **401 uniforme** pour tout échec de validation (signature,
-   format, taille, claims, sélection de clé) — jamais de détail cryptographique
-   ou de cause au client. Corps structuré RFC 8040 (`<errors>`) sans information
-   sensible.
+7. **Erreurs RESTCONF** : **état actuel** — 401 uniforme pour tout échec de
+   validation (signature, format, taille, claims, sélection de clé), sans détail
+   cryptographique ni cause au client, avec un corps RFC 8040 générique. **Décision
+   cible actée le 2026-12-18 :** pour un token invalide, la réponse 401 doit aussi
+   porter `WWW-Authenticate: Bearer error=invalid_token`, sans fuite d’information
+   sensible. Le comportement actuel sans challenge reste à aligner
+   (`bearer-methods`). Seule `Authorization: Bearer` est retenue ; form-body et
+   query sont exclus explicitement comme dérogation à la cible exhaustive RFC 6750.
+   Le refresh token via `/auth` est un flux OAuth distinct, décrit ci-dessous.
 8. **Taille** : `jwt_checker_setmaxsize` borné — défaut 16384 octets,
    configurable. Le défaut libjwt (1 MiB) est trop large pour un profil
    RESTCONF.
 9. **typ** : **pin `typ` = `at+jwt`** (propriétaire, 2026-12-16 — access token, RFC
    9068). Appliqué via `jwt_checker_expect_typ(checker, "at+jwt")` — comparaison
-   insensible à la casse, tolère le préfixe `application/` (RFC 6838) ; c'est la
-   défense standard contre la confusion inter-JWT (RFC 8725 §3.11).
+   insensible à la casse, tolère le préfixe `application/` ; c'est la défense
+   standard contre la confusion inter-JWT (RFC 8725 §3.11).
+   **Audit :** RFC 9068 §4 accepte explicitement `at+jwt` ou
+   `application/at+jwt`, tandis que §2.1 recommande `at+jwt` pour l’émetteur et
+   l’exemple §3 utilise `at+JWT`. La comparaison insensible à la casse est donc
+   une interprétation à documenter, pas une violation automatique ; RFC 6838
+   seul ne suffit pas comme référence de validation du préfixe.
 10. **Lecture** : **libkeyutils** (nouvelle dépendance système —
     `libkeyutils-dev` ; runtime `keyutils`/`libkeyutils1` déjà présents côté dev). Lecture via
     l'API keyutils — pas de spawn de `keyctl`, pas de lecture de fichier.
@@ -51,6 +80,33 @@ rien ci-dessous ne suppose son implémentation.
 12. **Pas de TLS ici** : le profil ne porte que sur la validation ; le transport
     reste h2c derrière le reverse proxy.
 
+## Audit RFC 9068 — 2026-12-18
+
+Le pin `typ = at+jwt` ne suffit pas à faire du profil local un profil RFC 9068
+conforme. Le propriétaire a acté la dérogation HMAC/keyring local le
+2026-12-18 ; les écarts suivants restent donc des résidus documentés, pas des
+choix encore à faire :
+
+| Sujet | Profil actuel | Référence et conséquence |
+|---|---|---|
+| Algorithmes | HS256/HS384/HS512 uniquement | RFC 9068 §2.1 exige RS256 parmi les algorithmes supportés pour un serveur conforme ; l’asymétrique est RECOMMENDED, pas imposé à chaque token. |
+| Claims | `iss`, `sub`, `exp` requis ; `aud` non requis | RFC 9068 §2.2 requiert aussi `aud`, `client_id`, `iat` et `jti`. |
+| Émetteur et clés | Sélection par `iss` non vérifié pour choisir la clé ; user keyring local partagé entre containers, sans validation d’issuer attendu | RFC 9068 §4 exige que l’issuer attendu corresponde exactement à `iss` ; §4 prévoit AS Metadata SHOULD ou OpenID Connect discovery MAY. Le keyring local est la dérogation actée ; RFC 8725 §3.8 rappelle aussi de lier les clés à l’issuer. |
+| Audience | Pas de validation `aud` | RFC 9068 §4 exige de valider que `aud` contient l’identifiant attendu du serveur de ressources ; RFC 8725 §3.9 traite aussi la validation de l’audience. |
+| `typ` | Comparaison insensible à la casse et tolérance du préfixe `application/` | RFC 9068 §4 accepte `at+jwt` ou `application/at+jwt` ; §2.1 recommande `at+jwt` à l’émetteur et l’exemple §3 utilise `at+JWT`. La casse est une interprétation à documenter, pas une violation automatique. |
+| Leeway `exp` | Tolérance 0 | RFC 9068 §4 autorise une petite leeway ; le choix strict du propriétaire est documenté, pas présenté comme une obligation RFC. |
+| Chiffrement et claims d’authentification | Non documentés | RFC 9068 §4 couvre le déchiffrement si le chiffrement a été négocié et les claims d’authentification §2.2.1–§2.2.3 le cas échéant ; ils doivent être inclus dans l’inventaire des options. |
+| Méthodes Bearer | `Authorization: Bearer` seul est retenu ; form-body et query sont exclus explicitement | RFC 6750 §§2.2–2.3 permettent ces méthodes sous conditions, mais leur exclusion est une dérogation actée à la cible exhaustive ; voir `bearer-methods`. |
+| Erreurs | 401 uniforme actuellement, sans challenge ; cible actée avec `invalid_token` | RFC 9068 §4 renvoie à RFC 6750 §3–§3.1 pour `invalid_token` et `WWW-Authenticate` ; RFC 8040 §7.1 exclut 403, pas 401, pour le corps d’erreur SHOULD. L’implémentation du challenge reste à vérifier. |
+
+Le profil local HMAC/keyring est conservé par décision du propriétaire, mais
+il ne couvre pas la cible **toutes les options** de RFC 9068/RFC 6750 :
+algorithmes, claims, iss/aud, sources issuer/clés, chiffrement et claims
+d’authentification le cas échéant restent des résidus. Form-body/query sont exclus
+explicitement ; le challenge et le refresh `/auth` sont des travaux à réaliser ou
+documenter. Toute revendication de conformité exhaustive doit mentionner ces
+dérogations. Cette passe ne modifie pas le code ni les décisions de provisionnement.
+
 ## Structure de sortie
 
 Après vérification réussie, la couche `auth` expose :
@@ -59,16 +115,37 @@ Après vérification réussie, la couche `auth` expose :
 - `iss` (string) — disponible pour audit et mapping ;
 - `alg` — disponible pour audit.
 
-Tout échec → 401 uniforme, aucune donnée extraite.
+Tout échec → 401 sans donnée extraite. **État actuel :** le 401 uniforme ne
+documente pas encore le challenge. **Décision cible :** pour `invalid_token`,
+ajouter `WWW-Authenticate: Bearer error=invalid_token` selon RFC 6750/9068 ;
+le refresh token via `/auth` reste un flux distinct (`bearer-methods`).
+
+## Refresh token `/auth` — flux distinct
+
+**Décision interactive du 2026-12-18 :** en cas de token invalide, le client
+utilise son refresh token sur `/auth`. Ce flux OAuth est distinct de la réponse
+401 RESTCONF et ne dispense pas du challenge `WWW-Authenticate`. Le contrat exact
+de `/auth` (requête, réponse, rotation et révocation) reste à documenter par
+l’intégrateur ou l’émetteur ; aucune modification de code n’est faite ici. Aucune
+exigence ANSSI web supplémentaire n’est intégrée sans document et version précis.
 
 ## Contrat de provisionnement (à documenter, non automatisé)
 
-Le serveur **lit** le keyring ; il ne crée rien. Provisionnement attendu (par
-l'intégrateur, hors processus) :
+Le serveur **lit** le user keyring ; il ne crée rien. Le contrat doit identifier
+la source de confiance locale, le partage du keyring entre les containers
+d’authentification et RESTCONF, ainsi que la rotation. Le choix du keyring local
+est acté ; AS Metadata (SHOULD) et OpenID Connect discovery (MAY) restent les
+mécanismes de RFC 9068 §4 non implémentés dans ce profil. Pour une cible RFC
+9068 complète, RS256 imposerait de revoir les clés symétriques actuelles ; aucune
+modification de code n’est faite ici.
+
+Provisionnement attendu (par
+l’intégrateur, hors processus) :
 
 - **Racine** : keyring nommé = valeur de `RESTCONF_JWT_KEYRING_ROOT` (défaut
-  `restconf`), provisionnée dans le **keyring utilisateur** du service ; le serveur la
-  cherche là par nom (`keyctl_search(KEY_SPEC_USER_KEYRING, "keyring", <racine>, 0)`).
+  `restconf`), provisionnée dans le **user keyring partagé** des containers
+  d’authentification et RESTCONF ; le serveur la cherche là par nom
+  (`keyctl_search(KEY_SPEC_USER_KEYRING, "keyring", <racine>, 0)`).
 - **Sous-keyring** : un par émetteur connu ; nom = valeur exacte de `iss`, **≤ 31
   caractères** (description noyau ≤ 32 octets ; sinon refus au provisionnement).
 - **Clé** : dans le sous-keyring ; type noyau **`user`** (type `key` indisponible
@@ -100,8 +177,12 @@ avertissement explicite.
 - Le keyring reste le seul backend de production ; le backend fichier n'est
   sélectionnable qu'à la compilation (pas de commutateur runtime).
 
-## Points ouverts (non tranchés ici)
+## Écarts résiduels de la dérogation actée
 
-- Pin `iss` / `aud` requis — dès que l'émetteur est connu.
+- Alignement RFC 9068/RFC 6750 non réalisé : RS256 supporté, `aud`/`client_id`/`iat`/`jti`,
+  iss/aud, valeurs et casse de `typ`, leeway, source issuer/clés, chiffrement et
+  claims d’authentification le cas échéant. Form-body/query sont exclus comme
+  dérogation actée ; le challenge et le refresh `/auth` restent à implémenter ou
+  documenter (**non-conformité résiduelle**, `jwt-rfc9068`, `bearer-methods`).
 - Mapping `sub` → utilisateur NACM — **résolu** (propriétaire, 2026-12-16 :
   `sub` passé tel quel à `sr_nacm_set_user` ; groupe `nacm-8341`, point `map-identity`).

@@ -4,9 +4,20 @@
 **Created:** 2026-12-16
 **Archived:** —
 
-Attentes issues de RFC 8040 ( lu directement — ne pas réinventer ). Transport :
-h2c uniquement, TLS terminé par le proxy. Chaque point cite la section exacte du
-RFC ; aucune exigence n'est interprétée.
+Attentes issues de RFC 8040 (lu directement — ne pas réinventer). Transport :
+h2c uniquement dans le processus, TLS terminé par le proxy ; ce choix est à
+qualifier au regard de RFC 8040 §2.1. Chaque point cite la section exacte du
+RFC ; les choix d’interprétation sont explicitement marqués.
+
+> **Audit 2026-12-18 :** les progress historiques ci-dessous ne valent pas
+> validation de conformité. La cible demandée couvre **toutes les options RFC**,
+> y compris celles marquées OPTIONAL/MAY ; une absence reste un point ouvert ou
+> bloqué, pas une exemption. Les arbitrages interactifs du 2026-12-18 sont des
+> dérogations ou périmètres explicites, pas des implémentations RFC. Les corrections
+> et les étapes intermédiaires sont
+> dans `rfc8040-audit`, `rfc8040-completeness` et
+> [doc/rfc-audit.md](../../rfc-audit.md). En cas de contradiction, les références
+> RFC, les errata et ces groupes d’audit priment.
 
 ## Items
 
@@ -29,19 +40,26 @@ explicitement ; multiplexage ( une connexion = plusieurs streams — pool borné
 TCP + unix + config + POST + parallélisme ).
 
 ### root-discovery — Découverte racine
-**Status:** done
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
-`GET /restconf` → relation `restconf` **exactement une** (§3.1, best practice
-RFC 7320) ; corps YANG-encodé indiquant où vit l'API (§3.3). **Implémenté
+`GET /.well-known/host-meta` → relation `restconf` **exactement une**
+(RFC 8040 §3.1, RFC 6415 et best practice RFC 7320) ; la ressource API est
+décrite en §3.3. **Implémenté
 (2026-12-17)** : `GET /.well-known/host-meta` → 200 `application/xrd+xml` ( une
 relation `restconf`, tolérant la query ) ; `GET /restconf` → 200 corps §3.3 ( JSON
 `{"ietf-restconf:restconf": {"data": {}, "operations": {}, "yang-library-version": "<rev>"}}`
 et XML équivalent ) ; sélection sortie via `Accept` ( rien d'accepté → **406** ;
-défaut JSON ) ; query présente → **400 uniforme** ; revision = révision de
-`ietf-yang-library` implémentée ( `ly_ctx_get_module_implemented`, défaut sysrepo : 2019-01-04 ) ; pas
-d'auth sur la ressource API ( métadonnées statiques — décision consignée ).
+défaut JSON ) ; query : appliquer la matrice §4.8 — `depth` et `fields` sont
+autorisés sur API si supportés, les autres paramètres selon leur ressource ;
+révision du module = révision de
+`ietf-yang-library` implémentée ( `ly_ctx_get_module_implemented`, défaut sysrepo : 2019-01-04 ) ; pas d’auth sur la ressource API dans l’implémentation actuelle. **Audit :** ce
+choix doit être justifié ressource par ressource (RFC 8040 §2.5 et RFC 8341
+§3.2.3) ; il n’est pas une exemption RFC automatique. La feuille de version
+ne prouve pas la découverte YANG library NMDA (RFC 8527 §2) ni la bibliothèque
+complète des modules/submodules (RFC 8040 §10) ; voir `yang-library-rfc8040` et
+`schema-resource` pour la récupération optionnelle des schemas (§3.7).
 Gates verts ; sonde verte.
 
 ### media-types-encoding — Médias & encodage
@@ -50,9 +68,12 @@ Gates verts ; sonde verte.
 **Export:** non
 
 `application/yang-data+json` et `application/yang-data+xml` (§3.2, §11.3) ;
-**MUST** supporter ≥1, **SHOULD** les deux ; `Content-Type` requis si body ;
-`Accept` géré → **406** si rien d'accepté ; **415** si input non supporté (§5.2)
-; défaut = préférence serveur si pas d'`Accept`. **UN chemin d'encodage** via la
+**MUST** supporter au moins un format XML ou JSON, **MAY** supporter les deux
+(RFC 8040 §5.2) ; `Content-Type` requis si body ;
+`Accept` géré → **406** si rien d'accepté ; **415** si input non supporté (§5.2).
+Sans `Accept`, avec un corps de requête, le format d’input **SHOULD** être utilisé
+ou le serveur **MAY** choisir ; sans input, le défaut est la préférence serveur
+(§5.2). **UN chemin d'encodage** via la
 couche `encode` (libyang : `lyd_print_mem` sortie, `lyd_parse_data` entrée) —
 aucune duplication JSON/XML ailleurs. **Progress (2026-12-17)** : sélection
 sortie câblée pour GET ( `Accept` géré, rien d'accepté → **406 uniforme**,
@@ -71,20 +92,23 @@ OPTIONS `Accept-Patch` (§4.1 **MUST** retourné) ; corps **MUST être
 yang-data+xml|json** fusionné ; cible ne DOIT PAS être créée ; succès → **200 si
 corps, sinon 204** ; non autorisé → **403 SHOULD / MAY 404 invalid-value** ;
 leaf-list PATCH → **MUST NOT changer la valeur** ; list PATCH → clés corps
-**MUST égaler** celles de l'URI. **Implémenté (2026-12-17)** : OPTIONS pose
+**MUST égaler** celles de l'URI ; le plain patch ne doit **pas supprimer d’enfant**
+(§4.6.1). **Implémenté (2026-12-17)** : OPTIONS pose
 `accept-patch: application/yang-data+json, application/yang-data+xml` ( §4.1
 MUST ) ; flux PATCH câblé via le flux édition existant ( fusion — sysrepo
 applique
 la fusion en interne ) ; pré-vérification avant apply : lecture préalable →
-cible introuvable → **404 unknown-element** ( politique consignée — le RFC dit
-MUST NOT créer sans statut imposé ; cohérent avec le flux lecture ) ; cible
-leaf-list → **405 operation-not-supported** ( politique consignée — le RFC dit
-MUST NOT changer sans statut imposé ; tag operation-not-supported cohérent avec
-les datastores read-only ) ; statut succès **204** ( pas de corps — cohérent
+cible introuvable → **404 unknown-element** dans l’implémentation actuelle.
+**INTERPRÉTATION :** RFC 8040 §4.6 impose seulement de ne pas créer la cible ;
+il ne fixe pas ce couple statut/error-tag. Le GET d’une ressource inexistante
+utilise 404 `invalid-value` (§4.3), pas `unknown-element`. Cible leaf-list →
+**405 operation-not-supported** dans l’implémentation actuelle : **INTERPRÉTATION**,
+le RFC impose de ne pas changer la valeur (§4.6.1) sans imposer ce statut ;
+statut succès **204** (pas de corps — cohérent
 avec
-§4.6 « 200 si corps, sinon 204 » ). Sonde verte : OPTIONS ✓ ; corps invalide →
-**400 invalid-value** ✓ ; cible introuvable → **404 unknown-element** ✓ ; GET
-operational ✓. **Non vérifié localement** : fusion positive sur conteneur
+§4.6 « 200 si corps, sinon 204 » ). Sondes historiques : OPTIONS et corps invalide → **400 invalid-value** ✓. Le
+couple `404 unknown-element` pour une cible absente et le GET operational sont
+à réactualiser selon les sections ci-dessus. **Non vérifié localement** : fusion positive sur conteneur
 existant
 ( running vide — polluer le repo de dev non voulu ) ; leaf-list refusé ( pas de
 leaf-list dans running connu ) ; list PATCH clés corps≡URI ( sysrepo non sondé —
@@ -100,13 +124,16 @@ réévaluer si un corps de réponse est voulu ).
 OPTIONS / HEAD / GET / POST / PUT / PATCH / DELETE (§4) ; correspondance
 CRUD↔NETCONF : HEAD/GET→`<get>`/`<get-config>` ; POST→`<edit-config>` create **ou** invocation d'opération
 ; PUT→`<copy-config>` (datastore) **ou** `<edit-config>` create/replace (data) ; PATCH→`<edit-config>`
-selon contenu ; DELETE→`<edit-config>` delete. Router = couche pure sans dépendance externe.
+selon contenu ; DELETE→`<edit-config>` delete. Le routeur orchestre les interfaces
+`auth`/`nacm`/`store`/`encode` ; il n’est pas une couche sans dépendances.
 **Progress (2026-12-17)** : couche `router` câblée ; flux HEAD/GET complet (
 split path/query → parsing query → auth → session → traduction URI→chemin →
 sélection sortie → lecture → print → **200** ; HEAD garde les en-têtes ) ; flux
 édition câblé ( POST/PUT/PATCH/DELETE sur `/data` et `/ds/<datastore>` ; query
-non vide → **400** — insert/point programmé ci-dessous ; prepare → apply →
-statuts ) ; flux RPC câblé ( POST sur `/ds/ietf-datastores:operational` ) ;
+non vide → **400** dans l’état actuel — la matrice `query-matrix` doit distinguer
+les paramètres autorisés ; prepare → apply → statuts ) ; **écart d’URI :** le flux
+RPC actuel sur `/ds/ietf-datastores:operational` n’est pas l’URI des RPC
+RFC 8040 §3.6/§4.4.2 (`/operations/<operation>`) ; voir `operation-uri` ;
 OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` +
 **Accept-Patch annoncé** — yang-data+json|xml, point plain-patch ). Sonde verte.
 **Reste** : insert/point ( point séparé ) ; fields ( point séparé ).
@@ -117,8 +144,9 @@ OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` +
 **Export:** non
 
 §4.8.1 : `content` contrôle comment les nœuds descendants sont traités dans la
-réponse ; valeurs **config | nonconfig | all** ( défaut **all** ) ; uniquement
-GET sur datastore + data ; sinon **400 invalid-value** ; **MUST être supporté**.
+réponse ; valeurs **config | nonconfig | all** (défaut **all**) ; GET/HEAD sur
+datastore + data selon la matrice §4.8 et §4.2 ; sinon **400 invalid-value** ;
+**MUST être supporté**.
 **Implémenté (2026-12-17)** : parsing borné ( config|nonconfig|all, chaque param
 au plus une fois, sinon **400 invalid-value** ) ; mapping vers
 `SR_OPER_NO_STATE`
@@ -134,8 +162,8 @@ verte.
 **Export:** non
 
 §4.8.2 : `depth` limite la profondeur des sous-arbres retournés ; entier
-**1..65535** ou **« unbounded »** ( défaut ) ; uniquement GET sur
-API/datastore/data ; sinon **400 invalid-value** ; capability
+**1..65535** ou **« unbounded »** (défaut) ; GET/HEAD sur
+API/datastore/data selon §4.8.2 et §4.2 ; sinon **400 invalid-value** ; capability
 `urn:ietf:params:restconf:capability:depth:1.0` listée ( déjà poussée ).
 **Implémenté (2026-12-17)** : borne levée à **1..65535** ( `rc_router_parse_depth`,
 « unbounded » → -1 transmis tel quel à sysrepo ) ; capability déjà poussée.
@@ -148,8 +176,8 @@ Sonde verte.
 
 §4.8.3 : `fields` identifie les nœuds à récupérer ; grammaire
 `path "(" fields-expr ")" / path ";" fields-expr / path` ;
-`path = api-identifier [ "/" path ]` ; uniquement GET sur API/datastore/data ;
-sinon **400 invalid-value** ; capability `urn:ietf:params:restconf:capability:fields:1.0`. **Programmé** : grammaire maison
+`path = api-identifier [ "/" path ]` ; GET/HEAD sur API/datastore/data selon
+§4.8.3 et §4.2 ; sinon **400 invalid-value** ; capability `urn:ietf:params:restconf:capability:fields:1.0`. **Programmé** : grammaire maison
 risquée ( sysrepo ne filtre pas ) — programmation requise ; capability à pousser
 si implémenté.
 
@@ -158,37 +186,42 @@ si implémenté.
 **Complexity:** complex
 **Export:** non
 
-§4.8.5 / §4.8.6 : `insert` ( first | last | before | after ; défaut **last** )
-et `point` ( chemin de l'instance d'insertion ) ; uniquement POST/PUT sur data ;
-uniquement si la liste/leaf-list est **ordered-by user** ; `before`/`after` exigent
-`point` ; sinon **400 invalid-value** ; **MUST être supportés** par POST
-(§4.4.1) et PUT (§4.5) pour data. **Décision propriétaire (2026-12-17)** :
+§4.8.5 / §4.8.6 : `insert` ( first | last | before | after ) et `point`
+(chemin de l’instance d’insertion) ; POST datastore/data et PUT data,
+uniquement si la liste/leaf-list est **ordered-by user**. Le serveur **MUST
+supporter** ces paramètres, mais ils ne sont pas obligatoires dans chaque
+requête. `before`/`after` exigent `point` ; `point` sans `insert=before|after`
+provoque **400** (§4.8.6). Par défaut, `insert=last` pour une création, mais
+EID 6277 précise que pour un PUT sur une ressource existante le remplacement
+conserve la position sauf `insert` explicite. Ce ne sont pas des paramètres de
+notification. **Décision propriétaire (2026-12-17)** :
 implémenter maintenant. **Programmé** : câbler `sr_move_item` ( before/after
 requis ) ; statuts ; sonde.
 
 ### location-header — En-tête Location sur création
-**Status:** done
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
-§4.4.1 : succès POST → **201 Created** + corps vide + **Location MUST**
-identifiant la ressource créée. **Implémenté (2026-12-17)** : `Location` posé
-sur
-succès POST ( et PUT création ) via `rc_router_edit_pose_success` — chemin de la
-requête ( identifiant de la ressource créée ), toujours posé si tient sous
-`RC_HTTP_VALUE_MAX` ; corps vide. Sonde verte.
+§4.4.1 et §5.1 : succès POST de création → **201 Created**, corps vide et
+**Location MUST** identifiant la ressource enfant créée. La cible POST étant le
+parent, le chemin de la requête ne suffit pas : il faut construire l’URI de
+l’enfant. **Audit :** l’implémentation actuelle reprend `raw_path` et peut
+omettre `Location` si la borne `RC_HTTP_VALUE_MAX` est dépassée ; ce n’est pas
+conforme. Le point reste `in_progress` jusqu’à correction et vérification.
+Le statut 201/corps vide et le 409 `resource-denied` d’une ressource existante
+doivent aussi être couverts.
 
 ### put-creation-status — Statut PUT création vs modification
-**Status:** done
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
-§4.5 : PUT crée → **201 Created** ; PUT modifie → **204 No Content**.
-**Implémenté
-(2026-12-17)** : lecture préalable ( `rc_router_put_is_create` — NOT_FOUND ou
-arbre
-nul → création ) ; flux PUT pose **201 + Location** si création, sinon **204** ;
-POST pose toujours **201 + Location**. Sonde verte.
+§4.5 : PUT crée → **201 Created** ; PUT modifie → **204 No Content**. La
+lecture préalable doit distinguer une ressource absente d’une ressource existante
+vide. **Audit :** ne pas généraliser « POST → 201 + Location » aux opérations :
+RFC 8040 §4.4.2 impose 200 avec corps ou 204 sans corps pour un RPC/action.
+Le point reste `in_progress` jusqu’à la matrice `method-response-contract`.
 
 ### xml-multi-instance — XML > 1 instance → 400
 **Status:** todo
@@ -212,9 +245,10 @@ sans sonde.
 §3.5.4 : leaf/leaf-list manquant + défaut YANG → serveur **MUST utiliser le
 défaut YANG** ; GET sur leaf/leaf-list avec défaut non instancié → serveur
 **MUST retourner la valeur par défaut, MUST ignorer basic-mode** ;
-conteneur/liste → MAY retourner les défauts selon basic-mode. **Programmé** :
-vérifier le comportement sysrepo ( renvoie-t-il les défauts ? ) ; câbler si
-nécessaire ; sonde.
+conteneur/liste → MAY retourner les défauts selon basic-mode. **Portée :** le
+paragraphe 3 de §3.5.4 ne s’applique pas sous `/ds` (RFC 8527 §3.2) ; ne pas
+généraliser ce comportement aux datastores NMDA. **Programmé :** vérifier le
+comportement sysrepo et le mapping avec `with-defaults-operational`.
 
 ### operations-listing — Opérations identifiées dans /operations
 **Status:** todo
@@ -224,25 +258,27 @@ nécessaire ; sonde.
 §3.3.2 : ressource optionnelle `{+restconf}/operations` — conteneur donnant
 accès aux RPC spécifiques au data-model ; toute RPC définie dans les modules
 annoncés **MUST être disponible** comme nœud enfant ; représentée comme feuille
-vide ; accès via `{+restconf}/operations/<operation>` (§3.6) ; actions NON
-identifiées là ( appelées via `/data/<rd-identifier>/<action>` ). **Décision
-propriétaire (2026-12-17)** : implémenter maintenant. **Programmé** : servir la
-liste des opérations ; sonde.
+vide ; accès via `{+restconf}/operations/<operation>` (§3.6). Les actions ne
+sont pas listées ici : elles sont invoquées dans le contexte operational
+(RFC 8342 §6.2, le nœud de l’action MUST exister dans operational) et, pour les
+ressources `/ds`, uniquement sous operational (RFC 8527 §3.1). Le gabarit exact
+d’une action dérivée sous `/ds` reste à vérifier dans `operation-uri`.
+**Décision propriétaire (2026-12-17)** : implémenter maintenant.
+**Programmé :** servir la liste des opérations et corriger la distinction avec
+`operation-uri` ; sonde.
 
 ### entity-tag-datastore — Entity-tag du datastore
-**Status:** done
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-§3.4 : le datastore **MUST maintenir un entity-tag unique opaque** et **MUST le
-retourner dans ETag des réponses de récupération** ; chaque représentation = un
-entity-tag différent ; co-located → running. §9.1 : conteneur capabilities
-SHOULD maintenir entity-tag. **Implémenté (2026-12-17)** : compteur monotone par
-datastore (`etag_seq[5]`, RUNNING et OPERATIONAL initialisés à 1 avant le push des
-capacités ) ; flux lecture pose `"<dsname>-<seq>"` ( startup/running/candidate/
-operational/factory-default ) entre guillemets ; bump sur édition RUNNING ;
-api_resource garde FNV-1a ( métadonnée statique ) ; capabilities non maintenu
-( SHOULD — consigné ). Sonde verte.
+§3.4.1.2 : le datastore **MUST maintenir un entity-tag unique opaque** et le
+retourner dans ETag des réponses de récupération ; l’ETag du datastore ne change
+que pour les données de configuration et **chaque représentation (XML/JSON)
+requiert un ETag différent**. Co-located NETCONF → running. §9.1 : capabilities
+SHOULD maintenir entity-tag. **Audit :** le compteur `dsname-seq` actuel ne
+documente pas cette distinction de représentation ni les règles de mise à jour.
+Le point reste `in_progress` ; voir `conditional-metadata`.
 
 ### too-big-413 — too-big → 413
 **Status:** done
@@ -255,109 +291,133 @@ http.c ; réponse trop grande → **400** ( uniforme, pas de fuite d'interne ) d
 `rc_dispatch_handler`. Sonde verte.
 
 ### status-caching — Statuts & mise en cache
-**Status:** done
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
-`Cache-Control` **obligatoire** sur chaque réponse (§5.5) ; pas de cache par
-défaut ; `ETag` émis ; `If-None-Match` → **304** ; HEAD renvoie les en-têtes
-(§3.4.1, §3.5.2). **Progress (2026-12-17)** : `rc_router_finish()` pose
-`cache-control: no-cache` (§5.5 MUST) ; si statut==200 ET `if-none-match`
-présent ET `etag` posé ET match → **304** ; `ETag` posé sur les réponses 200
-avec corps — flux lecture : entity-tag de datastore ( compteur monotone — point
-entity-tag-datastore ) ; api_resource/RPC : FNV-1a du corps ( métadonnée
-statique ) ;
-`Last-Modified` NON émis ( métadonnée non maintenue — conforme ) ;
-`If-Modified-Since` NON honoré. Sonde verte.
+`Cache-Control` **obligatoire dans chaque réponse** (§5.5, formulation « every
+response » du texte RFC). Les validateurs et
+préconditions suivent RFC 8040 §5.5 et RFC 7232 §§3.1–3.4/§6 : If-None-Match
+peut produire 304 pour GET/HEAD, mais 412 pour les autres méthodes ; If-Match
+et If-Modified-Since doivent être traités selon leur méthode et leur ordre.
+**Audit :** la règle actuelle « 200 + If-None-Match → 304 » est trop générale,
+`Last-Modified` non émis n’est pas automatiquement conforme (RFC 8040
+§3.4.1.1/§3.5.1), et ignorer If-Modified-Since ne documente pas §5.5. Le point
+reste `in_progress` ; voir `conditional-metadata`.
 
 ### structured-errors — Erreurs structurées
-**Status:** done
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-Corps `<errors>` (§3.9, §7.1) : `error-type` / `error-tag` / `error-path` /
-`error-message` ; mapping error-tag→statut (§7 : `in-use`→409 ; `invalid-value`→400/404/406 ;
-`too-big`→413 ; autres selon YANG ) ; **4xx** → corps SHOULD ; **5xx** → corps MAY ;
-**1xx/2xx/3xx** → pas de corps d'erreur (§5.4). **Politique validée
+Corps `<errors>` (§3.9, §7.1, §8) : `error-type` / `error-tag` /
+`error-path` / `error-message`, plus les champs optionnels `error-app-tag` et
+`error-info` ; reprendre **toute** la table error-tag→statut de §7, avec
+`missing-element` → 400 ajouté par EID 7311, et les cas contextuels des
+méthodes, y compris RPC/action (§3.6.3). **4xx** → corps SHOULD sauf 403 ;
+**5xx** → corps MAY ; **1xx/2xx/3xx** → pas de corps d’erreur (§5.4). **Politique validée
 (propriétaire, 2026-12-16)** : sur `/restconf/`, suivre les erreurs 4xx de la RFC — corps
 JSON/XML avec info **générique** ; sur les autres chemins, corps générique
-**sans plus d'info**. **Progress (2026-12-17)** : `rc_encode_error_body()` (
-construction conceptuelle via le grouping `errors` de `ietf-restconf` puis
-`lyd_print_mem` ) ; politique consignée — **4xx (sauf 401) → corps** errors (
-error-type=protocol + error-tag générique ; pas de error-path ni error-message )
-; **401 → pas de corps** ; **5xx → pas de corps** ; encodage selon `Accept`
-sinon JSON ; HEAD → en-têtes conservés. Sonde verte. **Non fait / consigné** :
-error-path et error-message NON émis ; mapping YANG→statut ( `in-use`→409, `too-big`→413
-) NON câblé — viendra avec too-big-413 et edit-config.
+**sans plus d'info**. **Audit :** la politique actuelle « 4xx sauf 401 → corps ; 401 → pas de corps ;
+5xx → pas de corps » est à réviser. RFC 8040 §7.1 recommande un corps pour les
+4xx **sauf 403**, pas pour exclure 401 ; §5.4 permet un corps 5xx mais ne l’impose
+pas. Les erreurs RPC/action suivent §3.6.3. Une politique d’informations
+génériques peut limiter les fuites, mais elle ne supprime pas les error-tag
+requis. `error-path`, `error-message`, `error-app-tag` et `error-info` sont
+optionnels ; la table complète et les mappings contextuels restent à faire
+(`error-contract`). RFC 8040 §12 impose 401 pour une opération « not properly
+authorized », tandis que §§4.3–4.7 prévoient 403 SHOULD ou 404 MAY selon la
+méthode : la matrice doit documenter cette tension au lieu d’inventer un mapping
+unique.
 
 ### read-query-params — Query params lecture
-**Status:** done
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-`content`, `depth`, `fields`, `filter`, `insert`, `point`, `with-defaults` (§4.8 ; `with-defaults` :
-explicit/trim/report-all/report-all-tagged selon RFC 6243 via libyang
-`LYD_PRINT_WD_*` ) ; `start-time`/`stop-time` relèvent des notifications → voir point
-notifications ci-dessous. **Progress (2026-12-17)** : parsing borné de la query
-( chaque param au plus une fois ; clés vides/valeurs vides/segments vides →
-**400 invalid-value** ; param inattendu → **400 invalid-value** consigné :
-`fields`/`filter`/`insert`/`point`/`start-time`/`stop-time` différés ) ; **depth**
-honoré ( borne levée à 1..65535 — point depth-param ) via `rc_store_get_data` ;
-**content** honoré ( point content-param ) ; **with-defaults** honoré ( mapping
-dans la couche encode ) ; HEAD identique à GET ; API resource : toute query →
-**400 invalid-value**. Sonde verte. **Reste** : fields ( point séparé ) ;
-filter/start-time/stop-time ( point notifications ).
+Paramètres selon leur ressource et leur méthode (§4.8–§4.8.9) : `content`,
+`depth`, `fields` et `with-defaults` pour la récupération ; `filter`,
+`start-time` et `stop-time` uniquement pour les event streams ; `insert` et
+`point` pour POST/PUT, pas pour les notifications. `with-origin` suit RFC 8527
+§3.2.2 et `with-immutability` RFC 10099 §4.2.2. HEAD suit GET (§4.2).
+**Audit :** l’API n’accepte pas toute query avec 400 : `depth` et `fields`
+sont autorisés sur API si supportés. La matrice complète, les capabilities et
+les erreurs sont à réviser dans `query-matrix` ; le point reste `in_progress`.
 
 ### capabilities — Annonce des capacités
-**Status:** done
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
-`{+restconf}/restconf-state/capabilities` (§9.1 ; module `ietf-restconf-monitoring@2017-01-26`) — conteneur
-**mandatoire** tenant les URI de capacités supportées ; serveur maintient
-entity-tag SHOULD ( non maintenu — consigné ) ; MUST inclure une entrée
-leaf-list `capability` pour le mode "defaults" utilisé (§9.1.2 :
-`urn:ietf:params:restconf:capability:defaults:1.0?basic-mode=<report-all|trim|explicit>`
-— notre flux passe wd_flags=0 → `explicit` ) et une entrée par feature
-optionnelle supportée (§9.1.1 : depth, fields, filter, replay, with-defaults +
-autres hors doc ). **Implémenté (2026-12-17)** : annonce construite au démarrage
-via `rc_encode_capabilities` puis poussée en **operational** via
-`rc_store_push_oper` ( session OPERATIONAL retenue toute la vie du processus ) ;
-servie par le flux /data existant ; URIs annoncées :
-`defaults:1.0?basic-mode=explicit` ( MUST ) + `depth:1.0` + `with-defaults:1.0`
-+ `with-operational-defaults:1.0` + `with-origin:1.0` ; NON annoncées : fields,
-filter, replay, start-time, stop-time, with-immutability ; log-and-continue sur
-échec. Sonde verte. **Reste** : pousser les nouvelles capacités quand les
-features sont implémentées ( fields, content n'a pas de capability URI —
-vérifier §9.1.1 ).
+`{+restconf}/data/ietf-restconf-monitoring:restconf-state/capabilities`
+(chemin illustré en §6.2 et Appendix B.1.3 ; module
+`ietf-restconf-monitoring@2017-01-26`) — conteneur **mandatoire** tenant les
+URI de capacités supportées ; le module de monitoring est obligatoire (§9).
+Toute équivalence `/ds/...` doit être citée explicitement à RFC 8527 §3.2 et
+marquée comme interprétation, pas déduite de §9.1. Le serveur SHOULD maintenir
+l’entity-tag. MUST inclure `defaults:1.0?basic-mode=<report-all|trim|explicit>`
+(§9.1.2) et une entrée par option supportée. Les capabilities RFC 8040 sont
+`depth`, `fields`, `filter`, `replay` et `with-defaults` (§9.1.1/§11.4),
+ainsi que les extensions RFC 8527/RFC 10099. **Audit :** `start-time` et
+`stop-time` ne sont pas des capabilities autonomes dans §9.1.1/§11.4, bien que
+l’Appendix B.1.3 montre des URI correspondants ; signaler cette ambiguïté du
+texte RFC au lieu d’inventer deux capabilities. Ne pas déduire `explicit` de
+`wd_flags=0` sans vérifier RFC 6243 et le comportement réel ; chaque capability
+annoncée doit correspondre à une fonction implémentée. **Implémenté
+(2026-12-17)** : annonce construite au démarrage via `rc_encode_capabilities`
+puis poussée en **operational** via `rc_store_push_oper` (session OPERATIONAL
+retenue toute la vie du processus) ; servie par le flux /data existant ; URIs
+annoncées : `defaults:1.0?basic-mode=explicit` (MUST) + `depth:1.0` +
+`with-defaults:1.0` + `with-operational-defaults:1.0` + `with-origin:1.0` ;
+NON annoncées : `fields`, `filter`, `replay`, `with-immutability`. Dans la
+cible exhaustive, ces absences sont des écarts à traiter, pas des exemptions.
+`content` n’a pas de capability URI dans §9.1.1, mais `insert`/`point` sont des
+obligations de support de méthode sans capability dédiée. Les capabilities
+`with-origin` et `with-defaults` doivent être revérifiées avec
+`with-origin-defaults`, et l’inventaire relié à `schema-resource` et
+`yang-library-rfc8040`. **Reste :** pousser les nouvelles capacités seulement
+quand les features sont implémentées et vérifiées.
 
 ### monitoring — Monitoring
 **Status:** todo
 **Complexity:** simple
 **Export:** non
 
-`restconf-state/streams` (§9 ; module `ietf-restconf-monitoring`) ; MAY — programmé après le cœur
-(validé propriétaire, 2026-12-16). `restconf-state/capabilities` vit dans le
-point capabilities ci-dessus ( done ). **Programmé** : servir `streams` ( liste
-des flux de notifications ) ; capability `replay` si start-time/stop-time
-implémentés.
+Le module `ietf-restconf-monitoring` et `restconf-state/capabilities` sont
+**obligatoires** (RFC 8040 §9 et §9.1). `restconf-state/streams` est optionnel
+dans le RFC si aucun stream n’est supporté (§9.2), mais il reste dans la cible
+exhaustive et ne doit pas être présenté comme le module entier en MAY.
+**Programmé après le cœur :** servir `streams` pour les profils de notifications
+retenus ; capability `replay` pour `start-time`/`stop-time` selon §9.1.1/§11.4,
+en signalant l’ambiguïté de l’Appendix B.1.3. Voir `monitoring-capabilities`
+et `notification-profile`.
 
 ### notifications — Notifications
 **Status:** todo
 **Complexity:** complex
 **Export:** non
 
-SSE (§6 ; RFC 5277 via Server-Sent Events) ; ressource `stream` ; `start-time`
-pour reprise ; MAY — programmé après le cœur (validé propriétaire, 2026-12-16).
-Alimentées par le thread 2 (souscription sysrepo, voir groupe abstractions-ci,
-point thread-model). Query params programmés : `filter` (§4.8.4 — XPath 1.0 sur
-text/event-stream uniquement ) ; `start-time` (§4.8.7 — replay ) ; `stop-time`
-(§4.8.8 — replay, MUST avec start-time ) ; capability `replay` (§9.1.1) si
-supporté. `with-origin` (RFC 8527) vit dans le groupe sysrepo-8527, point
-with-origin.
+Notifications RFC 8040 **optionnelles dans le RFC** (§6.1), mais toutes dans la
+cible exhaustive : stream list/location puis SSE (§6.2–§6.4), avec le modèle de
+notification RFC 5277 §4. Le stream NETCONF est SHOULD (§6.3.1), les streams
+additionnels et `filter`/`start-time`/`stop-time` sont MAY ; `retry` est MAY,
+`event`/`id` SHOULD NOT et `Last-Event-ID` dépend de l’envoi de `id` (§6.4).
+`filter` (§4.8.4), `start-time` (§4.8.7) et `stop-time` (§4.8.8) sont limités
+aux `text/event-stream` ; la capability est `replay` (§9.1.1/§11.4), avec
+l’ambiguïté de l’Appendix B.1.3 documentée dans `monitoring-capabilities`.
+**Distinct :** le module `ietf-restconf-subscribed-notifications@2019-11-17`
+appartient au binding RESTCONF RFC 8650 (RPC POST + URI de subscription +
+GET/SSE, §§3–3.4). Les profils RESTCONF complets sont retenus : abonnements
+configurés RFC 8639 (feature `configured`) et YANG-Push RFC 8641 via
+`notification-profile` et `yang-push-profile`. RFC 8640 est hors périmètre car
+aucun endpoint NETCONF co-localisé n’est retenu. Le modèle vise un thread si
+possible avec oper push ; un thread sysrepo supplémentaire à la souscription est
+autorisé si RPC/change/oper get l’exige, sans dépasser deux threads sans nouvelle
+décision. Sysrepo démarre ce worker automatiquement sur attache operational
+change/get ou RPC ; le nombre réel de threads reste à vérifier.
 
 ## Q&A
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-17 | Propriétaire | Écarts MUST : content, Accept-Patch/plain patch, ETag datastore, insert/point, Location+statut PUT, /ds/ ressources, depth max, /operations — que faire ? | **Tous implémentés maintenant** : content (§4.8.1) ; plain patch + Accept-Patch (§4.6/§4.1) ; entity-tag de datastore réel (§3.4) ; insert/point (§4.8.5/§4.8.6) ; Location exacte + statut PUT création (§4.4.1/§4.5) ; depth lever à 65535 (§4.8.2) ; /operations servi (§3.3.2). /ds/ : operational+running maintenant ; candidate/startup/factory-default programmés ; intended confirmé non implémentable ( absent de l'enum sysrepo ). |
+| 2026-12-17 | Propriétaire | Écarts MUST : content, Accept-Patch/plain patch, ETag datastore, insert/point, Location+statut PUT, /ds/ ressources, depth max, /operations — que faire ? | **Réponse historique à réactualiser :** certains éléments sont câblés, mais l’audit 2026-12-18 montre que insert/point, /operations, Location, ETag, les requêtes API et le routage RPC ne sont pas tous terminés. Voir `rfc8040-audit` ; ne pas utiliser cette réponse comme preuve de conformité. |

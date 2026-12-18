@@ -8,7 +8,7 @@
 
 ### ansi-audit — Audit clause-par-clause ANSSI
 **Status:** done
-**Complexity:** ambiguous
+**Complexity:** simple
 **Export:** oui
 
 `cmake/ANSSI.cmake` implémente l'intention documentée des recommandations ANSSI

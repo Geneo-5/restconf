@@ -17,12 +17,16 @@ d'une lib.
 
  Implémenter les couches proposées dans `doc/abstractions.md` : `http`
  (nghttp2), `auth` (libjwt), `encode` (libyang — UN chemin, pas de couche par
- format), `nacm` (sysrepo), `store` (sysrepo), `router` (pur). Composition root
- dans `main.c`. Critère : aucun `nghttp2_*`/`jwt_*`/`sr_*`/`sr_nacm_*` hors de sa couche ; aucun code
- JSON/XML écrit à la main. **Progress (2026-12-17)** : toutes les couches créées
- et câblées — `http` (boucle h2c), `auth` (validation JWT profil archivé),
+ format), `nacm` (sysrepo), `store` (sysrepo), `router` (orchestration via
+ interfaces). Composition root dans `main.c`. Critère : aucun
+ `nghttp2_*`/`jwt_*`/`sr_*`/`sr_nacm_*` hors de sa couche ; aucun code JSON/XML
+ écrit à la main. **Audit :** `rc_store_session_raw` est une point de passage à
+ justifier dans la frontière store/nacm ; le routeur n’est pas une couche pure
+ sans dépendances. **Progress (2026-12-17)** : toutes les couches créées
+ et câblées — `http` (boucle h2c), `auth` (validation JWT, profil
+ `doc/jwt-profile.md` avec audit `jwt-rfc9068`),
  `encode` (sélection + print libyang), `nacm` (wrappers sur handles opaques
- store), `store` (connect/session/lecture + escape hatch `rc_store_session_raw`
+ store), `store` (connect/session/lecture + point de passage `rc_store_session_raw`
  pour la couche nacm), `router` (flux découverte/OPTIONS/auth/NACM/lecture
  câblé). Reste : vérification finale que aucun symbole externe n'apparaît hors
  de sa couche.
@@ -76,26 +80,37 @@ d'une lib.
  colonnes. **Programmé** : ajouter Doxyfile + cible `doxygen` ; vérifier que la
  sortie est générée ; ne pas committer la sortie générée ( gitignorer ).
 
-### thread-model — Modèle de threads (2 max)
-**Status:** todo
-**Complexity:** simple
+### thread-model — Modèle de threads (objectif 1, maximum 2)
+**Status:** in_progress
+**Complexity:** complex
 **Export:** non
 
- **Maximum 2 threads, jamais plus** — pas de pool, pas de threads ad hoc :
+**Arbitrage interactif du 2026-12-18 :** viser **un thread si possible**, en
+privilégiant les oper push sysrepo. Si l’enregistrement d’une souscription
+impose RPC, operational change ou operational get et qu’un thread sysrepo
+supplémentaire est nécessaire, ce thread peut être laissé créé **à la
+souscription**. Le maximum reste **deux threads**, threads implicites sysrepo
+compris ; tout troisième thread exige une nouvelle décision explicite du
+propriétaire.
 
- - **Thread 1** : boucle du serveur h2c (couche `http`) — acceptation, sessions
-   nghttp2, dispatch, validation JWT, application NACM, réponses. Tout le flux
-   synchrone vit ici.
- - **Thread 2** : souscription sysrepo aux modules YANG `ietf-restconf@2017-01-26`,
-   `ietf-restconf-subscribed-notifications@2019-11-17` et
-   `ietf-restconf-monitoring@2017-01-26` (YangModels/yang, `standard/ietf/RFC`) — alimente le
-   chemin de notifications (groupe rfc8040-core, point notifications).
+ - **Thread principal** : boucle du serveur h2c (couche `http`) — acceptation,
+   sessions nghttp2, dispatch, validation JWT, application NACM, réponses. Tout
+   le flux synchrone vit ici lorsque le modèle à un thread est possible.
+ - **Thread sysrepo** : sysrepo le démarre automatiquement lors d’une attache
+   operational change/get ou RPC, sans création explicite dans `main.c`. Les
+   modules `ietf-restconf-subscribed-notifications@2019-11-17` et
+   `ietf-restconf-monitoring@2017-01-26` sont des candidats. Les profils
+   RESTCONF retenus sont SSE RFC 8040, abonnements dynamiques/configurés
+   RFC 8639/8650 et YANG-Push RFC 8641 ; RFC 8640 est hors périmètre car aucun
+   endpoint NETCONF co-localisé n’est retenu.
 
- Communication thread 1 ↔ thread 2 : file bornée en mémoire (pas de socket, pas
- de fichier) — **taille 256, drop + compteur** (validé propriétaire, 2026-12-16)
- ; thread 1 ne bloque jamais sur thread 2 et réciproquement. Tout ajout de
- thread nécessite une décision explicite du propriétaire du projet — ne pas en
- introduire par confort.
+Communication prévue entre le thread principal et le thread sysrepo : file
+bornée en mémoire (pas de socket, pas de fichier) — **taille 256, drop +
+compteur** (choix propriétaire 2026-12-16). L’API client sysrepo étant
+synchrone, une souscription peut bloquer sur la récupération des informations
+YANG RESTCONF ; il faut éviter ce chemin lorsque oper push suffit et vérifier
+le nombre réel de threads. Ne pas déduire l’inactivité du worker de l’absence
+d’un `pthread` dans `main.c`.
 
 ### ci-github — CI GitHub
 **Status:** done

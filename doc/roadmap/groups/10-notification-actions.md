@@ -1,0 +1,47 @@
+# notification-actions — Tâches simples de notifications
+
+**Status:** active
+**Created:** 2026-12-18
+**Archived:** —
+
+Décomposition simple du point parent `notification-profile`. Chaque tâche est
+indépendante et ne demande aucune modification de code ou de test dans la passe
+courante. Les blocages d’implémentation restent visibles.
+
+## Items
+
+### notification-sse — Streams SSE RFC 8040
+**Status:** blocked
+**Complexity:** simple
+**Export:** non
+
+Inventorier le stream NETCONF et les streams additionnels, le leaf `location`,
+les URI, les filtres, le replay, `Accept-Encoding`, `retry`, `event`, `id` et
+`Last-Event-ID`. Documenter les cas d’activation et les erreurs sans présumer
+l’implémentation.
+
+Références : RFC 8040 §§6.1–6.4 et §3.8 ; RFC 5277 §4.
+
+### notification-subscriptions — Abonnements RFC 8639/8650
+**Status:** blocked
+**Complexity:** simple
+**Export:** non
+
+Documenter séparément les abonnements dynamiques et configurés : establish,
+modify, delete, kill, URI d’activation, GET/SSE, cycle de vie, feature
+`configured`, receivers et erreurs. Relire les errata RFC 8650 EID 6367/6379 et
+ne pas mélanger les opérations dynamiques et configurées sur une même
+subscription.
+
+Références : RFC 8639 §§1.3, 2.1–2.9 et §7 ; RFC 8650 §§3–3.4 et §9.
+
+### notification-yang-push — YANG-Push RFC 8641
+**Status:** blocked
+**Complexity:** simple
+**Export:** non
+
+Inventorier le module `ietf-yang-push` sans présumer sa présence, puis documenter
+les modes périodique et on-change, anchor-time, dampening-period, change-type,
+filtres, replay, encodages, QoS/DSCP, receivers, NACM et cycles de vie.
+
+Références : RFC 8641 §§3–5 ; RFC 8650 §3 et §3.3 ; RFC 8341 §3.4.6.

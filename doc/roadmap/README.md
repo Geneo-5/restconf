@@ -62,7 +62,9 @@ en retour).
 
 1. **Découpage** : un groupe ne doit pas grossir indéfiniment — si un groupe
    dépasse ~10 points ou mélange des sujets, le scinder en deux (nouveaux slugs,
-   points déplacés, index mis à jour).
+   points déplacés, index mis à jour). Un point `complex` peut être conservé comme
+   synthèse parent, avec des enfants `simple` portant de nouveaux slugs ; les
+   parents et les enfants sont tous indexés.
 2. **Archivage** : quand tous les points d'un groupe sont `done` (ou
    explicitement `wontfix`), passer `Status: archived`, renseigner `Archived:`, déplacer le fichier dans
    `archive/` **sans le numéro**, mettre à jour l'index ci-dessous. Ne jamais
@@ -84,10 +86,15 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-optio
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
-| 00 | ci-stabilization | Stabiliser le CI | active | criterion-worker-reentry (done), bootstrap-python3-venv (done) |
+| 00 | ci-stabilization | Stabiliser le CI | active | criterion-worker-reentry (done), bootstrap-python3-venv (in_progress) |
 | 01 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (in_progress), filtered-reads (in_progress), filtered-notifications |
-| 02 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (done), media-types-encoding (in_progress), plain-patch (in_progress), methods-routing (in_progress), content-param (done), depth-param (done), fields-param, insert-point, location-header (done), put-creation-status (done), xml-multi-instance, leaf-default-get, operations-listing, entity-tag-datastore (done), too-big-413 (done), status-caching (done), structured-errors (done), read-query-params (done), capabilities (done), monitoring, notifications |
-| 03 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle (in_progress), datastores-8527 (in_progress), with-defaults-operational (done), with-origin (done), libyang-context (done), errors-atomicity |
-| 04 | abstractions-ci | Abstractions & CI | active | couches (in_progress), headers-refcounted, drop-body-pre-auth, config-libconfig, doxygen, thread-model, ci-github (done), ebios-review |
+| 02 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (in_progress), media-types-encoding (in_progress), plain-patch (in_progress), methods-routing (in_progress), content-param (done), depth-param (done), fields-param, insert-point, location-header (in_progress), put-creation-status (in_progress), xml-multi-instance, leaf-default-get, operations-listing, entity-tag-datastore (in_progress), too-big-413 (done), status-caching (in_progress), structured-errors (in_progress), read-query-params (in_progress), capabilities (in_progress), monitoring, notifications |
+| 03 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle (in_progress), datastores-8527 (in_progress), with-defaults-operational (in_progress), with-origin (in_progress), libyang-context (done), errors-atomicity |
+| 04 | abstractions-ci | Abstractions & CI | active | couches (in_progress), headers-refcounted, drop-body-pre-auth, config-libconfig, doxygen, thread-model (in_progress), ci-github (done), ebios-review |
 | 05 | tests | Stratégie de tests | active | unit-tests (in_progress), integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
 | 06 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |
+| 07 | rfc8040-audit | Audit de cohérence RFC 8040 | active | transport-profile (in_progress), operation-uri, query-matrix, method-response-contract, conditional-metadata, error-contract, monitoring-capabilities, notification-profile (blocked), uri-xpath, doc-state |
+| 08 | rfc-profiles-audit | Audit NMDA, NACM et profils associés | active | datastore-profile (in_progress), with-origin-defaults (in_progress), yang-library-nmda, nacm-enforcement (in_progress), jwt-rfc9068 (blocked), immutability-profile (blocked), bearer-methods (in_progress), yang-push-profile (blocked), netconf-binding-scope (done), yang-references (done) |
+| 09 | rfc8040-completeness | Ressources YANG, métadonnées et coexistence RFC 8040 | active | schema-resource, yang-library-rfc8040, metadata-encoding, netconf-coexistence (done) |
+| 10 | notification-actions | Tâches simples de notifications | active | notification-sse (blocked), notification-subscriptions (blocked), notification-yang-push (blocked) |
+| 11 | profile-actions | Tâches simples NMDA, NACM, JWT et Bearer | active | nacm-read-write (in_progress), nacm-globals-recovery (in_progress), jwt-rfc9068-inventory (blocked), jwt-keyring-issuer (blocked), immutability-backend-control (blocked), immutability-rfc-checklist (blocked), bearer-401-challenge (in_progress), bearer-refresh-auth (in_progress) |

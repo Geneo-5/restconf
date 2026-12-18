@@ -50,7 +50,7 @@ localement
 ( 50/50 ). Le glob `test/*.c` retire automatiquement la source.
 
 ### bootstrap-python3-venv — Job tests sans python3-venv
-**Status:** done
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
@@ -66,8 +66,9 @@ job `tests` vert à cache froid.
 `python3` est absent, le venv lizard est sauté avec un avertissement ( le job
 `tests` n'exécute pas complexity ) ; si `python3` existe mais que la création
 du venv échoue, l'échec reste bruyant. Branche vérifiée dans un conteneur nu
-`ubuntu:24.04` ( pas de python3 → avertissement ). Acceptation cache froid =
-confirmation CI par le propriétaire.
+`ubuntu:24.04` ( pas de python3 → avertissement ). **Reste :** confirmation CI
+à cache froid par le propriétaire ; le point reste donc `in_progress` et le
+groupe reste actif.
 
 **Q&A**
 
