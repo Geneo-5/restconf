@@ -13,7 +13,7 @@ points ne sont pas `done`.
 ## Items
 
 ### criterion-worker-reentry — Re-entrée du worker criterion (job tests)
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -37,6 +37,17 @@ maison ; (b) vérifier quel artefact pkg-config sélectionne sur Ubuntu ;
 les workers. **Ne pas supprimer `test/main.c` sans vérifier que le lien passe**
 ( le `.so` ne fournit pas de main ). Critère : build + `ctest` verts dans le
 conteneur ubuntu ET localement.
+
+**Résolu (2026-12-17)** : cause trouvée — le main stock de criterion délègue
+tout à `criterion_handle_args(argc, argv, true)` ( qui spawn les workers via
+boxfort et retourne le code de sortie ) et n'appelle **jamais**
+`criterion_run_all_tests` lui-même. Notre `test/main.c` appelait handle_args
+ET run_all_tests → double entrée → abort « Re-entering criterion from a test
+worker » dans le worker. Correction : suppression de `test/main.c` — le lien
+utilise le main stock exporté par `libcriterion.so` ( présent aussi sur Kali ).
+Vérifié dans le conteneur ubuntu:24.04 jetable ( 100% tests passés ) ET
+localement
+( 50/50 ). Le glob `test/*.c` retire automatiquement la source.
 
 ### bootstrap-python3-venv — Job tests sans python3-venv
 **Status:** todo
