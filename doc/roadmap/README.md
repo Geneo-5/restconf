@@ -84,9 +84,10 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-optio
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
-| 00 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (in_progress), filtered-reads (in_progress), filtered-notifications |
-| 01 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (done), media-types-encoding (in_progress), plain-patch (in_progress), methods-routing (in_progress), content-param (done), depth-param (done), fields-param, insert-point, location-header (done), put-creation-status (done), xml-multi-instance, leaf-default-get, operations-listing, entity-tag-datastore (done), too-big-413 (done), status-caching (done), structured-errors (done), read-query-params (done), capabilities (done), monitoring, notifications |
-| 02 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle (in_progress), datastores-8527 (in_progress), with-defaults-operational (done), with-origin (done), libyang-context (done), errors-atomicity |
-| 03 | abstractions-ci | Abstractions & CI | active | couches (in_progress), headers-refcounted, drop-body-pre-auth, config-libconfig, doxygen, thread-model, ci-github (done), ebios-review |
-| 04 | tests | Stratégie de tests | active | unit-tests (in_progress), integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
-| 05 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |
+| 00 | ci-stabilization | Stabiliser le CI | active | criterion-worker-reentry (in_progress), bootstrap-python3-venv (todo) |
+| 01 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (in_progress), filtered-reads (in_progress), filtered-notifications |
+| 02 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (done), media-types-encoding (in_progress), plain-patch (in_progress), methods-routing (in_progress), content-param (done), depth-param (done), fields-param, insert-point, location-header (done), put-creation-status (done), xml-multi-instance, leaf-default-get, operations-listing, entity-tag-datastore (done), too-big-413 (done), status-caching (done), structured-errors (done), read-query-params (done), capabilities (done), monitoring, notifications |
+| 03 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle (in_progress), datastores-8527 (in_progress), with-defaults-operational (done), with-origin (done), libyang-context (done), errors-atomicity |
+| 04 | abstractions-ci | Abstractions & CI | active | couches (in_progress), headers-refcounted, drop-body-pre-auth, config-libconfig, doxygen, thread-model, ci-github (done), ebios-review |
+| 05 | tests | Stratégie de tests | active | unit-tests (in_progress), integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
+| 06 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |

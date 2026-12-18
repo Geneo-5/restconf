@@ -25,7 +25,7 @@ câblés (2026-12-17)** : flux édition — session RUNNING démarrée par requ�
 `sr_edit_batch` ou `sr_delete_item` ; puis `sr_apply_changes` ; **toujours**
 `sr_discard_changes` ; flux RPC — session OPERATIONAL démarrée ; `sr_rpc_send_tree`. Sonde
 verte. **Reste** : atomicité candidate ( scope = running au départ — consigné )
-; errors-atomicity ( corps structurés câblés — groupe 01 structured-errors ).
+; errors-atomicity ( corps structurés câblés — point structured-errors ).
 
 ### datastores-8527 — Datastores RFC 8527
 **Status:** in_progress
