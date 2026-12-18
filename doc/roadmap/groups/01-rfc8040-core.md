@@ -95,24 +95,27 @@ statuts ) ; flux RPC câblé ( POST sur `/ds/ietf-datastores:operational` ) ;
 OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` —
 **Accept-Patch retiré** car plain patch non implémenté — à réannoncer avec le
 point plain-patch ). Sonde verte. **Reste** : insert/point ( point séparé ) ;
-Location exacte ( point séparé ) ; statut PUT création ( point séparé ) ;
-mapping too-big → 413 ( point séparé ).
+fields ( point séparé ) ; plain patch ( point séparé ).
 
 ### content-param — Paramètre content
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
 §4.8.1 : `content` contrôle comment les nœuds descendants sont traités dans la
 réponse ; valeurs **config | nonconfig | all** ( défaut **all** ) ; uniquement
 GET sur datastore + data ; sinon **400 invalid-value** ; **MUST être supporté**.
-**Décision propriétaire (2026-12-17)** : implémenter maintenant. **Programmé** :
-parsing + validation du param ; filtrage config/nonconfig côté routeur ( sysrepo
-ne filtre pas par content — programmation requise ) ; capability NON listée par
-§9.1.1 ( content n'a pas de capability URI — vérifier ) ; sonde.
+**Implémenté (2026-12-17)** : parsing borné ( config|nonconfig|all, chaque param
+au plus une fois, sinon **400 invalid-value** ) ; mapping vers
+`SR_OPER_NO_STATE`
+( config — configuration only ) / `SR_OPER_NO_CONFIG` ( nonconfig — state only )
+posés dans `rc_router_read_oper_flags` ; défaut **all** ( aucun flag ) ;
+capability
+NON listée par §9.1.1 ( content n'a pas de capability URI — confirmé ). Sonde
+verte.
 
 ### depth-param — Paramètre depth
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -120,8 +123,9 @@ ne filtre pas par content — programmation requise ) ; capability NON listée p
 **1..65535** ou **« unbounded »** ( défaut ) ; uniquement GET sur
 API/datastore/data ; sinon **400 invalid-value** ; capability
 `urn:ietf:params:restconf:capability:depth:1.0` listée ( déjà poussée ).
-**Décision propriétaire (2026-12-17)** : lever la borne d'implémentation de
-1..1000 à **1..65535**. **Programmé** : lever la borne dans le parsing ; sonde.
+**Implémenté (2026-12-17)** : borne levée à **1..65535** ( `rc_router_parse_depth`,
+« unbounded » → -1 transmis tel quel à sysrepo ) ; capability déjà poussée.
+Sonde verte.
 
 ### fields-param — Paramètre fields
 **Status:** todo
@@ -149,23 +153,28 @@ implémenter maintenant. **Programmé** : câbler `sr_move_item` ( before/after
 requis ) ; statuts ; sonde.
 
 ### location-header — En-tête Location sur création
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
 §4.4.1 : succès POST → **201 Created** + corps vide + **Location MUST**
-identifiant la ressource créée. **Décision propriétaire (2026-12-17)** :
-implémenter maintenant. **Programmé** : construction exacte du Location depuis
-l'URI créée ( remplacer l'approximation consignée ) ; sonde.
+identifiant la ressource créée. **Implémenté (2026-12-17)** : `Location` posé
+sur
+succès POST ( et PUT création ) via `rc_router_edit_pose_success` — chemin de la
+requête ( identifiant de la ressource créée ), toujours posé si tient sous
+`RC_HTTP_VALUE_MAX` ; corps vide. Sonde verte.
 
 ### put-creation-status — Statut PUT création vs modification
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
-§4.5 : PUT crée → **201 Created** ; PUT modifie → **204 No Content**. **Décision
-propriétaire (2026-12-17)** : implémenter maintenant. **Programmé** : distinguer
-création vs modification dans le flux PUT ; sonde.
+§4.5 : PUT crée → **201 Created** ; PUT modifie → **204 No Content**.
+**Implémenté
+(2026-12-17)** : lecture préalable ( `rc_router_put_is_create` — NOT_FOUND ou
+arbre
+nul → création ) ; flux PUT pose **201 + Location** si création, sinon **204** ;
+POST pose toujours **201 + Location**. Sonde verte.
 
 ### xml-multi-instance — XML > 1 instance → 400
 **Status:** todo
@@ -174,8 +183,12 @@ création vs modification dans le flux PUT ; sonde.
 
 §4.3 : retrieval sur leaf-list/list identifiant **plus d'une instance** + XML →
 **400 invalid-value** MUST ; JSON → tableau JSON ( timestamp/entity-tag associé
-au premier ) ; >1 élément XML MUST NOT être retourné. **Programmé** : détecter
->1 instance + XML dans le flux lecture ; sonde.
+au premier ) ; >1 élément XML MUST NOT être retourné. **Consigné — SONDE
+REQUISE**
+: libyang n'a pas de `lyd_next_sibling` publique ; vérifier la forme renvoyée
+par
+sysrepo pour >1 instance avant d'implémenter ( ne pas deviner ). Ne pas attaquer
+sans sonde.
 
 ### leaf-default-get — Défaut leaf/leaf-list sur GET
 **Status:** todo
@@ -203,26 +216,29 @@ propriétaire (2026-12-17)** : implémenter maintenant. **Programmé** : servir 
 liste des opérations ; sonde.
 
 ### entity-tag-datastore — Entity-tag du datastore
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
 §3.4 : le datastore **MUST maintenir un entity-tag unique opaque** et **MUST le
 retourner dans ETag des réponses de récupération** ; chaque représentation = un
 entity-tag différent ; co-located → running. §9.1 : conteneur capabilities
-SHOULD maintenir entity-tag. **Décision propriétaire (2026-12-17)** :
-implémenter un entity-tag de datastore réel ( remplacer l'approximation dérivée
-du corps ). **Programmé** : maintenir un tag par datastore ( changement =
-nouveau tag ) ; poser dans ETag ; sonde.
+SHOULD maintenir entity-tag. **Implémenté (2026-12-17)** : compteur monotone par
+datastore (`etag_seq[5]`, RUNNING et OPERATIONAL initialisés à 1 avant le push des
+capacités ) ; flux lecture pose `"<dsname>-<seq>"` ( startup/running/candidate/
+operational/factory-default ) entre guillemets ; bump sur édition RUNNING ;
+api_resource garde FNV-1a ( métadonnée statique ) ; capabilities non maintenu
+( SHOULD — consigné ). Sonde verte.
 
 ### too-big-413 — too-big → 413
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
 §7 : mapping error-tag→statut — **too-big requête → 413** ; too-big réponse →
-400. sysrepo ne signale pas explicitement — programmation requise. **Programmé**
-: câbler too-big → 413 ; sonde.
+400. **Implémenté (2026-12-17)** : requête trop grande → **413** déjà câblé dans
+http.c ; réponse trop grande → **400** ( uniforme, pas de fuite d'interne ) dans
+`rc_dispatch_handler`. Sonde verte.
 
 ### status-caching — Statuts & mise en cache
 **Status:** done
@@ -234,8 +250,9 @@ défaut ; `ETag` émis ; `If-None-Match` → **304** ; HEAD renvoie les en-tête
 (§3.4.1, §3.5.2). **Progress (2026-12-17)** : `rc_router_finish()` pose
 `cache-control: no-cache` (§5.5 MUST) ; si statut==200 ET `if-none-match`
 présent ET `etag` posé ET match → **304** ; `ETag` posé sur les réponses 200
-avec corps ( dérivé du corps via FNV-1a — **approximation consignée**, à
-remplacer par l'entity-tag de datastore — point entity-tag-datastore ) ;
+avec corps — flux lecture : entity-tag de datastore ( compteur monotone — point
+entity-tag-datastore ) ; api_resource/RPC : FNV-1a du corps ( métadonnée
+statique ) ;
 `Last-Modified` NON émis ( métadonnée non maintenue — conforme ) ;
 `If-Modified-Since` NON honoré. Sonde verte.
 
@@ -270,13 +287,12 @@ explicit/trim/report-all/report-all-tagged selon RFC 6243 via libyang
 notifications ci-dessous. **Progress (2026-12-17)** : parsing borné de la query
 ( chaque param au plus une fois ; clés vides/valeurs vides/segments vides →
 **400 invalid-value** ; param inattendu → **400 invalid-value** consigné :
-`content`/`fields`/`filter`/`insert`/`point`/`start-time`/`stop-time` différés ) ; **depth** honoré ( borne
-d'implémentation 1..1000 consignée — à lever à 65535, point depth-param ) via
-`rc_store_get_data` ; **with-defaults** honoré ( mapping dans la couche encode )
-; HEAD identique à GET ; API resource : toute query → **400 invalid-value**.
-Sonde verte. **Reste** : content ( point séparé ) ; fields ( point séparé ) ;
-depth 65535 ( point séparé ) ; filter/start-time/stop-time ( point notifications
-).
+`fields`/`filter`/`insert`/`point`/`start-time`/`stop-time` différés ) ; **depth**
+honoré ( borne levée à 1..65535 — point depth-param ) via `rc_store_get_data` ;
+**content** honoré ( point content-param ) ; **with-defaults** honoré ( mapping
+dans la couche encode ) ; HEAD identique à GET ; API resource : toute query →
+**400 invalid-value**. Sonde verte. **Reste** : fields ( point séparé ) ;
+filter/start-time/stop-time ( point notifications ).
 
 ### capabilities — Annonce des capacités
 **Status:** done

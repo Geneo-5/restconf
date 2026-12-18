@@ -59,6 +59,8 @@ struct rc_router {
 	rc_store_t *store;
 	rc_store_session_t *nacm_session; /* global RUNNING — NACM init only */
 	rc_nacm_sub_t *nacm_sub;        /* opaque, never dereferenced */
+	uint64_t etag_seq[5];           /* entity-tag compteur par datastore
+	                                   (§3.4) */
 };
 
 /* Push the implemented capabilities into operational at startup (owner
@@ -137,6 +139,8 @@ rc_router_new(const char *root)
 		free(r);
 		return NULL;
 	}
+	r->etag_seq[RC_DS_RUNNING] = 1;
+	r->etag_seq[RC_DS_OPERATIONAL] = 1;
 	rc_router_push_capabilities(r);
 	return r;
 }
@@ -663,7 +667,8 @@ rc_router_fnv1a(const unsigned char *data, size_t len)
 	return h;
 }
 
-/* Pose an ETag derived from the body (quoted-string, RFC 7232). */
+/* Pose an ETag derived from the body (quoted-string, RFC 7232) — static
+   metadata only (api_resource), not a datastore. */
 static void
 rc_router_pose_etag(rc_http_response_t *resp, const unsigned char *body,
 	size_t len)
@@ -672,6 +677,38 @@ rc_router_pose_etag(rc_http_response_t *resp, const unsigned char *body,
 
 	snprintf(etag, sizeof(etag), "\"%016llx\"",
 		( unsigned long long )rc_router_fnv1a(body, len));
+	( void )rc_router_add_header(resp, "etag", etag);
+}
+
+/* §3.4 — entity-tag réel du datastore : compteur monotone pose en ETag
+   (quoted-string, RFC 7232) ; tout changement du datastore en produit un
+   nouveau. Chaque représentation porte le tag courant du datastore. */
+static const char *
+rc_router_ds_name(rc_store_ds_t ds)
+{
+	switch (ds) {
+	case RC_DS_STARTUP:
+		return "startup";
+	case RC_DS_RUNNING:
+		return "running";
+	case RC_DS_CANDIDATE:
+		return "candidate";
+	case RC_DS_OPERATIONAL:
+		return "operational";
+	case RC_DS_FACTORY_DEFAULT:
+		return "factory-default";
+	}
+	return "datastore";
+}
+
+static void
+rc_router_pose_etag_ds(rc_http_response_t *resp, rc_store_ds_t ds,
+	uint64_t seq)
+{
+	char etag[64];
+
+	snprintf(etag, sizeof(etag), "\"%s-%llu\"",
+		rc_router_ds_name(ds), ( unsigned long long )seq);
 	( void )rc_router_add_header(resp, "etag", etag);
 }
 
@@ -875,7 +912,8 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 	rc_store_session_t *session,
 	const char *yang_path, rc_encode_format_t fmt, int is_head, int depth,
 	unsigned int wd_flags,
-	uint32_t oper_flags, rc_http_response_t *resp)
+	uint32_t oper_flags, rc_store_ds_t ds, uint64_t etag_seq,
+	rc_http_response_t *resp)
 {
 	const void *ctx;
 	rc_store_data_t *data = NULL;
@@ -913,7 +951,7 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 	resp->status = 200;
 	( void )rc_router_add_header(resp, "content-type",
 		rc_encode_media_type(fmt));
-	rc_router_pose_etag(resp, ( const unsigned char * )out, out_len);
+	rc_router_pose_etag_ds(resp, ds, etag_seq);
 	if (is_head) {
 		char cl[24];
 
@@ -1046,7 +1084,7 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 	}
 	rc_router_flux_read(r, req, session, yang_path, fmt, is_head,
 		ropts.depth, wd_flags,
-		rc_router_read_oper_flags(&ropts), resp);
+		rc_router_read_oper_flags(&ropts), ds, r->etag_seq[ds], resp);
 	rc_router_flux_end(&id, session);
 }
 
@@ -1140,6 +1178,48 @@ rc_router_edit_apply(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
+/* §4.4.1/§4.5 — pose statut + Location sur succès d'édition ; bump du tag
+   du datastore (§3.4 — changement → nouveau tag). */
+static void
+rc_router_edit_pose_success(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, const char *raw_path, int put_create)
+{
+	r->etag_seq[RC_DS_RUNNING]++;
+	if (strcmp(req->method, "POST") == 0) {
+		resp->status = 201;
+		/* §4.4.1 — Location MUST identifiant la ressource créée ; le
+		    path de
+		   la requête EST l'identifiant (borne header respectée — pas de
+		   troncature silencieuse d'une URL) */
+		if (strlen(raw_path) < RC_HTTP_VALUE_MAX) {
+			( void )rc_router_add_header(resp, "location",
+				raw_path);
+		}
+	} else if ((strcmp(req->method, "PUT") == 0) && put_create) {
+		resp->status = 201; /* §4.5 — création */
+	} else {
+		resp->status = 204; /* modification / PATCH / DELETE */
+	}
+}
+
+/* §4.5 — lecture préalable : NOT_FOUND (ou arbre vide) → création. Toute
+   autre erreur → modification (laisser apply décider — pas de devinette). */
+static int
+rc_router_put_is_create(rc_store_session_t *session, const char *yang_path)
+{
+	rc_store_data_t *data = NULL;
+	int ret;
+
+	ret = rc_store_get_data(session, yang_path, 0, RC_OPER_DEFAULT, &data);
+	if ((ret == 5) || ((ret == 0) && !data)) {  /* SR_ERR_NOT_FOUND */
+		return 1;
+	}
+	if (data) {
+		rc_store_data_free(data);
+	}
+	return 0;
+}
+
 /* POST/PUT/PATCH/DELETE flux — édition sur le datastore donné (running au
  * départ ; voir dispatch). Fills resp and returns nothing. */
 static void
@@ -1155,6 +1235,7 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 	const char *defop;
 	int prep;
 	int ret;
+	int put_create = 0;
 
 	memset(&id, 0, sizeof(id));
 	if (rc_router_flux_begin(r, req, ds, &id, &session, resp) != 0) {
@@ -1174,6 +1255,11 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 		}
 		defop = (strcmp(req->method, "PUT") == 0) ? "replace" : "merge";
 	}
+	/* §4.5 — PUT distingue création (201) de modification (204) : lecture
+	   préalable avant application. Échec autre → laisser apply décider. */
+	if ((!is_delete) && (strcmp(req->method, "PUT") == 0)) {
+		put_create = rc_router_put_is_create(session, yang_path);
+	}
 	ret = rc_router_edit_apply(r, req, resp, session, yang_path, tree,
 		    defop, is_delete);
 	if (tree) {
@@ -1183,19 +1269,7 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_flux_end(&id, session);
 		return;
 	}
-	if (strcmp(req->method, "POST") == 0) {
-		resp->status = 201;
-		/* approximation consignée — pose seulement si tient dans le
-		    header ;
-		 * pas de troncature silencieuse d'une URL */
-		if (strlen(raw_path) < RC_HTTP_VALUE_MAX) {
-			( void )rc_router_add_header(resp, "location",
-				raw_path);
-		}
-	} else {
-		resp->status = 204; /* PUT création non distinguée — consigné ;
-		                       PATCH pas de corps ; DELETE */
-	}
+	rc_router_edit_pose_success(r, req, resp, raw_path, put_create);
 	rc_router_flux_end(&id, session);
 }
 

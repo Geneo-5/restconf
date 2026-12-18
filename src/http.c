@@ -647,8 +647,10 @@ rc_dispatch_handler(rc_conn_t *c, rc_stream_t *s, const rc_http_request_t *req)
 		return;
 	}
 	if (resp.body && (resp.body_len > c->max_body)) {
+		/* §7 — too-big réponse → 400 (uniforme ; pas de fuite
+		   d'interne) */
 		free(resp.body);
-		rc_send_uniforme(c, s, 500);
+		rc_send_uniforme(c, s, 400);
 		return;
 	}
 
