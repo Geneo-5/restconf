@@ -13,6 +13,8 @@
 #ifndef RESTCONF_STORE_H
 #define RESTCONF_STORE_H
 
+#include <stdint.h>
+
 /* sysrepo datastores, mirrored as an independent enum (never leak
    sr_datastore_t). */
 typedef enum {
