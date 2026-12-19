@@ -87,7 +87,7 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-optio
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
-| 00 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (done), filtered-reads (in_progress), filtered-notifications |
+| 00 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (done), filtered-reads (done), filtered-notifications |
 | 01 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (in_progress), media-types-encoding (in_progress), plain-patch (in_progress), methods-routing (in_progress), content-param (done), depth-param (done), fields-param, insert-point, location-header (in_progress), put-creation-status (in_progress), xml-multi-instance, leaf-default-get, operations-listing, entity-tag-datastore (in_progress), too-big-413 (done), status-caching (in_progress), structured-errors (in_progress), read-query-params (in_progress), capabilities (in_progress), monitoring, notifications |
 | 02 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle (in_progress), datastores-8527 (in_progress), with-defaults-operational (in_progress), with-origin (in_progress), libyang-context (done), errors-atomicity |
 | 03 | abstractions-ci | Abstractions & CI | active | couches (in_progress), headers-refcounted, drop-body-pre-auth, config-libconfig, doxygen, thread-model (in_progress), ci-github (done), ebios-review |
