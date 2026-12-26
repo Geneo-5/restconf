@@ -90,4 +90,33 @@ int rc_encode_capabilities(const void *ctx, const char * const *uris,
 int rc_encode_api_resource(const void *ctx, const char *revision,
 	rc_encode_format_t fmt, char **out);
 
+/* Build the conceptual API resource tree (RFC 8040 §3.3) without printing —
+ * the split half of rc_encode_api_resource so callers can prune before
+ * printing. ctx is an opaque libyang context. If revision is NULL, the
+ * implemented ietf-yang-library revision is fetched from ctx. On success fills
+ * *tree_out with a NEW tree — caller frees with rc_encode_tree_free().
+ * Returns 0 on success, -1 on failure (*tree_out = NULL). */
+int rc_encode_api_resource_tree(const void *ctx, const char *revision,
+	void **tree_out);
+
+/* Print a tree for the conceptual API resource: keeps empty containers
+ * visible (LYD_PRINT_EMPTY_CONT). tree is NOT modified. Returns a malloc'd
+ * string — caller frees. Returns 0 on success, -1 on failure (*out = NULL). */
+int rc_encode_print_api(const void *tree, rc_encode_format_t fmt, char **out);
+
+/* §4.8.3 — validate a fields expression WITHOUT pruning: grammar + ABNF +
+ * XML rule. expr is the raw query value (no percent-decoding — identifiers
+ * are validated as-is). Returns 0 on success, -1 on any grammar/validation
+ * failure. */
+int rc_encode_fields_validate(const char *expr);
+
+/* §4.8.3 — parse + apply a fields expression to an opaque libyang tree.
+ * expr is the raw query value (no percent-decoding — identifiers are
+ * ABNF-validated as-is). The source tree is NOT modified. On success fills
+ * *pruned_out with a NEW tree — caller frees with rc_encode_tree_free().
+ * Returns 0 on success, -1 on grammar/validation failure (router → 400
+ * invalid-value), -2 on tree failure (router → 500). */
+int rc_encode_prune_fields(const void *tree, const char *expr,
+	void **pruned_out);
+
 #endif

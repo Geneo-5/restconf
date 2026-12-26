@@ -170,16 +170,22 @@ API/datastore/data selon §4.8.2 et §4.2 ; sinon **400 invalid-value** ; capabi
 Sonde verte.
 
 ### fields-param — Paramètre fields
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
 §4.8.3 : `fields` identifie les nœuds à récupérer ; grammaire
 `path "(" fields-expr ")" / path ";" fields-expr / path` ;
 `path = api-identifier [ "/" path ]` ; GET/HEAD sur API/datastore/data selon
-§4.8.3 et §4.2 ; sinon **400 invalid-value** ; capability `urn:ietf:params:restconf:capability:fields:1.0`. **Programmé** : grammaire maison
-risquée ( sysrepo ne filtre pas ) — programmation requise ; capability à pousser
-si implémenté.
+§4.8.3 et §4.2 ; sinon **400 invalid-value** ; capability `urn:ietf:params:restconf:capability:fields:1.0`.
+**Implémenté (2026-12-18)** : parser maison ( descente récursive, bornes
+512/16/32/64 ) dans `src/encode.c` — `rc_encode_fields_validate` ( validation
+seule ) et `rc_encode_prune_fields` ( élagage par sibling du corps sysrepo :
+shell dup du nœud haut-niveau + copie récursive ou chemins sélectionnés ;
+clés de liste exclues des chemins car déjà dans le shell ; correspondance par
+module de définition + nom ). Câblé dans le routeur ( flux_read + api_resource ) ;
+capability poussée. Sonde verte ( grammar + pruning, y compris DEUX instances
+de liste ) ; format/complexity/cppcheck/clang-tidy verts.
 
 ### insert-point — Paramètres insert & point
 **Status:** todo

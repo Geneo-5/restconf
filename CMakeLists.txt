@@ -199,7 +199,8 @@ if(RESTCONF_TESTS)
             RESTCONF_JWT_KEYRING_ROOT="${RESTCONF_JWT_KEYRING_ROOT}"
             RESTCONF_JWT_MAX_SIZE=${RESTCONF_JWT_MAX_SIZE}
             RESTCONF_JWT_KEYRING=0
-            RESTCONF_JWT_FILE_KEY_DIR="test-keys")
+            RESTCONF_JWT_FILE_KEY_DIR="test-keys"
+            RESTCONF_TEST_YANG_DIR="${LibYANG_YANG_MODULE_DIR}")
         restconf_apply_ansi(restconf-test)
         target_link_libraries(restconf-test PRIVATE
             Sysrepo::sysrepo

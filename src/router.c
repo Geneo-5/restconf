@@ -21,10 +21,11 @@
  * Everything else answers 404/405/501 uniforme.
  *
  * Read query parameters (§4.8): depth + with-defaults + content + with-origin
- * are honoured on GET/HEAD; every other parameter answers 400 invalid-value
- * (insert/point/fields différés — consigné ; start-time/stop-time relèvent des
- * notifications). Mutation flux answers 400 to ANY query (insert/point différés
- * — consigné ; pas de devinette maison).
+ * are honoured on GET/HEAD (plus fields on reads and the API resource);
+ * every other parameter answers 400 invalid-value (insert/point différés —
+ * consigné ; start-time/stop-time relèvent des notifications). Mutation flux
+ * answers 400 to ANY query (insert/point différés — consigné ; pas de devinette
+ * maison).
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -75,6 +76,7 @@ rc_router_push_capabilities(rc_router_t *r)
 		"urn:ietf:params:restconf:capability:with-defaults:1.0",
 		"urn:ietf:params:restconf:capability:with-operational-defaults:1.0",
 		"urn:ietf:params:restconf:capability:with-origin:1.0",
+		"urn:ietf:params:restconf:capability:fields:1.0",
 	};
 	const void *ctx;
 	void *tree = NULL;
@@ -225,12 +227,15 @@ rc_router_add_header(rc_http_response_t *resp, const char *name,
  * content : config|nonconfig|all (défaut all) — câblé via
  *   SR_OPER_NO_STATE/NO_CONFIG.
  * with-origin : flag booléen — câblé via SR_OPER_WITH_ORIGIN (RFC 8527 §3.2.2).
+ * fields : valeur brute §4.8.3 (grammaire validée par encode — 400 si
+ *   invalide).
  */
 typedef struct {
 	int depth;             /* -1 = illimité (défaut ou "unbounded") */
 	char wd_value[32];     /* vide si absent */
 	int content;           /* 0 = all, 1 = config, 2 = nonconfig */
 	int with_origin;       /* 0/1 */
+	char fields[512];      /* vide si absent — valeur brute §4.8.3 */
 } rc_router_read_opts_t;
 
 static int
@@ -317,9 +322,24 @@ rc_router_parse_with_origin_param(const char *rest, int *wo_seen, int *wo_out)
 	return 0;
 }
 
-/* Dispatch a key/value segment to its parser. seg is split in place at '='. */
 static int
-rc_router_parse_read_kv(char *key, char *val, int *depth_seen, int *wd_seen,
+rc_router_parse_fields_param(char *rest, int *fields_seen, char *fields,
+	size_t fields_cap)
+{
+	if (*fields_seen) {
+		return -1;      /* chaque param au plus une fois */
+	}
+	if (strlen(rest) >= fields_cap) {
+		return -1;
+	}
+	snprintf(fields, fields_cap, "%s", rest);
+	*fields_seen = 1;
+	return 0;
+}
+
+/* Integer-valued read params: depth / content / with-origin. */
+static int
+rc_router_parse_read_kv_int(char *key, char *val, int *depth_seen,
 	int *content_seen, int *wo_seen, rc_router_read_opts_t *opts)
 {
 	size_t klen = strlen(key);
@@ -327,10 +347,6 @@ rc_router_parse_read_kv(char *key, char *val, int *depth_seen, int *wd_seen,
 	if ((klen == 5) && (strcmp(key, "depth") == 0)) {
 		return rc_router_parse_depth_param(val, depth_seen,
 			    &opts->depth);
-	}
-	if ((klen == 13) && (strcmp(key, "with-defaults") == 0)) {
-		return rc_router_parse_wd_param(val, wd_seen, opts->wd_value,
-			    sizeof(opts->wd_value));
 	}
 	if ((klen == 7) && (strcmp(key, "content") == 0)) {
 		return rc_router_parse_content_param(val, content_seen,
@@ -340,15 +356,49 @@ rc_router_parse_read_kv(char *key, char *val, int *depth_seen, int *wd_seen,
 		return rc_router_parse_with_origin_param(val, wo_seen,
 			    &opts->with_origin);
 	}
-	return -1;      /* param inattendu —
-	                   fields/filter/insert/point/start-time/stop-time
-	                   différés */
+	return -1;
+}
+
+/* String-valued read params: with-defaults / fields. */
+static int
+rc_router_parse_read_kv_str(char *key, char *val, int *wd_seen,
+	int *fields_seen, rc_router_read_opts_t *opts)
+{
+	size_t klen = strlen(key);
+
+	if ((klen == 13) && (strcmp(key, "with-defaults") == 0)) {
+		return rc_router_parse_wd_param(val, wd_seen, opts->wd_value,
+			    sizeof(opts->wd_value));
+	}
+	if ((klen == 6) && (strcmp(key, "fields") == 0)) {
+		return rc_router_parse_fields_param(val, fields_seen,
+			    opts->fields,
+			    sizeof(opts->fields));
+	}
+	return -1;
+}
+
+/* Dispatch a key/value segment to its parser. seg is split in place at '='. */
+static int
+rc_router_parse_read_kv(char *key, char *val, int *depth_seen, int *wd_seen,
+	int *content_seen, int *wo_seen, int *fields_seen,
+	rc_router_read_opts_t *opts)
+{
+	int ret = rc_router_parse_read_kv_int(key, val, depth_seen,
+		    content_seen,
+		    wo_seen, opts);
+
+	if (ret != -1) {
+		return ret;
+	}
+	return rc_router_parse_read_kv_str(key, val, wd_seen, fields_seen,
+		    opts);
 }
 
 static int
 rc_router_parse_read_segment(char *seg, int *depth_seen, int *wd_seen,
 	int *content_seen,
-	int *wo_seen, rc_router_read_opts_t *opts)
+	int *wo_seen, int *fields_seen, rc_router_read_opts_t *opts)
 {
 	char *eq = strchr(seg, '=');
 
@@ -362,7 +412,7 @@ rc_router_parse_read_segment(char *seg, int *depth_seen, int *wd_seen,
 	}
 	*eq = '\0';
 	return rc_router_parse_read_kv(seg, eq + 1, depth_seen, wd_seen,
-		    content_seen, wo_seen, opts);
+		    content_seen, wo_seen, fields_seen, opts);
 }
 
 static int
@@ -371,7 +421,8 @@ rc_router_parse_read_query(const char *query, rc_router_read_opts_t *opts)
 	char buf[256];
 	size_t len;
 	char *save, *seg;
-	int depth_seen = 0, wd_seen = 0, content_seen = 0, wo_seen = 0;
+	int depth_seen = 0, wd_seen = 0, content_seen = 0, wo_seen = 0,
+	        fields_seen = 0;
 
 	memset(opts, 0, sizeof(*opts));
 	opts->depth = -1;
@@ -395,7 +446,7 @@ rc_router_parse_read_query(const char *query, rc_router_read_opts_t *opts)
 			*save++ = '\0';
 		}
 		if (rc_router_parse_read_segment(seg, &depth_seen, &wd_seen,
-			    &content_seen, &wo_seen, opts) != 0) {
+			    &content_seen, &wo_seen, &fields_seen, opts) != 0) {
 			return -1;
 		}
 		if (!save) {
@@ -879,48 +930,52 @@ rc_router_flux_end(rc_identity_t *id, rc_store_session_t *session)
 	rc_identity_free(id);
 }
 
-/* get_data → print → fill 200 (or 404/500). HEAD keeps headers, drops body. */
-static void
-rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
-	rc_store_session_t *session,
-	const char *yang_path, rc_encode_format_t fmt, int is_head, int depth,
-	unsigned int wd_flags,
-	uint32_t oper_flags, rc_store_ds_t ds, uint64_t etag_seq,
-	rc_http_response_t *resp)
+/* Appliquer fields (§4.8.3) à l’arbre lu : *print_tree reçoit soit l’arbre
+ * d’origine (pas de fields), soit un NOUVEAU arbre élagué (*pruned_out non
+ * NULL — le caller le libère). Retourne 0 succès, 1 grammaire (→ 400),
+ * 2 arbre (→ 500). */
+static int
+rc_router_apply_fields(const void *tree, const char *fields,
+	const void **print_tree, void **pruned_out)
 {
-	const void *ctx;
-	rc_store_data_t *data = NULL;
-	const void *tree;
-	char *out = NULL;
 	int ret;
-	size_t out_len;
 
-	ctx = rc_store_acquire_context(r->store);
-	if (!ctx) {
-		rc_router_error(r, req, resp, 500, NULL, is_head);
-		return;
+	*print_tree = tree;
+	*pruned_out = NULL;
+	if (!fields || (fields[0] == '\0')) {
+		return 0;
 	}
-	ret = rc_store_get_data(session, yang_path,
-		    (depth < 0) ? 0u : ( uint32_t )depth, oper_flags, &data);
-	if ((ret != 0) && (ret != 5)) {  /* 5 = SR_ERR_NOT_FOUND */
-		rc_store_release_context(r->store);
-		rc_router_error(r, req, resp, 500, NULL, is_head);
-		return;
+	ret = rc_encode_prune_fields(tree, fields, pruned_out);
+	if (ret == 0) {
+		*print_tree = *pruned_out;
+		return 0;
 	}
-	if ((ret == 5) || (!data)) {
-		rc_store_release_context(r->store);
-		rc_router_error(r, req, resp, 404, "unknown-element", is_head);
-		return;
+	return (ret == -1) ? 1 : 2;
+}
+
+/* Release data + context and pose an error. */
+static void
+rc_router_read_fail(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_data_t *data, void *pruned,
+	int is_head, int status, const char *err)
+{
+	if (pruned) {
+		rc_encode_tree_free(pruned);
 	}
-	tree = rc_store_data_tree(data);
-	if (!tree || (rc_encode_print(tree, fmt, wd_flags, &out) != 0)) {
+	if (data) {
 		rc_store_data_free(data);
-		rc_store_release_context(r->store);
-		rc_router_error(r, req, resp, 500, NULL, is_head);
-		return;
 	}
-	out_len = strlen(out);
+	rc_store_release_context(r->store);
+	rc_router_error(r, req, resp, status, err, is_head);
+}
 
+/* Fill the 200 response: status, content-type, etag, HEAD content-length /
+ * body. Frees *out either way. */
+static void
+rc_router_pose_read(rc_http_response_t *resp, char *out,
+	size_t out_len, int is_head, rc_encode_format_t fmt,
+	rc_store_ds_t ds, uint64_t etag_seq)
+{
 	resp->status = 200;
 	( void )rc_router_add_header(resp, "content-type",
 		rc_encode_media_type(fmt));
@@ -935,7 +990,91 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 		resp->body = ( unsigned char * )out;
 		resp->body_len = out_len;
 	}
+}
 
+/* Acquire ctx + fetch data. Fills *data_out. Returns 0 on success (ctx stays
+ * acquired — caller releases), 1 ctx fail, 2 get fail, 3 not found. */
+static int
+rc_router_read_fetch(rc_router_t *r, rc_store_session_t *session,
+	const char *yang_path, int depth, uint32_t oper_flags,
+	rc_store_data_t **data_out)
+{
+	const void *ctx;
+	int ret;
+
+	*data_out = NULL;
+	ctx = rc_store_acquire_context(r->store);
+	if (!ctx) {
+		return 1;
+	}
+	ret = rc_store_get_data(session, yang_path,
+		    (depth < 0) ? 0u : ( uint32_t )depth, oper_flags, data_out);
+	if ((ret != 0) && (ret != 5)) {  /* 5 = SR_ERR_NOT_FOUND */
+		rc_store_release_context(r->store);
+		return 2;
+	}
+	if ((ret == 5) || (!*data_out)) {
+		rc_store_release_context(r->store);
+		return 3;
+	}
+	return 0;
+}
+
+/* get_data → (fields) → print → fill 200 (or 404/500). HEAD keeps headers,
+ * drops body. */
+static void
+rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
+	rc_store_session_t *session,
+	const char *yang_path, rc_encode_format_t fmt, int is_head, int depth,
+	unsigned int wd_flags,
+	uint32_t oper_flags, rc_store_ds_t ds, uint64_t etag_seq,
+	const char *fields, rc_http_response_t *resp)
+{
+	rc_store_data_t *data = NULL;
+	const void *tree;
+	const void *print_tree;
+	void *pruned = NULL;
+	char *out = NULL;
+	int ret;
+	size_t out_len;
+
+	ret = rc_router_read_fetch(r, session, yang_path, depth, oper_flags,
+		    &data);
+	if ((ret == 1) || (ret == 2)) {
+		rc_router_error(r, req, resp, 500, NULL, is_head);
+		return;
+	}
+	if (ret == 3) {
+		rc_router_error(r, req, resp, 404, "unknown-element", is_head);
+		return;
+	}
+	tree = rc_store_data_tree(data);
+	if (!tree) {
+		rc_router_read_fail(r, req, resp, data, NULL, is_head, 500,
+			NULL);
+		return;
+	}
+	ret = rc_router_apply_fields(tree, fields, &print_tree, &pruned);
+	if (ret == 1) {
+		rc_router_read_fail(r, req, resp, data, pruned, is_head, 400,
+			"invalid-value");
+		return;
+	}
+	if (ret == 2) {
+		rc_router_read_fail(r, req, resp, data, pruned, is_head, 500,
+			NULL);
+		return;
+	}
+	if (rc_encode_print(print_tree, fmt, wd_flags, &out) != 0) {
+		rc_router_read_fail(r, req, resp, data, pruned, is_head, 500,
+			NULL);
+		return;
+	}
+	if (pruned) {
+		rc_encode_tree_free(pruned);
+	}
+	out_len = strlen(out);
+	rc_router_pose_read(resp, out, out_len, is_head, fmt, ds, etag_seq);
 	rc_store_data_free(data);
 	rc_store_release_context(r->store);
 }
@@ -1003,6 +1142,11 @@ rc_router_flux_validate_query(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
 		return -1;
 	}
+	if ((ropts->fields[0] != '\0') &&
+	        (rc_encode_fields_validate(ropts->fields) != 0)) {
+		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+		return -1;
+	}
 	return 0;
 }
 
@@ -1065,7 +1209,9 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 	}
 	rc_router_flux_read(r, req, session, xpath, fmt, is_head,
 		ropts.depth, wd_flags,
-		rc_router_read_oper_flags(&ropts), ds, r->etag_seq[ds], resp);
+		rc_router_read_oper_flags(&ropts), ds, r->etag_seq[ds],
+		ropts.fields,
+		resp);
 	rc_router_flux_end(&id, session);
 }
 
@@ -1484,32 +1630,110 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 		is_delete);
 }
 
+/* §4.8.3 — parse the API resource query: only a single `fields=<expr>`
+ * segment is accepted. Fills *fields (NUL-terminated, cap 512). Returns 0 on
+ * success, -1 otherwise (router → 400 invalid-value). */
+static int
+rc_router_api_parse_fields(const char *query, char *fields, size_t cap)
+{
+	const char *eq;
+	size_t klen;
+
+	if (!query || (query[0] == '\0')) {
+		fields[0] = '\0';
+		return 0;
+	}
+	if (strchr(query, '&')) {
+		return -1;
+	}
+	eq = strchr(query, '=');
+	if (!eq) {
+		return -1;
+	}
+	klen = ( size_t )(eq - query);
+	if ((klen != 6) || (memcmp(query, "fields", 6) != 0)) {
+		return -1;
+	}
+	if (strlen(eq + 1) >= cap) {
+		return -1;
+	}
+	snprintf(fields, cap, "%s", eq + 1);
+	return 0;
+}
+
+/* Acquire ctx, build the conceptual API tree, optionally prune it, print it.
+ * Fills *out (caller frees). Returns 0 success, 1 grammaire (→ 400), 2 build
+ * (→ 500). */
+static int
+rc_router_api_build(rc_router_t *r, const char *fields,
+	rc_encode_format_t fmt, char **out)
+{
+	const void *ctx;
+	void *tree = NULL;
+	void *pruned = NULL;
+	const void *print_tree;
+	int ret;
+
+	*out = NULL;
+	ctx = rc_store_acquire_context(r->store);
+	if (!ctx) {
+		return 2;
+	}
+	if (rc_encode_api_resource_tree(ctx, NULL, &tree) != 0) {
+		rc_store_release_context(r->store);
+		return 2;
+	}
+	rc_store_release_context(r->store);
+	print_tree = tree;
+	if (fields[0] != '\0') {
+		ret = rc_encode_prune_fields(tree, fields, &pruned);
+		if (ret == -1) {
+			rc_encode_tree_free(tree);
+			return 1;
+		}
+		if (ret != 0) {
+			rc_encode_tree_free(tree);
+			return 2;
+		}
+		print_tree = pruned;
+	}
+	if (rc_encode_print_api(print_tree, fmt, out) != 0) {
+		if (pruned) {
+			rc_encode_tree_free(pruned);
+		}
+		rc_encode_tree_free(tree);
+		return 2;
+	}
+	if (pruned) {
+		rc_encode_tree_free(pruned);
+	}
+	rc_encode_tree_free(tree);
+	return 0;
+}
+
 /* §3.3 — conceptual API resource: data + operations + yang-library-version.
- * Static metadata — answered before auth, like discovery. */
+ * Static metadata — answered before auth, like discovery. §4.8.3 allows the
+ * fields parameter on it; any other parameter → 400 invalid-value. */
 static void
 rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, int is_head)
 {
 	char path[RC_HTTP_PATH_MAX];
 	char query[256];
+	char fields[512];
 	rc_encode_format_t fmt;
-	const void *ctx;
 	char *out = NULL;
 	size_t out_len;
+	int ret;
 
 	rc_router_split_path(req->path, path, sizeof(path), query,
 		sizeof(query));
-	if (query[0] != '\0') {
-		rc_router_error(r, req, resp, 400, "invalid-value", is_head); /*
-		                                                                 API
-		                                                                 resource
-		                                                                 statique
-		                                                                 —
-		                                                                 paramètres
-		                                                                 non
-		                                                                 applicables
-		                                                                 (consigné)
-		                                                               */
+	if (rc_router_api_parse_fields(query, fields, sizeof(fields)) != 0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+		return;
+	}
+	if ((fields[0] != '\0') && (rc_encode_fields_validate(fields) != 0)) {
+		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
 		return;
 	}
 	if (rc_encode_select_output(rc_router_find_header(req, "accept"),
@@ -1517,17 +1741,15 @@ rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_error(r, req, resp, 406, "invalid-value", is_head);
 		return;
 	}
-	ctx = rc_store_acquire_context(r->store);
-	if (!ctx) {
+	ret = rc_router_api_build(r, fields, fmt, &out);
+	if (ret == 1) {
+		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+		return;
+	}
+	if (ret != 0) {
 		rc_router_error(r, req, resp, 500, NULL, is_head);
 		return;
 	}
-	if (rc_encode_api_resource(ctx, NULL, fmt, &out) != 0) {
-		rc_store_release_context(r->store);
-		rc_router_error(r, req, resp, 500, NULL, is_head);
-		return;
-	}
-	rc_store_release_context(r->store);
 	out_len = strlen(out);
 
 	resp->status = 200;
