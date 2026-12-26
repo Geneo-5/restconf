@@ -174,45 +174,6 @@ rc_router_find_header(const rc_http_request_t *req, const char *name)
 	return NULL;
 }
 
-static int
-rc_router_hex(int c)
-{
-	if ((c >= '0') && (c <= '9')) {
-		return c - '0';
-	}
-	if ((c >= 'A') && (c <= 'F')) {
-		return c - 'A' + 10;
-	}
-	if ((c >= 'a') && (c <= 'f')) {
-		return c - 'a' + 10;
-	}
-	return -1;
-}
-
-/* Bounded percent-decoding (%XX). Invalid sequences pass through. */
-static void
-rc_router_url_decode(char *dst, size_t cap, const char *src)
-{
-	size_t di = 0;
-
-	while ((*src != '\0') && (di + 1 < cap)) {
-		int hi;
-		int lo;
-
-		if ((*src == '%') && (src[1] != '\0') && (src[2] != '\0')) {
-			hi = rc_router_hex(( unsigned char )src[1]);
-			lo = rc_router_hex(( unsigned char )src[2]);
-			if ((hi >= 0) && (lo >= 0)) {
-				dst[di++] = ( char )((hi << 4) | lo);
-				src += 3;
-				continue;
-			}
-		}
-		dst[di++] = *src++;
-	}
-	dst[di] = '\0';
-}
-
 /* Split "/a/b?x=1" into path "/a/b" and query "x=1" (query may be empty). */
 static void
 rc_router_split_path(const char *raw, char *path, size_t path_cap, char *query,
@@ -516,7 +477,9 @@ rc_router_ds_match(const char **rem_io, rc_flux_t *flux)
 	return -1;
 }
 
-/* Copy the remainder into out with a leading '/' and percent-decode in place.
+/* Copy the remainder into out with a leading '/'. The path is kept RAW —
+ * decoding, ABNF validation and predicate construction belong to
+ * rc_store_uri_to_xpath (the router hands sysrepo an XPath, not a URI).
  * Empty remainder → "/". Returns 0 on success, -1 if it does not fit. */
 static int
 rc_router_ds_normalize(const char *rem, char *out, size_t cap)
@@ -529,7 +492,6 @@ rc_router_ds_normalize(const char *rem, char *out, size_t cap)
 		}
 		out[0] = '/';
 		out[1] = '\0';
-		rc_router_url_decode(out, cap, out);
 		return 0;
 	}
 	rem_len = strlen(rem);
@@ -545,7 +507,6 @@ rc_router_ds_normalize(const char *rem, char *out, size_t cap)
 		}
 		memcpy(out, rem, rem_len + 1);
 	}
-	rc_router_url_decode(out, cap, out);
 	return (out[0] == '/') ? 0 : -1;
 }
 
@@ -894,6 +855,18 @@ rc_router_flux_begin(rc_router_t *r, const rc_http_request_t *req,
 		rc_identity_free(id);
 		return -1;
 	}
+	/* Audit propagation: identity travels with every event this session
+	 * emits (notification subscribers read changed-by from chunk #2).
+	 * Fatal like NACM — losing the origin silently would be worse than
+	 * rejecting the request. */
+	ret = rc_store_session_set_orig(*sess_out, id->sub);
+	if (ret != 0) {
+		rc_router_error(r, req, resp, 500, NULL, 0);
+		rc_store_session_stop(*sess_out);
+		*sess_out = NULL;
+		rc_identity_free(id);
+		return -1;
+	}
 	return 0;
 }
 
@@ -1040,6 +1013,7 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 	char path[RC_HTTP_PATH_MAX];
 	char query[256];
 	char yang_path[RC_HTTP_PATH_MAX];
+	char xpath[2 * RC_HTTP_PATH_MAX];
 	rc_flux_t flux;
 	rc_store_ds_t ds;
 	rc_router_read_opts_t ropts;
@@ -1072,6 +1046,13 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 		    &wd_flags, is_head, resp) != 0) {
 		return;
 	}
+	/* URI → XPath : la conversion possède le décodage, la validation ABNF
+	 * et la construction des prédicats. Échec → 400 invalid-value. */
+	if (rc_store_uri_to_xpath(r->store, yang_path, xpath,
+		    sizeof(xpath)) != 0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+		return;
+	}
 	if (rc_router_flux_begin(r, req, ds, &id, &session, resp) != 0) {
 		return;
 	}
@@ -1082,7 +1063,7 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_flux_end(&id, session);
 		return;
 	}
-	rc_router_flux_read(r, req, session, yang_path, fmt, is_head,
+	rc_router_flux_read(r, req, session, xpath, fmt, is_head,
 		ropts.depth, wd_flags,
 		rc_router_read_oper_flags(&ropts), ds, r->etag_seq[ds], resp);
 	rc_router_flux_end(&id, session);
@@ -1449,6 +1430,7 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 	char path[RC_HTTP_PATH_MAX];
 	char query[256];
 	char yang_path[RC_HTTP_PATH_MAX];
+	char xpath[2 * RC_HTTP_PATH_MAX];
 	rc_flux_t flux;
 
 	rc_router_split_path(req->path, path, sizeof(path), query,
@@ -1490,7 +1472,15 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 		                                                           */
 		return;
 	}
-	rc_router_edit_flux(r, req, resp, path, yang_path, RC_DS_RUNNING,
+	/* URI → XPath : même politique que la lecture — la conversion possède
+	 * le décodage, la validation ABNF et la construction des prédicats.
+	 * Échec → 400 invalid-value. */
+	if (rc_store_uri_to_xpath(r->store, yang_path, xpath,
+		    sizeof(xpath)) != 0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return;
+	}
+	rc_router_edit_flux(r, req, resp, path, xpath, RC_DS_RUNNING,
 		is_delete);
 }
 

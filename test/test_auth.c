@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "auth.h"
 
@@ -35,14 +36,21 @@ ensure_keys(void)
 	if ((mkdir("test-keys", 0755) != 0) && (errno != EEXIST)) {
 		perror("mkdir test-keys");
 	}
-	FILE *f = fopen("test-keys/issuer-a", "w");
+	/* Tests run in parallel — write to a private temp and rename so a
+	 * concurrent rc_auth_validate never sees a truncated key file. */
+	char tmp[256];
 
-	cr_assert_not_null(f, "open issuer-a key file");
+	snprintf(tmp, sizeof(tmp), "test-keys/.issuer-a.%d.tmp", getpid());
+	FILE *f = fopen(tmp, "w");
+
+	cr_assert_not_null(f, "open issuer-a key temp file");
 	for (size_t i = 0; i < sizeof(TEST_KEY); i++) {
 		fprintf(f, "%02x", TEST_KEY[i]);
 	}
 	fprintf(f, "\n");
 	fclose(f);
+	cr_assert_eq(rename(tmp, "test-keys/issuer-a"), 0,
+		"rename issuer-a key file");
 }
 
 /* Mint a token. set_sub/set_exp control claim presence; typ defaults to

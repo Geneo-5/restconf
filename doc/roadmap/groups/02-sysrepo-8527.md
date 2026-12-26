@@ -33,7 +33,28 @@ opérationnelle (`RC_DS_OPERATIONAL`) démarrée puis stoppée ; lecture via `sr
 câblés (2026-12-17)** : flux édition — session RUNNING démarrée par requête ;
 `sr_edit_batch` ou `sr_delete_item` ; puis `sr_apply_changes` ; **toujours**
 `sr_discard_changes` ; flux RPC — session OPERATIONAL démarrée ; `sr_rpc_send_tree`. Sonde
-verte. **Reste** : atomicité candidate ( scope = running au départ — consigné )
+verte. **Propagation d’origine (2026-12-18, décision propriétaire)** : recherche dans
+les sources sysrepo — seule exception comportementale par programme :
+`netopeer2` (`modinfo.c:3872/3888`, changed-by) ; `rousette` et `sysrepo-cli`
+sont des orig_name conventionnels documentés (`sysrepo.h:404-406`) SANS
+exception comportementale ; `magneto2` introuvable (erreur de transcription
+antérieure). Fallback sans exception : `nc_user = session->user` = nom
+d’utilisateur OS du processus (`getuid()` + `sr_get_pwd()`, `sysrepo.c:755-757`)
+— ni JWT sub ni nom du service. rousette ne pose RIEN non plus → même trou.
+Décision propriétaire : `orig_name = "netopeer2"` + push de 2 chunks au format
+netopeer (chunk #1 = NCID uint32 = 0 — aucun session NETCONF n’existe →
+session-id « 0 » ; chunk #2 = JWT sub NUL-terminé) → changed-by = JWT sub ✓.
+Conséquence consignée : `orig_name` propagé aux abonnés lit « netopeer2 » — la
+distinction de canal (restconf vs cli vs NETCONF) est PERDUE ; les abonnés
+croiront que la modification vient d’un canal NETCONF. `orig_sid` est
+automatique (notre `session->sid`, écrit en tête de l’événement par
+`shm_sub.c:782-843`) ; `sr_session_set_orig` (statique) sert à la reconstruction
+côté abonné uniquement — non utilisable. Contrat NCID documenté dans
+`doc/jwt-profile.md` (section « Propagation d’origine — contrat NCID ») : aucun
+claim JWT standard ne porte un uint32 de session ; proposition de claim
+propriétaire `nc-id` (uint32 unique séquentiel, 0 en cas d’absence) pour
+l’émetteur — extraction côté RESTCONF programmée, non implémentée.
+**Reste** : atomicité candidate ( scope = running au départ — consigné )
 ; errors-atomicity ( corps structurés câblés — point structured-errors ).
 
 ### datastores-8527 — Datastores RFC 8527
@@ -164,3 +185,4 @@ mapping complet des erreurs sysrepo et vérification du rollback ; sonde.
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-17 | Propriétaire | /ds/ : plus que 3 cas ? candidate, startup, factory-default existent ? intended possible ? | **Arbitrage interactif du 2026-12-18 :** operational est MUST, running/intended sont MAY, et RFC 8527 §3.1 permet d’autres ressources. Le périmètre retenu est tous les datastores gérés par sysrepo. intended est absent de l’enum sysrepo relu (limite backend) ; intended/system et les autres datastores RFC non gérés restent des résidus explicites dans `datastore-profile`. |
+| 2026-12-18 | Propriétaire | orig_name : « restconf » (canal préservé, identité perdue) ou « netopeer2 » (identité propagée, canal perdu) ? | **netopeer2** (décision propriétaire) : seule exception comportementale de sysrepo (`modinfo.c:3872/3888`) ; push 2 chunks [NCID=0, JWT sub] ; changed-by = JWT sub ; distinction de canal perdue — consignée. |

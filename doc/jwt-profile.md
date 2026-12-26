@@ -186,3 +186,72 @@ avertissement explicite.
   documenter (**non-conformité résiduelle**, `jwt-rfc9068`, `bearer-methods`).
 - Mapping `sub` → utilisateur NACM — **résolu** (propriétaire, 2026-12-16 :
   `sub` passé tel quel à `sr_nacm_set_user` ; groupe `nacm-8341`, point `map-identity`).
+## Propagation d'origine — contrat NCID (émetteur)
+
+Contexte : sysrepo propage l'origine des changements aux abonnés de
+notifications via `orig_name` + `orig_data` (champs plats de la session, lus par
+`modinfo.c:3872/3888` pour construire `changed-by` dans
+`ietf-netconf-notifications:netconf-config-change`). Seule exception
+comportementale par programme : `netopeer2` — layout packé attendu :
+
+- `orig_name` = `"netopeer2"` (chaîne exacte — comparaison par `strcmp`) ;
+- `orig_data` = `[count:u32][size:u32][chunk]...` — exactement **2 chunks** :
+  - chunk #1 : `sizeof(uint32_t)` = 4 octets — **NCID** (uint32) ;
+  - chunk #2 : `strlen(username) + 1` octets — **username NUL-terminé**.
+
+Lecture côté sysrepo (`modinfo.c:3871-3896`) :
+
+- assertion `((uint32_t *)orig_data)[0] == 2` ;
+- `nc_user = ((char *)orig_data) + 16` (après count + size + chunk1 size +
+  chunk1) ;
+- `session-id = ((uint32_t *)orig_data)[2]` (le NCID du chunk #1).
+
+Consommation : `changed-by/username` = JWT sub ; `changed-by/session-id` =
+NCID (affiché tel quel dans la notification). `orig_sid` est automatique (notre
+`session->sid`, écrit en tête de l'événement par `shm_sub.c:782-843`) et sert à
+la reconstruction côté abonné uniquement.
+
+### Existe-t-il un claim JWT standard pour porter le NCID ?
+
+Non. Les claims standard (RFC 7519) ne portent aucun entier 32 bits de session :
+
+- `jti` — identifiant unique du token, mais **string** (pas uint32) ;
+- `sid` — **n'existe pas** dans JWT ;
+- `iat`/`nbf`/`exp` — timestamps, pas des identifiants de session ;
+- `sub` — l'identité (déjà propagée comme username) ;
+- `iss` — l'émetteur.
+
+### Proposition : claim propriétaire `nc-id`
+
+Un claim propriétaire **`nc-id`** portant un **uint32**, numéro **unique
+séquentiel** par session d'édition, remplacé par **0 en cas d'absence** :
+
+- **Type** : nombre JSON (entier) — libjwt lit les nombres via
+  `jwt_claim_get` avec `JWT_VALUE_INT` (`jwt_long_t` = `long long`) ;
+- **Sémantique** : identifiant de session d'édition — un numéro **unique
+  séquentiel** par session (ou par token — à trancher côté émetteur), jamais
+  réutilisé tant que les événements associés existent ;
+- **Absence** : si le claim est absent du token, le serveur RESTCONF pousse
+  **NCID = 0** (comportement actuel — aucun session NETCONF n'existe) ;
+- **Consommation côté RESTCONF** (à implémenter — hors scope de cette
+  documentation) : extraire `nc-id` après vérification (même chemin que `sub`),
+  le passer à `rc_store_session_set_orig` au lieu de 0.
+
+### Ce que l'émetteur doit faire
+
+1. Mint un claim propriétaire `nc-id` dans chaque access token, portant un
+   uint32 **unique séquentiel** (ex. compteur atomique par processus d'auth,
+   ou identifiant de session d'édition côté émetteur).
+2. Ne PAS réutiliser `jti` — il est string et sémantiquement différent
+   (identifiant du token, pas de la session).
+3. Si le claim est absent (token émis avant ce contrat), le serveur RESTCONF
+   pousse NCID = 0 — comportement toléré, pas une erreur.
+4. Ne PAS mettre de secret dans `nc-id` — il est propagé aux abonnés de
+   notifications (visible dans `changed-by/session-id`).
+
+### Ce que le serveur RESTCONF fait aujourd'hui
+
+`rc_store_session_set_orig` pousse **NCID = 0** en dur (aucun session NETCONF
+n'existe) + JWT sub comme chunk #2. L'extraction de `nc-id` et son passage à
+`sr_session_push_orig_data` sont **programmés** (groupe `sysrepo-8527`, point
+`session-lifecycle` — à consigner) mais **non implémentés** à ce jour.

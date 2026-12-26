@@ -191,7 +191,7 @@ Tu es un architecte notifications RESTCONF. Audit en lecture seule, sans modifie
 ```
 
 ### uri-xpath — Conversion URI RESTCONF vers XPath
-**Status:** todo
+**Status:** done
 
 **Complexity:** complex
 
@@ -207,6 +207,23 @@ La documentation signale que les lectures avec clés de liste sont cassées parc
 4. Conserver ce point dans la roadmap d’implémentation et vérifier la cohérence avec NACM.
 
 Références : RFC 8040 §§3.5.3–3.5.3.1 et §4 + EID 5255/7866 ; RFC 8342 §6.1 ; RFC 8341 §§3.2.3 et 3.4.5 ; RFC 7951 §6.8 pour les identityref lorsque applicable.
+
+**Fait (2026-12-18)** — conversion implémentée dans `src/store.c`
+(`rc_store_uri_to_xpath` + helpers) et câblée dans le routeur (lectures flux et
+mutations, avant `sr_get_data`/`sr_edit_batch`). Politique consignée : split
+brut sur `/` ; premier `=` brut par segment ; décodage strict (séquence `%`
+tronquée ou non hexadécimale rejetée ; capacité dépassée rejetée) ; ABNF sur
+identifiants et modules ; règle « XML » insensible à la casse ; résolution
+tolérante (boucle sur les modules implémentés pour un top-level non préfixé,
+premier match ; `lys_find_child` sinon) ; instances : liste → tous les
+composants du key doivent être encodés (nombre de valeurs = nombre de clés, noms
+de clés du schéma en child order, repli = feuilles LYS_KEY) ; leaf-list → une
+seule valeur ; autre nœud → rejet ; quoting `'` puis `"` puis rejet ; contrôles
+bruts (< 0x20) sur TOUS les octets décodés rejetés. Erreurs → 400 invalid-value
+côté routeur. Sondes jetables : `/tmp/rc-uri-harness/harness` (22 cas : chemins
+imbriqués, quotes, contrôles, clés multiples, rejets attendus). NB : lectures
+operational renvoient 404 sur le repo de dev vide — préexistant, consigné, non
+causé par la conversion.
 
 ### doc-state — Réalignements documentaires
 **Status:** todo

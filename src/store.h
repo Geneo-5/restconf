@@ -54,6 +54,16 @@ int rc_store_session_start(rc_store_t *store, rc_store_ds_t datastore,
 /* Stop the session and free it. NULL-safe. */
 void rc_store_session_stop(rc_store_session_t *session);
 
+/* Set the event originator on a session in the netopeer2 format: channel
+ * "netopeer2" (the only orig_name sysrepo special-cases — changed-by extracts
+ * the JWT sub from chunk #2) plus two chunks — NCID (uint32, 0: no NETCONF
+ * session exists, session-id reads "0") and @p identity (the JWT sub,
+ * NUL-terminé). Notification subscribers read both via
+ * sr_session_get_orig_name/get_orig_data. Returns 0 on success, a sysrepo
+ * error code otherwise. */
+int rc_store_session_set_orig(rc_store_session_t *session,
+	const char *identity);
+
 /* Retrieve a subtree via sr_get_data with an optional max_depth (0 = unlimited,
  * 1 = no descendants; list keys are always returned) and operational flags
  * (SR_OPER_* — e.g. SR_OPER_WITH_ORIGIN, SR_OPER_NO_STATE, SR_OPER_NO_CONFIG;
@@ -102,6 +112,16 @@ int rc_store_edit_batch(rc_store_session_t *session, const void *edit,
  * is stopped by rc_store_disconnect(). A second push replaces the retained
  * session atomically. Returns 0 on success, a sysrepo error code otherwise. */
 int rc_store_push_oper(rc_store_t *store, const void *tree);
+
+/* Convert a RESTCONF URI path (percent-encoded, e.g.
+ * "/interfaces/interface=eth0/mtu") into a libyang XPath (e.g.
+ * "/interfaces/interface[name='eth0']/mtu"). The router passes the RAW path —
+ * this function owns the decoding, the ABNF validation, the schema resolution
+ * and the predicate construction. Returns 0 on success (out filled, NUL-
+ * terminated), -1 on any invalid input (bad ABNF, control bytes in a value,
+ * quoting impossible, schema resolution failure, capacity exceeded). */
+int rc_store_uri_to_xpath(rc_store_t *store, const char *uri_path, char *out,
+	size_t cap);
 
 /* Access the tree of a data handle — cast to struct lyd_node * in the encode
  * layer. NULL if the handle is NULL. */
