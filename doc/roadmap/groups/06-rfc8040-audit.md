@@ -226,7 +226,7 @@ operational renvoient 404 sur le repo de dev vide — préexistant, consigné, n
 causé par la conversion.
 
 ### doc-state — Réalignements documentaires
-**Status:** todo
+**Status:** done
 
 **Complexity:** simple
 
@@ -241,6 +241,15 @@ avec oper push et autorise un thread sysrepo supplémentaire à la souscription 
 nécessaire, sans dépasser deux threads sans nouvelle décision. Les vérifications
 runtime et d’implémentation restent dans la roadmap. Ne pas modifier les
 commentaires ou le code dans cette passe.
+
+**Fait (2026-12-18)** : vérification des cinq incohérences consignées — corps
+par défaut 1 MiB ✓ (architecture.md + groupe 01 + jwt-profile pour le token),
+réponse too-big 400 ✓ (architecture.md + groupe 01 too-big-413 done),
+plain-patch partiel ✓ cohérent (architecture.md + groupe 01 in_progress),
+thread 2 documenté ✓ (architecture.md + AGENTS.md modèle conservé), statut des
+couches ✓ cohérent (abstractions.md = couches in_progress). architecture.md
+réaligné : deux passages URI→XPath passés de « pas d’implémentation » à
+« Implémentée (2026-12-18) » (wrap ≤ 80 vérifié).
 
 ## Q&A
 

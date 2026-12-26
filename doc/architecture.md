@@ -160,10 +160,11 @@ existante est un signal d'alarme.
   §3.4.5.
 - Conversion URI→XPath : le format URI (`name=k1,k2`, virgules) diffère du
   format XPath libyang (`name[k1='v1'][k2='v2']`, leaf-list `name[.='v']`).
-  **État relu : pas d’implémentation de conversion identifiée** — le routeur
-  percent-décode le chemin avant de le transmettre, ce qui ne couvre pas les
-  clés de liste. Le point `uri-xpath` de la roadmap `rfc8040-audit` doit
-  définir la conversion et ses erreurs (RFC 8040 §3.5.3 et §4 ; RFC 8341 §3.2.3).
+  **Implémentée (2026-12-18)** dans `src/store.c` (`rc_store_uri_to_xpath`) et
+  câblée dans le routeur (lectures et mutations, avant `sr_get_data` /
+  `sr_edit_batch`) : split brut, décodage strict, ABNF, résolution tolérante,
+  prédicats de clés, quoting, contrôles rejetés. Échec → 400 invalid-value.
+  Politique consignée dans la roadmap (`uri-xpath`, groupe `rfc8040-audit`).
 - Édition : `sr_edit_batch` (arbre NETCONF `<edit-config>` ; merge/replace ;
   prepare, appliqué après `sr_apply_changes`) + `sr_apply_changes` ;
   `sr_delete_item` pour DELETE. Scope running ; atomicité/rollback à vérifier (RFC 6241 §7.2 et §8.5).
@@ -318,8 +319,8 @@ d’un `pthread` dans `main.c`.
   hors périmètre car aucun endpoint NETCONF co-localisé n’est retenu. Les URI,
   TLS, l’authentification mutuelle et l’application NACM restent à vérifier
   (`notification-profile`, `yang-push-profile`).
-- **Conversion URI→XPath** : pas encore implémenté — lectures sur chemins avec
-  clés de liste cassées ; programmation consignée (voir roadmap).
+- **Conversion URI→XPath** : implémentée et câblée (lectures et mutations) ;
+  voir la politique consignée dans la roadmap (`uri-xpath`).
 - **insert / point** : le serveur MUST les **supporter** pour POST
   datastore/data et PUT data (RFC 8040 §4.4.1, §4.5, §4.8.5 et §4.8.6), mais
   ils ne sont pas obligatoires dans chaque requête ; uniquement pour les listes
