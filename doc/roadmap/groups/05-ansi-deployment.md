@@ -96,7 +96,7 @@ sysrepo 5.5.2 :
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | install-packaging : quel utilisateur de service retenir — même que netconf/sysrepo — et faut-il un paquet deb + systemd optionnel ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | install-packaging : quel utilisateur de service retenir — même que netconf/sysrepo — et faut-il un paquet deb + systemd optionnel ? | (Agent 2026-12-27) Paquet deb et systemd optionnel (déjà actés). Utilisateur configurable, par défaut celui de sysrepo, jamais root ; avec un user keyring, son UID doit être celui qui provisionne les clés (keyrings(7), à vérifier en container). |
 
 ### reverse-proxy — Reverse proxy & déploiement
 **Status:** todo
@@ -111,4 +111,4 @@ proxy retenu (2026-12-16). Bloqué par install-packaging.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | reverse-proxy : quelle topologie haproxy retenir — quel contrat (HTTPS terminal, transfert sans altérer les URI) et faut-il documenter le profil ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | reverse-proxy : quelle topologie haproxy retenir — quel contrat (HTTPS terminal, transfert sans altérer les URI) et faut-il documenter le profil ? | (Agent 2026-12-27) Oui, documenter : HAProxy termine TLS (RFC 8040 §2.1), backend `proto h2` sur loopback ou socket unix, 0-RTT désactivé (§12), `Authorization` transmis, URI non normalisées (`%2C`, `%2F`, §3.5.3), taille de corps bornée (§12). |

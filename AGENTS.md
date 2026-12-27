@@ -52,16 +52,16 @@ Style netopeer2 — l'intégrateur final choisit où chaque chose va :
 
 ## CI
 
-`.github/workflows/ci.yml` : format → build → static → sanitize ; cache du bootstrap. Tests volontairement absents tant que le groupe tests n'est pas implémenté.
+`.github/workflows/ci.yml` : format → build/smoke → tests unitaires Criterion → static → sanitize ; cache du bootstrap. La couverture unitaire est partielle ; intégration, e2e et fuzzing restent dans le groupe `tests`. Ne pas prétendre à une couverture qui n'existe pas.
 
 ## Modèle de threads
 
 **Maximum 2 threads, jamais plus** — pas de pool, pas de threads ad hoc :
 
-- **Thread 1** : boucle du serveur h2c (acceptation, sessions nghttp2, dispatch, validation JWT, application NACM, réponses).
-- **Thread 2** : souscription sysrepo aux modules `ietf-restconf@2017-01-26`, `ietf-restconf-subscribed-notifications@2019-11-17`, `ietf-restconf-monitoring@2017-01-26` — alimente le chemin de notifications.
+- **Thread principal** : boucle h2c (acceptation, sessions nghttp2, dispatch, validation JWT, application NACM, réponses).
+- **Traitement sysrepo** : viser un seul thread en traitant certains événements dans la boucle principale avec `SR_SUBSCR_NO_THREAD` et le pipe d'événements, si les souscriptions retenues le permettent. Ne pas utiliser ce mode pour un callback `oper get` requis par `sr_get_data()` synchrone : le get peut rester bloqué jusqu'au timeout pendant que la boucle attend l'appel. Si sysrepo doit créer un worker, il constitue le second thread ; vérifier le nombre réel pour chaque type de souscription. Le code courant ne contient ni `sysrepo_worker.{c,h}` ni le chemin de notifications branché.
 
-Communication : file bornée en mémoire ; ni l'un ni l'autre ne bloque sur l'autre. Tout ajout de thread nécessite une décision explicite du propriétaire du projet.
+La file bornée de 256 éléments, avec drop et compteur, ne sert que si un second thread communique avec le principal. Aucun des deux ne doit bloquer sur l'autre. Tout troisième thread nécessite une décision explicite du propriétaire.
 
 ## Abstractions
 
@@ -75,7 +75,7 @@ Couches dans `doc/abstractions.md` ( cadre EBIOS ) : `http`/`auth`/`encode`/`nac
 - **Pas de TLS dans le processus** — le proxy termine le HTTPS. Ne jamais ajouter de certificats/clés au serveur.
 - **Dépendances** : construites par `scripts/bootstrap.sh` dans `build-ext/install` ( chemins bakés vers `build-ext/install/{sysrepo-repo,shm}` ). En déploiement, installation propre requise (point install-packaging). Ne jamais committer `build-ext/` ou `build/`.
 - **json-c imposé par ffrouting** — ne pas introduire jansson ni autre parser JSON.
-- **Profil JWT défini** dans `doc/jwt-profile.md` (décisions propriétaire 2026-12-16 : clé symétrique configurable défaut HS256 dans un keyring Linux racine + sous-keyring par émetteur, sélection par `iss`, relecture à chaque validation, claims `iss`/`sub`/`exp` requis, identité = `sub`, pin `typ` = `at+jwt` (RFC 9068), tolérance 0, 401 uniforme). Ne pas le contourner ; toute évolution passe par le propriétaire. Même chose pour le mapping JWT→utilisateur NACM (point map-identity) et l'audit ANSSI clause-par-clause (point ansi-audit) : utiliser les blocs `export` des fichiers de la roadmap plutôt que d'inventer.
+- **Profil JWT défini** dans `doc/jwt-profile.md` : HMAC configurable (défaut HS256) dans un user keyring, sélection de l'émetteur par `iss` et de la clé par le `kid` protégé avec une description `<ALG>:<kid>`, rotation des clés toutes les 5 min et expiration noyau après 10 min, `aud` attendu `restconf`, identité = `sub`, pin `typ` = `at+jwt`, tolérance d'horloge 0. Le 401 sans token n'a pas de code d'erreur Bearer ; un token invalide reçoit `error="invalid_token"`. La documentation distingue les décisions du propriétaire des éléments encore non implémentés. Ne pas contourner le profil ; toute évolution passe par le propriétaire. Même chose pour le mapping JWT→utilisateur NACM (point `map-identity`) et l'audit ANSSI clause-par-clause (point `ansi-audit`) : utiliser les blocs `export` des fichiers de la roadmap plutôt que d'inventer.
 - **Pas de numérotation de clauses ANSSI** tant que l'audit ansi-audit n'est pas fait.
 
 ## Roadmap

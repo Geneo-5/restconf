@@ -71,7 +71,10 @@ en retour).
    supprimer un groupe archivé.
 3. **Blocage** : un point `ambiguous` ou `complex` qu'on ne maîtrise pas ne
    s'attaque pas seul — on exporte (bloc `export`), on attend la réponse, on la
-   consigne dans **Q&A**, puis on attaque.
+   consigne dans **Q&A**, puis on attaque. Quand une réponse lève le blocage,
+   reclasser le point en `todo` ou `in_progress` ; conserver `blocked` seulement
+   pour une dépendance encore indisponible ou une décision explicitement en
+   attente. `Export: oui` exige un bloc `export` encore utile.
 4. **Réordonnancement** : changer la position d'un groupe = renommer
    `groups/NN-slug.md` en `groups/MM-slug.md` + mettre à jour l'index. Le numéro
    n'apparaît nulle part ailleurs — ni dans les points, ni dans les références,
@@ -88,13 +91,13 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-optio
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
 | 00 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (done), filtered-reads (done), filtered-notifications |
-| 01 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (blocked), media-types-encoding (in_progress), plain-patch (in_progress), methods-routing (in_progress), content-param (done), depth-param (done), fields-param (done), insert-point (blocked), location-header (in_progress), put-creation-status (in_progress), xml-multi-instance, leaf-default-get, operations-listing, entity-tag-datastore (in_progress), too-big-413 (done), status-caching (in_progress), structured-errors (in_progress), read-query-params (in_progress), capabilities (in_progress), monitoring, notifications |
+| 01 | rfc8040-core | RFC 8040 cœur | active | listener-h2c (done), root-discovery (todo), media-types-encoding (in_progress), plain-patch (in_progress), methods-routing (in_progress), content-param (done), depth-param (done), fields-param (done), insert-point (todo), location-header (in_progress), put-creation-status (in_progress), xml-multi-instance, leaf-default-get, operations-listing, entity-tag-datastore (in_progress), too-big-413 (done), status-caching (in_progress), structured-errors (in_progress), read-query-params (in_progress), capabilities (in_progress), monitoring, notifications |
 | 02 | sysrepo-8527 | sysrepo & RFC 8527 | active | session-lifecycle (in_progress), datastores-8527 (in_progress), with-defaults-operational (in_progress), with-origin (in_progress), libyang-context (done), errors-atomicity |
-| 03 | abstractions-ci | Abstractions & CI | active | couches (in_progress), headers-refcounted, drop-body-pre-auth, config-libconfig, doxygen, thread-model (in_progress), ci-github (done), ebios-review |
+| 03 | abstractions-ci | Abstractions & CI | active | couches (in_progress), headers-refcounted, drop-body-pre-auth, config-libconfig, doxygen, thread-model (in_progress), sysrepo-worker-doc (done), ci-github (done), ebios-review (in_progress) |
 | 04 | tests | Stratégie de tests | active | unit-tests (in_progress), integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
 | 05 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |
-| 06 | rfc8040-audit | Audit de cohérence RFC 8040 | active | transport-profile (in_progress), operation-uri, query-matrix, method-response-contract, conditional-metadata, error-contract, monitoring-capabilities, notification-profile (blocked), uri-xpath (done), doc-state (done) |
-| 07 | rfc-profiles-audit | Audit NMDA, NACM et profils associés | active | datastore-profile (in_progress), with-origin-defaults (in_progress), yang-library-nmda, nacm-enforcement (in_progress), jwt-rfc9068 (blocked), immutability-profile (blocked), bearer-methods (in_progress), yang-push-profile (blocked), netconf-binding-scope (done), yang-references (done) |
+| 06 | rfc8040-audit | Audit de cohérence RFC 8040 | active | transport-profile (in_progress), operation-uri, query-matrix, method-response-contract, conditional-metadata, error-contract, monitoring-capabilities, notification-profile (in_progress), uri-xpath (done), doc-state (done) |
+| 07 | rfc-profiles-audit | Audit NMDA, NACM et profils associés | active | datastore-profile (in_progress), with-origin-defaults (in_progress), yang-library-nmda, nacm-enforcement (in_progress), jwt-rfc9068 (done), immutability-profile (blocked), bearer-methods (in_progress), yang-push-profile (in_progress), netconf-binding-scope (done), yang-references (done) |
 | 08 | rfc8040-completeness | Ressources YANG, métadonnées et coexistence RFC 8040 | active | schema-resource, yang-library-rfc8040, metadata-encoding, netconf-coexistence (done) |
-| 09 | notification-actions | Tâches simples de notifications | active | notification-sse (blocked), notification-subscriptions (blocked), notification-yang-push (blocked) |
-| 10 | profile-actions | Tâches simples NMDA, NACM, JWT et Bearer | active | nacm-read-write (in_progress), nacm-globals-recovery (in_progress), jwt-rfc9068-inventory (blocked), jwt-keyring-issuer (blocked), immutability-backend-control (blocked), immutability-rfc-checklist (blocked), bearer-401-challenge (in_progress), bearer-refresh-auth (in_progress) |
+| 09 | notification-actions | Tâches simples de notifications | active | notification-sse, notification-subscriptions, notification-yang-push |
+| 10 | profile-actions | Tâches simples NMDA, NACM, JWT et Bearer | active | nacm-read-write (in_progress), nacm-globals-recovery (in_progress), jwt-rfc9068-inventory (done), jwt-keyring-issuer (done), immutability-backend-control (blocked), immutability-rfc-checklist (blocked), bearer-401-challenge (in_progress), bearer-refresh-auth (done), jwt-profile-doc (done) |

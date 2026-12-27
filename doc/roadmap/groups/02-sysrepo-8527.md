@@ -51,9 +51,9 @@ automatique (notre `session->sid`, écrit en tête de l’événement par
 `shm_sub.c:782-843`) ; `sr_session_set_orig` (statique) sert à la reconstruction
 côté abonné uniquement — non utilisable. Contrat NCID documenté dans
 `doc/jwt-profile.md` (section « Propagation d’origine — contrat NCID ») : aucun
-claim JWT standard ne porte un uint32 de session ; proposition de claim
-propriétaire `nc-id` (uint32 unique séquentiel, 0 en cas d’absence) pour
-l’émetteur — extraction côté RESTCONF programmée, non implémentée.
+claim JWT standard ne porte un uint32 de session ; claim propriétaire `nc-id`
+acté le 2026-12-27, un identifiant par session (0 si absent), partagé par les
+tokens de cette session — extraction côté RESTCONF programmée, non implémentée.
 **Reste** : atomicité candidate ( scope = running au départ — consigné )
 ; errors-atomicity ( corps structurés câblés — point structured-errors ).
 
@@ -62,7 +62,8 @@ l’émetteur — extraction côté RESTCONF programmée, non implémentée.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | session-lifecycle (RFC 6241 §7.2/§8.5 + RFC 8527) : quelle garantie d'atomicité sysrepo offre-t-il — faut-il documenter candidate/running et vérifier rollback-on-error ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | session-lifecycle (RFC 6241 §7.2/§8.5 + RFC 8527) : quelle garantie d'atomicité sysrepo offre-t-il — faut-il documenter candidate/running et vérifier rollback-on-error ? | (Agent 2026-12-27) `rollback-on-error` est une capability conditionnelle (RFC 6241 §8.5) et NETCONF n'est pas exposé : RESTCONF n'offre pas d'`error-option`. Documenter « écritures sur running uniquement » et ne revendiquer l'atomicité de `sr_apply_changes` qu'après un test d'échec multi-modules. |
+| 2026-12-27 | Propriétaire | Claim `nc-id` : un identifiant par session ou par token ? | Un identifiant par session (uint32, 0 si absent ; contrat dans `doc/jwt-profile.md`). Extraction côté serveur non implémentée. |
 
 ### datastores-8527 — Datastores RFC 8527
 **Status:** in_progress
@@ -131,7 +132,7 @@ par cette décision de périmètre.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | datastores-8527 (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running MAY, candidate/startup/factory-default — et comment traiter intended (absent de sysrepo) ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | datastores-8527 (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running MAY, candidate/startup/factory-default — et comment traiter intended (absent de sysrepo) ? | (Agent 2026-12-27) Périmètre acté le 2026-12-18 : operational (MUST, RFC 8527 §3.1), running, candidate, startup, factory-default (RFC 8808 §3, lecture seule : 405 `operation-not-supported`, RFC 8527 §3.2). `intended` : non implémenté, donc 404, consigné comme résidu backend. |
 
 ### with-defaults-operational — with-defaults sur operational
 **Status:** in_progress
@@ -157,7 +158,7 @@ vérifié ; le point reste `in_progress`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | with-defaults-operational (RFC 8527 §3.2.1) : quelle sémantique operational retenir — report-all/trim/explicit/report-all-tagged — et faut-il annoncer la capability ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | with-defaults-operational (RFC 8527 §3.2.1) : quelle sémantique operational retenir — report-all/trim/explicit/report-all-tagged — et faut-il annoncer la capability ? | (Agent 2026-12-27) RFC 8527 §3.2.1 : sans paramètre, `explicit`, `report-all`, `report-all-tagged` → valeurs « in use » (`tagged` ajoute l'attribut `default`, RFC 8040 §5.3) ; `trim` exclut les valeurs égales au défaut ; valeur non supportée → 400 `invalid-value`. Annoncer `with-operational-defaults:1.0` seulement après test des quatre valeurs. |
 
 ### with-origin — with-origin
 **Status:** in_progress
@@ -183,7 +184,7 @@ réelles et l’omission avant de le marquer done.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | with-origin (RFC 8527 §3.2.2 + RFC 8342 §5.3.4/§7) : comment vérifier le flag sysrepo et les annotations origin réelles — omission hérite du parent, top-level requis ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | with-origin (RFC 8527 §3.2.2 + RFC 8342 §5.3.4/§7) : comment vérifier le flag sysrepo et les annotations origin réelles — omission hérite du parent, top-level requis ? | (Agent 2026-12-27) Oui : `origin` peut être omis s'il est celui du parent et doit être présent sur les nœuds de configuration top-level (RFC 8342 §5.3.4 ; RFC 8527 §3.2.2). Sur `/data` : 400 `invalid-value`. Vérifier `SR_OPER_WITH_ORIGIN` par un test sur des données push réelles avant `done`. |
 
 ### libyang-context — Contexte libyang & modules
 **Status:** done
@@ -213,7 +214,7 @@ mapping complet des erreurs sysrepo et vérification du rollback ; sonde.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | errors-atomicity (RFC 6241 §7.2/§8.5 + RFC 8040 §7) : quel mapping complet sysrepo→corps structuré faut-il retenir et quelle garantie de rollback existe-t-il ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | errors-atomicity (RFC 6241 §7.2/§8.5 + RFC 8040 §7) : quel mapping complet sysrepo→corps structuré faut-il retenir et quelle garantie de rollback existe-t-il ? | (Agent 2026-12-27) Table RFC 8040 §7 : `EXISTS` → 409 `resource-denied` sur POST (§4.4.1) ; `UNAUTHORIZED` → 403 `access-denied` ; `LOCKED` → 409 `lock-denied` ; `VALIDATION_FAILED`/`INVAL_ARG` → 400 `invalid-value` ; `UNSUPPORTED` → 501 `operation-not-supported` ; `NOT_FOUND` → 404 `invalid-value` ; autres internes → 500 `operation-failed`. Rollback : non garanti tant que non testé. |
 ## Q&A
 
 | Date | De | Question | Réponse |

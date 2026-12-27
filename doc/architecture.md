@@ -41,9 +41,10 @@ thread 1 — boucle h2c (src/http.c)
       → encode (src/encode.c, libyang)
       → réponse
 
-thread sysrepo — démarrage automatique sur attache
-operational change/get ou RPC ; second thread à la souscription si nécessaire
-  SSE RFC 8040, abonnements RFC 8639/8650, YANG-Push RFC 8641
+événements sysrepo — cible : SR_SUBSCR_NO_THREAD + event pipe dans la boucle
+  principale seulement pour les callbacks compatibles ; `oper get` synchrone
+  peut exiger un second thread (le code courant n’a pas le chemin notifications)
+  SSE RFC 8040, abonnements RFC 8639/8650, YANG-Push RFC 8641 (cible)
   RFC 8640 hors périmètre : pas d’endpoint NETCONF co-localisé
   ▼
 sysrepo (repo + shm)  ←→  libyang (compilation/validation/encodage)
@@ -67,9 +68,9 @@ sysrepo (repo + shm)  ←→  libyang (compilation/validation/encodage)
 | **RFC 8639** | Subscription to YANG Notifications | Modèle transport-agnostic des abonnements dynamiques et configurés | **cible exhaustive — bloqué** — feature `configured`, cycles de vie et transport §7 |
 | **RFC 8641** | Subscription to YANG Notifications for Datastore Updates | YANG-Push périodique/on-change, filtres, encodages et abonnements aux datastores | **cible exhaustive — bloqué** — intégré à RFC 8650, non inventorié |
 | **RFC 8640** | Dynamic Subscription to YANG Events and Datastores over NETCONF | Binding NETCONF des abonnements | **hors périmètre acté** — aucun endpoint NETCONF co-localisé ; non-conformité explicite si une cible exhaustive l’inclut |
-| **RFC 6750** | OAuth 2.0 Authorization Framework: Bearer Token Usage | TLS §1, schéma `Authorization: Bearer` §2.1, methods Bearer et erreurs HTTP §3 | **profil acté — implémentation résiduelle** — Authorization + challenge + refresh `/auth` ; form-body/query exclus explicitement |
-| **RFC 9068** | JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens | Profil JWT `at+jwt`, algorithmes, claims et validations | **dérogation locale actée — résidu bloquant** — HMAC/user keyring partagé, non conforme à la cible exhaustive |
-| **RFC 7232** | HTTP/1.1 Conditional Requests | If-Match, If-None-Match, If-Modified-Since et préconditions | **suivi** — matrice de validateurs à revoir |
+| **RFC 6750** | OAuth 2.0 Authorization Framework: Bearer Token Usage | TLS §1, schéma `Authorization: Bearer` §2.1, méthodes Bearer et erreurs HTTP §3 | **profil acté — implémentation résiduelle** — challenge distinct selon token absent/invalide ; `/auth` relève de l’émetteur ; form-body/query exclus explicitement |
+| **RFC 9068** | JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens | Profil JWT `at+jwt`, algorithmes, claims et validations | **dérogation locale actée — résidus documentés** — HMAC/user keyring partagé ; `aud=restconf` décidé mais non implémenté |
+| **RFC 9110** | HTTP Semantics | Préconditions If-Match, If-None-Match, If-Modified-Since et priorité | **suivi** — matrice de validateurs à implémenter (remplace RFC 7232) |
 | **RFC 6415** | Web Host Metadata | Découverte `/.well-known/host-meta` | **suivi** — avec RFC 8040 §3.1 |
 | **RFC 10099** | YANG Metadata Annotation for the Immutable Flag | Métadonnée `immutable`, `with-immutability`, datastores valides et NACM | **résidu backend acté** — non supporté par le sysrepo actuel ; contrôle à chaque mise à jour de sysrepo |
 | **RFC 10016** | System-Defined Configuration | Datastore `system` utilisé par RFC 10099 §3 et mise à jour de RFC 8342 | **résidu backend acté** — absent du profil sysrepo actuel ; contrôle à chaque mise à jour |
@@ -180,39 +181,40 @@ existante est un signal d'alarme.
   démarrer la nouvelle. **Implémenté** (`rc_store_push_oper`, appelé au
   démarrage après `rc_nacm_init`) — annonce les URIs de capacités supportées.
 - NACM : `sr_nacm_init` (une fois par processus, `SR_SUBSCR_NO_THREAD`) ;
-  ce flag ne prouve pas l’absence de thread sysrepo pour les autres attachements
-  operational change/get/RPC, dont le démarrage automatique est observé à l’exécution ;
+  ce flag concerne cette souscription. La source actuelle ne contient pas de
+  souscription de notifications ni de module `sysrepo_worker.{c,h}` ; le nombre
+  réel de threads lors des futures souscriptions reste à mesurer ;
   `sr_nacm_set_user(session, sub)` par session utilisateur ; `sr_nacm_destroy`
   à l'arrêt. Le passage de `sub` tel quel est un **choix local du propriétaire**,
   pas un mapping défini par RFC 8341 ; la résolution des utilisateurs/groupes,
   les cinq contrôles globaux (§3.3.4.1–§3.3.4.5), la recovery session et les
   defaults initiaux restent à vérifier (`nacm-enforcement`).
-- Thread sysrepo : **aucun `pthread` explicite n’est créé dans `main.c`, mais
-  sysrepo démarre automatiquement ce thread lors d’une attache operational
-  change/get ou RPC** (comportement runtime signalé ; mécanisme exact à
-  documenter dans sysrepo 5.5.2). Le modèle acté vise un thread si possible avec
-  les oper push ; si RPC/change/oper get impose un thread supplémentaire à la
-  souscription, il peut être laissé créé, sans dépasser deux threads sans nouvelle
-  décision. Les profils RESTCONF retenus sont SSE RFC 8040, abonnements
-  dynamiques/configurés RFC 8639/8650 et YANG-Push RFC 8641 ; RFC 8640 est hors
-  périmètre car aucun endpoint NETCONF co-localisé n’est retenu.
+- **Profil JWT (décisions 2026-12-27)** : `aud` doit identifier `restconf` et
+  provoquer 401 sinon ; l’en-tête `kid` sélectionne une clé `<ALG>:<kid>` dans
+  le sous-keyring de `iss`. Une clé par équipement tourne toutes les 5 minutes
+  et expire après 10 minutes ; elle est partagée avec le site statique. Le code
+  actuel ne vérifie encore ni `aud` ni `kid` et sélectionne par `iss` + `ALG`.
 
 ### Authentification — libjwt (jamais de vérification maison)
 
-- Validation via libjwt ; sélection maison par `iss` (parse non vérifié —
-  n'autorise jamais) ; backend keyring (production) ou fichier (réservé aux tests/CI) ;
-  profil consigné dans `doc/jwt-profile.md`. **Décision du 2026-12-18 :** le
-  profil local HMAC avec user keyring partagé entre les containers est conservé
-  comme dérogation explicite à RFC 9068/RFC 6750 (`jwt-rfc9068`,
-  `bearer-methods`). Il ne doit pas être présenté comme conforme ; la sélection
-  par `iss` non vérifié choisit seulement la clé et ne valide pas l’issuer attendu.
+- Validation via libjwt ; `iss` et `kid` non vérifiés servent uniquement à
+  sélectionner une clé candidate `<ALG>:<kid>`, puis libjwt vérifie la signature.
+  Les sous-keyrings provisionnés localement listent les issuers autorisés ;
+  l’équipement n’a pas de domaine à épingler, et l’émetteur et RESTCONF sont
+  deux services système distincts du même équipement. `aud=restconf` est
+  l’identifiant logique du destinataire, pas un domaine. Backend keyring
+  (production) ou fichier (tests/CI). Le contrôle cible `aud=restconf` est
+  décidé mais non implémenté. Le profil HMAC local avec
+  user keyring partagé est une dérogation explicite à RFC 9068/RFC 6750
+  (`jwt-rfc9068`, `bearer-methods`), pas une alternative conforme.
 
 ### Ce qui n'est PAS isolé volontairement
 
 - **json-c** : imposé par ffrouting — ne pas contourner, ne pas remplacer.
 - **Le profil JWT** et le **mapping JWT→utilisateur NACM** : décisions métier
-  isolées. Le passage de `sub` est décidé, mais sa cohérence avec RFC 9068 et
-  la résolution NACM des utilisateurs/groupes restent à auditer.
+  isolées. Le passage de `sub` est décidé ; `aud=restconf` l’est aussi, mais le
+  contrôle reste à implémenter. La cohérence RFC 9068 et la résolution NACM des
+  utilisateurs/groupes restent à suivre.
 - **sysrepo lui-même** : c'est le backend ; l'abstraction confine mais ne
   supprime pas la dépendance. Remplacement = chantier majeur.
 
@@ -258,7 +260,8 @@ nghttp2 mem_recv
       poison ? → réponse uniforme (400/413)
       sinon → router ( méthode × URI ) :
         OPTIONS → Accept-Patch, statuts
-        découverte racine → API resource
+        `/.well-known/host-meta` public
+        `/restconf` et ses sous-ressources → auth JWT
         lecture → auth → NACM (interne) → store → encode → réponse
         édition → auth → NACM (interne) → store → encode → réponse
         RPC → auth → NACM (interne) → store → encode → réponse
@@ -272,26 +275,31 @@ routeur. **État réel : programmé** — le corps est encore assemblé puis rej
 
 ## Modèle de threads (objectif 1, maximum 2)
 
-**Arbitrage interactif du 2026-12-18 :** viser un thread si possible en
-privilégiant les oper push sysrepo. La limite de deux threads comprend les
-threads implicitement créés par sysrepo. Si l’enregistrement d’une souscription
-impose RPC, operational change ou operational get et qu’un thread sysrepo
-supplémentaire est nécessaire, ce thread peut être laissé créé à la souscription.
+**Décision propriétaire du 2026-12-18 :** viser un thread si possible avec oper
+push sysrepo. La limite de deux threads comprend les threads implicitement créés
+par sysrepo ; un second thread sysrepo est autorisé si une souscription l’exige.
 Tout troisième thread nécessite une nouvelle décision explicite du propriétaire.
 
 - **Thread principal** : boucle h2c — acceptation, sessions nghttp2, assemblage,
   dispatch, validation JWT, application NACM (interne sysrepo), réponses.
-- **Thread sysrepo** : démarré automatiquement lors d’une attache operational
-  change/get ou RPC, même sans création explicite dans `main.c`. Les profils
-  RESTCONF retenus sont SSE, abonnements dynamiques/configurés et YANG-Push ;
-  RFC 8640 est hors périmètre sans endpoint NETCONF co-localisé.
+- **Traitement des événements** : tester `SR_SUBSCR_NO_THREAD`,
+  `sr_get_event_pipe` et `sr_subscription_process_events` dans la boucle `poll`
+  pour rester dans le thread principal lorsque le callback ne doit pas satisfaire
+  un appel sysrepo bloquant. **Ne pas utiliser ce mode pour un callback
+  `oper get` nécessaire à `sr_get_data()` synchrone** : l’appel `sr_get_data()`
+  attend son callback et peut rester bloqué jusqu’au timeout si la boucle
+  principale est elle-même bloquée dans cet appel. Ce chemin peut nécessiter un
+  worker sysrepo séparé. À l’état du code relu, `src/nacm.c`
+  utilise `SR_SUBSCR_NO_THREAD`, mais aucune souscription de notification ni
+  boucle d’événements sysrepo n’est câblée ; aucun `sysrepo_worker.{c,h}`
+  n’existe. Le démarrage automatique d’un worker par des attaches de session ou
+  des appels RPC n’est pas établi par le code relu.
 
-Communication prévue entre les threads : file bornée en mémoire (taille 256,
-drop + compteur). L’API client sysrepo étant synchrone, une souscription peut
-bloquer sur la récupération des informations YANG RESTCONF ; il faut privilégier
-oper push et vérifier le nombre réel de threads. Le câblage et l’activation de
-cette file restent à vérifier, sans déduire l’inactivité du worker de l’absence
-d’un `pthread` dans `main.c`.
+Si une souscription impose un second thread, communication par file bornée en
+mémoire (taille 256, drop + compteur), sans blocage croisé. Avec le traitement
+dans la boucle principale, cette file n’est pas nécessaire. Mesurer le nombre
+réel de threads pour chaque mode et vérifier les risques de réentrée/de blocage
+si le thread d’événements applique un changement auquel il est abonné.
 
 ## Limites connues et points bloqués
 
@@ -325,8 +333,11 @@ d’un `pthread` dans `main.c`.
   datastore/data et PUT data (RFC 8040 §4.4.1, §4.5, §4.8.5 et §4.8.6), mais
   ils ne sont pas obligatoires dans chaque requête ; uniquement pour les listes
   ou leaf-lists `ordered-by user`, et `point` est requis avec `before`/`after`.
-  EID 6277 précise le défaut pour un PUT sur une entrée existante. Ce ne sont
-  pas des paramètres de notification.
+  EID 6277 précise le défaut pour un PUT sur une entrée existante. Décision
+  propriétaire : stager `yang:insert=after` avec le prédécesseur actuel comme
+  ancre, ou `first` si la cible est en tête. Sonder une modification concurrente
+  entre la lecture de l’ordre courant et `sr_apply_changes`. Ce ne sont pas des
+  paramètres de notification.
 - **fields** : grammaire maison risquée — programmation requise (voir roadmap).
 - **plain patch** : implémentation partielle (OPTIONS annonce
   `application/yang-data+json|xml` et le flux utilise `edit_batch`). La fusion
@@ -340,9 +351,14 @@ d’un `pthread` dans `main.c`.
    directement ; le contrat de certificats, d’identité client et d’authentification
    reste à vérifier.
 2. **JWT et Bearer :** profil local HMAC avec user keyring partagé entre les
-   containers acté comme dérogation à RFC 9068 ; algorithmes, claims et iss/aud
-   restent des résidus. `Authorization: Bearer` seul est retenu, avec challenge
-   `invalid_token` et refresh `/auth` documenté séparément ; form-body/query sont
+   containers acté comme dérogation à RFC 9068. Les sous-keyrings provisionnés
+   sont la liste locale d’issuers autorisés ; aucune identité de domaine ou
+   seconde valeur d’issuer attendue n’est configurée. `aud=restconf` est
+   l’identifiant logique du service destinataire et son contrôle est à
+   implémenter ; `kid` choisit la clé `<ALG>:<kid>` et les
+   clés tournent tous les 5 min avec expiration à 10 min. Sans token, le
+   challenge Bearer n’a pas `error`; un token invalide reçoit
+   `error="invalid_token"`. `/auth` relève de l’émetteur ; form-body/query sont
    exclus explicitement.
 3. **Datastores :** tous les datastores gérés par sysrepo sont dans le périmètre ;
    intended, system et les autres datastores RFC non gérés restent des résidus.
@@ -380,7 +396,7 @@ n’autorise aucune modification de code ou de tests.
 - [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.txt)
 - [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.txt)
 - [RFC 6750 — OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.txt)
-- [RFC 7232 — HTTP/1.1 Conditional Requests](https://www.rfc-editor.org/rfc/rfc7232.txt)
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.txt)
 - [RFC 6241 — Network Configuration Protocol](https://www.rfc-editor.org/rfc/rfc6241.txt)
 - [RFC 6243 — With-defaults Capability for NETCONF](https://www.rfc-editor.org/rfc/rfc6243.txt)
 - [RFC 7950 — The YANG 1.1 Data Modeling Language](https://www.rfc-editor.org/rfc/rfc7950.txt)

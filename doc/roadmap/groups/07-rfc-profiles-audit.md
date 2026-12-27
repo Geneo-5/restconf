@@ -44,7 +44,7 @@ Tu es un architecte NMDA/RESTCONF. Audit en lecture seule, sans modifier de fich
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | datastore-profile (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running/candidate/startup MAY, factory-default — et comment documenter intended/system comme résidus ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | datastore-profile (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running/candidate/startup MAY, factory-default — et comment documenter intended/system comme résidus ? | (Agent 2026-12-27) Exposer operational (MUST), running, candidate, startup (RFC 8527 §3.1), factory-default (RFC 8808 §3, 405 en écriture). `intended` et `system` (RFC 10016) : 404, listés en résidus dans `doc/rfc-audit.md`, absents de la YANG library. |
 
 ### with-origin-defaults — with-origin et with-defaults
 **Status:** in_progress
@@ -69,7 +69,7 @@ Références : RFC 8527 §§3.2–3.2.2 ; RFC 8342 §5.3.4 et §7 ; RFC 8040 §�
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | with-origin-defaults (RFC 8527 §3.2.1/§3.2.2 + RFC 8342 §5.3.4) : quelle matrice retenir — /data vs operational, report-all/trim/explicit/report-all-tagged, origin top-level requis ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | with-origin-defaults (RFC 8527 §3.2.1/§3.2.2 + RFC 8342 §5.3.4) : quelle matrice retenir — /data vs operational, report-all/trim/explicit/report-all-tagged, origin top-level requis ? | (Agent 2026-12-27) `/data` : basic-mode `explicit` et `with-defaults` selon RFC 8040 §4.8.9 (§9.1.2). operational : RFC 8527 §3.2.1. `with-origin` : operational seulement, sinon 400 (§3.2.2) ; origin requis en top-level, hérité ensuite (RFC 8342 §5.3.4). |
 
 ### yang-library-nmda — YANG library NMDA
 **Status:** todo
@@ -94,7 +94,7 @@ Références : RFC 8527 §2 ; RFC 8525 §§1 et 3 ; RFC 8040 §§3.3.3, 3.7, 10 
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | yang-library-nmda (RFC 8527 §2 + RFC 8525 §3 + RFC 8040 §10) : quelle découverte retenir — révision 2019-01-04, liste complète modules/submodules, content-id ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | yang-library-nmda (RFC 8527 §2 + RFC 8525 §3 + RFC 8040 §10) : quelle découverte retenir — révision 2019-01-04, liste complète modules/submodules, content-id ? | (Agent 2026-12-27) Oui : `ietf-yang-library` ≥ 2019-01-04 dans operational (RFC 8527 §2), modules, submodules, datastores, schemas (RFC 8525 §3) ; `content-id` doit changer avec le contenu. S'appuyer sur les données publiées par sysrepo. |
 
 ### nacm-enforcement — Application NACM et mapping identité
 **Status:** in_progress
@@ -120,7 +120,7 @@ RFC 8341 §3.2.4 et §3.4.5 prévoient l’omission silencieuse des données non
 2. Séparer les exigences de rejet d’écriture (`edit-config` §3.2.5), d’exécution RPC (§3.4.4) et de nœuds de données/actions (§3.4.5) des omissions de lecture.
 3. Documenter la résolution utilisateur/groupes, les cinq contrôles globaux, les quatre types de règles, les defaults initiaux et la session de récupération, y compris l’interdiction d’écrire au premier démarrage sans configuration hors recovery session.
 4. Reporter le filtre de notifications aux profils couverts par `notification-profile` (SSE, dynamiques et configurés), avec l’exception de RFC 8341 §3.4.6 et RFC 8639 §2.1/§2.7.
-5. Signaler par les slugs `tests` et `unit-tests` la description erronée du mapping : RFC 8341 §3.2.3 donne PUT data→create+update et PUT datastore→update ; PUT operation n’a pas de mapping (POST operation→execute). Le fichier du groupe `tests` n’est pas modifié dans cette passe.
+5. Signaler par les slugs `tests` et `unit-tests` la description erronée du mapping : RFC 8341 §3.2.3 donne PUT data→create+update et PUT datastore→update ; PUT operation n’a pas de mapping (POST operation→execute). Le code source des tests n’est pas modifié dans cette passe ; leur roadmap précise maintenant l’assertion à corriger.
 
 Références : RFC 8341 §§3.2.1–3.2.5, 3.3.1–3.3.5, 3.4.1–3.4.6 ; RFC 8639 §§2.1 et 2.7.
 
@@ -133,16 +133,17 @@ Tu es un expert NACM/RFC 8341 et sysrepo. Audit en lecture seule, sans modifier 
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | nacm-enforcement (RFC 8341 §§3.2.1–3.2.5/§3.3/§3.4) : quels contrôles vérifier dans sysrepo — lectures omises, écritures rejetées, RPC exécutées, contrôles globaux, recovery session ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | nacm-enforcement (RFC 8341 §§3.2.1–3.2.5/§3.3/§3.4) : quels contrôles vérifier dans sysrepo — lectures omises, écritures rejetées, RPC exécutées, contrôles globaux, recovery session ? | (Agent 2026-12-27) Chemins déjà audités en source (voir apply-in-flux). Reste des tests négatifs : lecture omise (RFC 8341 §3.2.4), `edit-config` `access-denied` (§3.2.5), RPC (§3.4.4), action (§3.4.5), contrôles globaux (§3.3.4), recovery (§3.3.3), démarrage sans configuration (§3.4.1). |
 
 ### jwt-rfc9068 — Cohérence du profil JWT avec RFC 9068
-**Status:** blocked
-
+**Status:** done
 **Complexity:** complex
 
-**Export:** oui
+**Export:** non
 
-**Décision propriétaire du 2026-12-18 :** le profil local HMAC symétrique avec user keyring partagé entre les containers d’authentification et RESTCONF est conservé. Il s’agit d’une dérogation explicite à RFC 9068, pas d’une cible conforme. Le profil impose `typ=at+jwt` mais autorise seulement HS256/384/512, ne requiert pas `aud` et ne documente pas `client_id`, `iat`, `jti`. RFC 9068 §2.1 exige RS256 **parmi les algorithmes supportés** pour un serveur conforme (l’asymétrique est RECOMMENDED, pas imposé à chaque token) ; §2.2 requiert ces claims ; §4 exige les valeurs `typ` `at+jwt` ou `application/at+jwt`, iss exact, audience validée, signature, exp et gestion `invalid_token` via RFC 6750 §3–§3.1. Une petite leeway `exp` est autorisée, donc la tolérance zéro actuelle est un choix strict du propriétaire, pas une obligation RFC. La comparaison insensible à la casse du `typ` est une interprétation à documenter : §2.1 recommande `at+jwt` pour l’émetteur et l’exemple §3 utilise `at+JWT`. La sélection par `iss` non vérifié sert uniquement à choisir la clé ; elle ne vaut pas validation d’un issuer attendu. Cette distinction corrige la formulation contradictoire précédente sans changer le profil local. RFC 9068 §4 prévoit aussi les sources de découverte de l’issuer/des clés (OAuth AS Metadata SHOULD ou OpenID Connect discovery MAY), le chiffrement le cas échéant et les claims d’authentification.
+**Décisions propriétaire des 2026-12-18 et 2026-12-27 :** le profil local HMAC symétrique avec user keyring partagé entre les services d’authentification et RESTCONF du même équipement est conservé. Il s’agit d’une dérogation explicite à RFC 9068, pas d’une cible conforme. `aud=restconf` est obligatoire (401 si absent ou différent) et désigne le service destinataire, pas un domaine. `kid` est dans l’en-tête et la clé est décrite `<ALG>:<kid>`. Une clé par équipement tourne toutes les 5 minutes et expire après 10 minutes ; la même clé sert au site statique et à RESTCONF. Le code courant ne vérifie pas encore `aud` ou `kid`. L’équipement n’a pas de nom de domaine connu à épingler : les sous-keyrings provisionnés sont la liste locale d’issuers autorisés ; `iss` choisit le sous-keyring et la clé correspondante doit vérifier la signature. Aucun second issuer attendu/configuré n’est requis.
+
+RFC 9068 §2.1 exige RS256 parmi les algorithmes supportés pour un serveur conforme (l’asymétrique est RECOMMENDED, pas imposé à chaque token) ; §2.2 requiert `aud`, `client_id`, `iat` et `jti` ; §4 exige `typ` `at+jwt` ou `application/at+jwt`, l’issuer attendu exact, l’audience validée, la signature, `exp` et la gestion `invalid_token` via RFC 6750 §3–§3.1. Une petite leeway `exp` est autorisée, donc la tolérance zéro actuelle est un choix strict du propriétaire. La comparaison insensible à la casse du `typ` est une interprétation à documenter. RFC 9068 §4 prévoit aussi AS Metadata (SHOULD) ou OpenID Connect discovery (MAY), le chiffrement le cas échéant et les claims d’authentification.
 
 **Découpage :** `jwt-rfc9068-inventory` et `jwt-keyring-issuer` portent les tâches
 simples correspondantes.
@@ -150,23 +151,19 @@ simples correspondantes.
 Étapes intermédiaires :
 
 1. Conserver la dérogation HMAC/keyring local actée et la marquer comme non-conformité résiduelle à la cible exhaustive ; ne pas la présenter comme une alternative conforme.
-2. Inventorier les écarts RFC 9068 : RS256 non supporté, claims requis manquants, iss/aud non validés, valeurs `typ` et casse à documenter, signature, exp et leeway.
-3. Documenter que la sélection par `iss` non vérifié choisit seulement la clé et que le user keyring local partagé n’équivaut pas à AS Metadata/OpenID Connect discovery ; couvrir chiffrement et claims d’authentification dans l’inventaire des options non couvertes.
+2. Inventorier les écarts RFC 9068 : RS256 non supporté, `client_id`/`iat`/`jti` absents, contrôle `aud=restconf` décidé mais pas encore implémenté, `typ`/casse, signature, `exp` et leeway.
+3. Documenter que la sélection non vérifiée par `iss` et `kid` choisit seulement une clé ; la signature doit valider avec la clé du sous-keyring provisionné pour cet issuer. Le provisionnement local constitue la liste d’issuers autorisés sur l’équipement ; il n’y a pas d’issuer attendu DNS distinct. Le user keyring local partagé n’équivaut pas à AS Metadata/OpenID Connect discovery. Couvrir chiffrement et claims d’authentification dans l’inventaire des options non couvertes.
 4. Documenter `WWW-Authenticate` et `invalid_token` via RFC 6750 §3–§3.1, et relier les méthodes Bearer à `bearer-methods`.
 5. Ne pas changer le code dans cette passe ; toute évolution du profil exige une nouvelle décision du propriétaire.
 
 Références : RFC 9068 §§2.1–2.2, 3 et 4 ; RFC 6750 §§1, 2.1–2.3 et 3–3.1 ; RFC 8725 §§3.8–3.9 (issuer/audience) et §3.11 (explicit typing).
 
-```export
-Tu es un expert JWT/OAuth. Audit en lecture seule, sans modifier de fichier. Le propriétaire a acté un profil local HMAC avec user keyring partagé entre containers ; ce profil est une dérogation à RFC 9068, pas une cible conforme. Il utilise typ=at+jwt, HS256/384/512 uniquement, requiert iss/sub/exp mais pas aud ; la sélection par iss non vérifié choisit seulement la clé. Lis RFC 9068 §§2.1/2.2/3/4, RFC 6750 §§1/2.1–2.3/3–3.1 et RFC 8725 §§3.8–3.9/3.11. Inventorie les résidus : RS256, claims requis, iss/aud, typ et casse, leeway, sources issuer/clés, chiffrement/claims d’authentification, WWW-Authenticate/invalid_token et méthodes Bearer. Ne modifie pas les décisions du propriétaire et ne propose pas de contournement.
-```
-
-
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | jwt-rfc9068 (RFC 9068 §§2.1–2.2/§4) : quels résidus inventorier — RS256, claims requis, typ casse, leeway, sources issuer/clés — et comment documenter la dérogation ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | jwt-rfc9068 (RFC 9068 §§2.1–2.2/§4) : quels résidus inventorier — RS256, claims requis, typ casse, leeway, sources issuer/clés — et comment documenter la dérogation ? | (Agent 2026-12-27) Résidus : RS256 (RFC 9068 §2.1), `aud`, `client_id`, `iat`, `jti` (§2.2), issuer attendu et `aud` non validés, sources de clés (§4). Casse de `typ` et leeway 0 : choix locaux. Dérogation : tableau déjà présent dans `doc/jwt-profile.md`. Recommandation : valider `iss` attendu et `aud` (RFC 8725 §3.8, §3.9), sous réserve de décision du propriétaire. (2026-12-27, propriétaire) `aud=restconf` obligatoire, 401 sinon ; le contrôle est à implémenter et documenter. La décision sur `iss` est mise à jour par la clarification propriétaire ci-dessous. |
+| 2026-12-27 | Roadmap | Faut-il vérifier `iss` contre une valeur attendue après la sélection du sous-keyring et la vérification de signature ? | (Propriétaire) Non. Il n’existe pas de nom de domaine d’équipement à épingler ; l’émetteur et RESTCONF sont deux services système du même équipement. Les sous-keyrings provisionnés font office de liste locale d’issuers autorisés ; `iss` choisit le sous-keyring, puis sa clé vérifie la signature. `aud=restconf` reste l’identifiant logique du destinataire, pas un domaine. |
 
 ### immutability-profile — RFC 10099 et with-immutability
 **Status:** blocked
@@ -204,7 +201,7 @@ Tu es un architecte RESTCONF/NMDA et un expert RFC 10099/10016. Audit en lecture
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | immutability-profile (RFC 10099 §§3–6/§8/§10.3 + RFC 10016) : faut-il refaire l'inventaire à chaque nouvelle version de sysrepo — quelle capability annoncer ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | immutability-profile (RFC 10099 §§3–6/§8/§10.3 + RFC 10016) : faut-il refaire l'inventaire à chaque nouvelle version de sysrepo — quelle capability annoncer ? | (Agent 2026-12-27) Oui, à chaque changement de version sysrepo/libyang. Aucune capability tant que non implémenté (RFC 10099 §10.3) ; `with-immutability` reçu → 400 `invalid-value`. |
 
 ### yang-references — Numéros RFC YANG
 **Status:** done
@@ -234,17 +231,18 @@ Contrôles effectués :
 
 **Export:** oui
 
-**Décision interactive du 2026-12-18 :** la réponse 401 RESTCONF doit suivre le
-format RFC et porter le challenge `WWW-Authenticate: Bearer error=invalid_token`.
-Le refresh token via `/auth` est documenté comme un flux OAuth distinct. Seule
+**Décisions propriétaire/roadmap des 2026-12-18 et 2026-12-27 :** sans token,
+la réponse 401 porte `WWW-Authenticate: Bearer` sans `error` ; pour un token
+présent mais invalide, le challenge inclut `error="invalid_token"`, sans
+`error_description`. `/auth` relève de l’émetteur et est documenté comme flux
+OAuth distinct. Seule
 `Authorization: Bearer` est retenue ; form-body et query sont exclus explicitement
 du profil, donc la cible exhaustive RFC 6750 n’est pas revendiquée.
 
 **Découpage :** `bearer-401-challenge` et `bearer-refresh-auth` portent les tâches
 simples correspondantes.
 
-Le profil actuel ne documente que `Authorization: Bearer` et un 401 uniforme,
-sans `WWW-Authenticate` ni les autres méthodes Bearer. RFC 6750 §2.1 impose le
+Le serveur ne pose pas encore `WWW-Authenticate`. RFC 6750 §2.1 impose le
 support de l’en-tête `Authorization` ; §2.2 permet le corps form-encoded sous
 conditions et §2.3 permet la query, mais la query SHOULD NOT être utilisée
 sauf impossibilité d’utiliser les autres méthodes. RFC 6750 §3 impose
@@ -258,9 +256,9 @@ aussi à ces erreurs. TLS est imposée par RFC 6750 §1, pas par §2.1.
    `Bearer`, les paramètres `error`/`error_description` et l’absence de fuite.
 2. Conserver `Authorization: Bearer` comme unique méthode et documenter l’exclusion
    explicite de form-body/query comme dérogation à la cible exhaustive RFC 6750.
-3. Relier le challenge et `invalid_token` à `jwt-rfc9068` et `error-contract`,
-   documenter séparément le refresh token via `/auth`, et relier TLS/identité client
-   à `transport-profile`.
+3. Relier le challenge différencié et `invalid_token` à `jwt-rfc9068` et
+   `error-contract`, documenter que `/auth` appartient à l’émetteur, et relier
+   TLS/identité client à `transport-profile`.
 
 Références : RFC 6750 §§1, 2.1–2.3 et 3–3.1 ; RFC 9068 §4 ; RFC 8040 §2.5.
 
@@ -273,10 +271,10 @@ Tu es un expert OAuth/Bearer et RESTCONF. Audit en lecture seule, sans modifier 
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | bearer-methods (RFC 6750 §§2.1–2.3/§3 + RFC 9068 §4) : quel challenge retenir — WWW-Authenticate Bearer error=invalid_token — et comment documenter l'exclusion form-body/query ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | bearer-methods (RFC 6750 §§2.1–2.3/§3 + RFC 9068 §4) : quel challenge retenir — WWW-Authenticate Bearer error=invalid_token — et comment documenter l'exclusion form-body/query ? | (Agent 2026-12-27) Token invalide : 401 + `WWW-Authenticate: Bearer error="invalid_token"`. Sans token : challenge sans `error` (RFC 6750 §3.1, SHOULD NOT). Exclusion du form-body (§2.2, MAY) et de la query (§2.3, SHOULD NOT) : conforme à RFC 6750 pour le serveur, seul `Authorization` (§2.1) étant obligatoire ; la qualification de dérogation ne vaut que pour la cible « toutes options ». |
 
 ### yang-push-profile — Abonnements aux datastores YANG-Push
-**Status:** blocked
+**Status:** in_progress
 
 **Complexity:** complex
 
@@ -317,7 +315,7 @@ Tu es un architecte YANG-Push/RESTCONF. Audit en lecture seule. La cible demande
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | yang-push-profile (RFC 8641 §§3–5 + RFC 8650 §3) : quels modes retenir — périodique et on-change — et comment documenter filtres/dampening/QoS ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | yang-push-profile (RFC 8641 §§3–5 + RFC 8650 §3) : quels modes retenir — périodique et on-change — et comment documenter filtres/dampening/QoS ? | (Agent 2026-12-27) Les deux : périodique (`period`, `anchor-time`) puis on-change (`dampening-period`, `change-type`) (RFC 8641 §§3–5). Filtres subtree/XPath et QoS (RFC 8639 §2) documentés par feature YANG, annoncée seulement si implémentée. |
 
 ### netconf-binding-scope — Binding NETCONF RFC 8640
 **Status:** done

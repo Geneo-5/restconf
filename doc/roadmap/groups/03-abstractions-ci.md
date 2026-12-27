@@ -36,7 +36,7 @@ d'une lib.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | couches (doc/abstractions.md) : rc_store_session_raw est-il justifié comme point de passage store/nacm — faut-il le supprimer ou le documenter ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | couches (doc/abstractions.md) : rc_store_session_raw est-il justifié comme point de passage store/nacm — faut-il le supprimer ou le documenter ? | (Agent 2026-12-27) Le garder et le documenter dans `doc/abstractions.md` : seul `nacm` l'appelle, déclaration dans un en-tête interne à `store`/`nacm` pour que `router` ne puisse pas l'inclure. |
 
 ### headers-refcounted — Headers à référence comptée
 **Status:** todo
@@ -59,7 +59,7 @@ d'une lib.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | headers-refcounted (nghttp2 on_header_callback2) : faut-il remplacer l'assembly par copie bornée par référence comptée — quelle stratégie de durée de vie ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | headers-refcounted (nghttp2 on_header_callback2) : faut-il remplacer l'assembly par copie bornée par référence comptée — quelle stratégie de durée de vie ? | (Agent 2026-12-27) Priorité basse (gain borné par `RC_HTTP_MAX_HEADERS`). Si fait : `nghttp2_rcbuf_incref` à la réception, `decref` à la fermeture du stream et au plus tard avant `nghttp2_session_del`. La phrase actuelle sur la survie après destruction est ambiguë : à vérifier dans la doc nghttp2. |
 
 ### drop-body-pre-auth — Drop du corps avant auth
 **Status:** todo
@@ -78,7 +78,7 @@ d'une lib.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | drop-body-pre-auth : faut-il désactiver l'assembly du corps pré-auth — quelle réponse uniforme poser à la fin du flux ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | drop-body-pre-auth : faut-il désactiver l'assembly du corps pré-auth — quelle réponse uniforme poser à la fin du flux ? | (Agent 2026-12-27) Oui : jeter le corps, puis 401 à la fin du flux avec `WWW-Authenticate: Bearer` sans code d'erreur si aucun token, `error="invalid_token"` si token invalide (RFC 6750 §3.1). Exception à prévoir pour les ressources publiques (voir root-discovery). |
 
 ### config-libconfig — Fichier de config via libconfig
 **Status:** todo
@@ -96,7 +96,7 @@ d'une lib.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | config-libconfig : faut-il remplacer le parser maison de bind par libconfig — quelle priorité conserver (--bind > --config > défaut) ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | config-libconfig : faut-il remplacer le parser maison de bind par libconfig — quelle priorité conserver (--bind > --config > défaut) ? | (Agent 2026-12-27) Oui, libconfig, priorité `--bind` > `--config` > `127.0.0.1:8080`. Choix local, aucune RFC concernée. Le format `bind = <spec>` doit devenir `bind = "<spec>";`. |
 
 ### doxygen — Documentation doxygen
 **Status:** todo
@@ -113,7 +113,7 @@ d'une lib.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | doxygen : quelle structure deDoxyfile retenir — sortie gitignorée, commentaires /// dans les en-têtes — et faut-il une cible CI ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | doxygen : quelle structure deDoxyfile retenir — sortie gitignorée, commentaires /// dans les en-têtes — et faut-il une cible CI ? | (Agent 2026-12-27) `Doxyfile.in` généré par CMake, sortie `doc/doxygen/` ignorée par git, `///` sur les en-têtes publics. CI : oui, avec `WARN_AS_ERROR` une fois la base documentée. |
 
 ### thread-model — Modèle de threads (objectif 1, maximum 2)
 **Status:** in_progress
@@ -142,17 +142,23 @@ propriétaire.
 Communication prévue entre le thread principal et le thread sysrepo : file
 bornée en mémoire (pas de socket, pas de fichier) — **taille 256, drop +
 compteur** (choix propriétaire 2026-12-16). L’API client sysrepo étant
-synchrone, une souscription peut bloquer sur la récupération des informations
-YANG RESTCONF ; il faut éviter ce chemin lorsque oper push suffit et vérifier
-le nombre réel de threads. Ne pas déduire l’inactivité du worker de l’absence
-d’un `pthread` dans `main.c`.
+synchrone, tester `SR_SUBSCR_NO_THREAD` + `sr_get_event_pipe` +
+`sr_subscription_process_events` dans la boucle `poll` pour les callbacks qui
+ne doivent pas répondre à un appel sysrepo bloquant. **Ne pas utiliser ce mode
+pour une souscription `oper get` appelée par `sr_get_data()` synchrone** : le
+get attend le callback jusqu’au timeout si la boucle principale est bloquée dans
+l’appel sysrepo et ne peut pas traiter l’événement. Ce chemin nécessite soit un
+worker sysrepo séparé, soit une architecture qui n’appelle pas synchroniquement
+ce get. Mesurer les threads et les risques de réentrée/de blocage par type de
+souscription. La file 256 ne sert qu’avec un second thread.
 
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | thread-model : sysrepo démarre-t-il réellement un thread à l'attache operational — faut-il vérifier le nombre réel et la file bornée 256 ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | thread-model : sysrepo démarre-t-il réellement un thread à l'attache operational — faut-il vérifier le nombre réel et la file bornée 256 ? | (Agent 2026-12-27) Mesurer (`/proc/<pid>/task`) après chaque type de souscription. `SR_SUBSCR_NO_THREAD` + `sr_get_event_pipe` + `sr_subscription_process_events` dans `poll` peut éviter un worker pour certains callbacks, avec un risque de réentrée si ce thread applique un changement auquel il est abonné. La file 256 ne sert qu'avec un second thread. |
+| 2026-12-27 | Propriétaire | Quelle limite faut-il consigner pour le callback `oper get` sans thread ? | `sr_get_data()` est synchrone. Avec `SR_SUBSCR_NO_THREAD`, s'il attend un callback `oper get` que la boucle principale ne peut pas traiter pendant l'appel, le get reste bloqué jusqu'au timeout. Ne pas retenir ce mode pour ce chemin synchrone ; le worker sysrepo peut être nécessaire. |
 
 ### ci-github — CI GitHub
 **Status:** done
@@ -174,18 +180,33 @@ d’un `pthread` dans `main.c`.
 |---|---|---|---|
 | 2026-12-17 | propriétaire | Le smoke test bloque (lance le serveur en avant-plan → timeout) et le format-check échoue. | Smoke test réécrit en sonde + kill ; `src/encode.c` reformaté. Commit unique code + roadmap quand tous les gates passent. |
 
-### ebios-review — Revue EBIOS des dépendances
-**Status:** todo
+### sysrepo-worker-doc — Documenter l'état des threads sysrepo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
- À chaque ajout de dépendance : gravité × probabilité documentées dans
- `doc/abstractions.md` (matrice mise à jour) ; json-c exclu volontairement
- (imposé par ffrouting) ; revue complète avant le premier déploiement (groupe
- ansi-deployment).
+Vérification du code (2026-12-27) : il n’existe pas de
+`src/sysrepo_worker.{c,h}` ni de pipeline de notifications sysrepo. `src/nacm.c`
+initialise sa souscription avec `SR_SUBSCR_NO_THREAD`, mais aucune boucle de
+traitement d’événements n’est câblée. La documentation et `AGENTS.md` décrivent
+maintenant l’état réel et la cible à un thread lorsque les appels synchrones le
+permettent, avec un worker sysrepo possible en second thread. Le blocage de
+`oper get` avec `sr_get_data()` synchrone est consigné dans `thread-model`.
+
+### ebios-review — Revue EBIOS des dépendances
+**Status:** in_progress
+**Complexity:** simple
+**Export:** non
+
+Dans `doc/abstractions.md`, noter pour chaque dépendance la gravité et la
+probabilité sur une échelle 1–4, leur produit et l’atténuation. La matrice a été
+mise à jour qualitativement pour inclure `libkeyutils` et OpenSSL ; il reste à
+attribuer les scores et vérifier les dépendances système. `json-c` reste imposé
+par ffrouting. Revue complète avant le premier déploiement (groupe
+`ansi-deployment`).
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | ebios-review : quelle matrice gravité×probabilité faut-il documenter dans doc/abstractions.md avant le premier déploiement ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | ebios-review : quelle matrice gravité×probabilité faut-il documenter dans doc/abstractions.md avant le premier déploiement ? | (Agent 2026-12-27) Noter gravité et probabilité de 1 à 4 par dépendance, avec le produit et l'atténuation. Ajouter libkeyutils (absente de la matrice) et vérifier les autres dépendances liées (OpenSSL). |

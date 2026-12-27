@@ -37,12 +37,13 @@ Notes :
   autre parser JSON.
 - **OpenSSL** : backend crypto imposé par libjwt ; pas de TLS dans le serveur
   lui-même.
-- **libkeyutils** : nouvelle dépendance système pour la couche `auth` ( lecture
-  du keyring Linux — topologie racine + sous-keyring par émetteur, sélection par
-  `iss`, relecture à chaque validation ). Headers/`.pc` absents côté dev tant que
-  `libkeyutils-dev` n'est pas installé ; la détection pkg-config arrive avec
-  l'implémentation de la validation (point implement-validation) — ne pas casser
-  le configure tant qu'aucun consommateur n'existe. Installation :
+- **libkeyutils** : dépendance système consommée par `src/auth.c` pour lire le
+  user keyring Linux. La sélection cible combine `iss` (sous-keyring) et `kid`
+  (clé décrite par `<ALG>:<kid>`), avec relecture à chaque validation. La
+  rotation actée garde chaque clé 10 min et en crée une nouvelle toutes les
+  5 min. Le code actuel ne sélectionne encore que par `iss` et `<ALG>` ; voir
+  `doc/jwt-profile.md` et `jwt-profile-doc`. Le backend fichier est réservé aux
+  tests/CI. Installation de développement :
   `sudo apt install libkeyutils-dev` (candidat Kali 1.6.3-6+b2).
 
 ## Dépenses de dev

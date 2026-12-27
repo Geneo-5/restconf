@@ -34,8 +34,9 @@ valide→0+identité ; NULL/vide/Basic → -1 ; clé fausse → -1 ; sub/exp man
 -1 ; expiré → -1 ; typ faux → -1 ; émetteur inconnu → -1 ; token > maxsize → -1
 ) et `test/test_nacm.c` ( 9 tests — mapping pur §3.2.3 : OPTIONS→NONE ;
 HEAD/GET→READ ; POST data|datastore→CREATE ; POST operation→EXECUTE ; PUT
-data→CREATE ; PUT datastore|operation→UPDATE ; PATCH→UPDATE ; DELETE→DELETE ;
-autre/NULL→NONE ) ; `test/main.c` réécrit ( entry point criterion ) ;
+data→CREATE ; PUT datastore→UPDATE ; PATCH→UPDATE ; DELETE→DELETE ; autre/NULL
+→NONE ) ; `test/test_nacm.c` contient encore une assertion `PUT operation→UPDATE`
+à corriger dans le code des tests. `test/main.c` réécrit ( entry point criterion ) ;
 `test/test_encode.c` et `test/test_http.c` réécrits ( 18 + 10 tests ) ; bloc
 tests CMake étendu ( store.c ajouté — nacm.c appelle `rc_store_session_raw` ;
 définitions forcées `RESTCONF_JWT_KEYRING=0` +
@@ -50,7 +51,7 @@ couverte ; sérialisation/désérialisation YANG↔JSON : restant.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | unit-tests (criterion) : quelle couverture viser — sérialisation YANG↔JSON reste — et faut-il ajouter des tests store/router ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | unit-tests (criterion) : quelle couverture viser — sérialisation YANG↔JSON reste — et faut-il ajouter des tests store/router ? | (Agent 2026-12-27) Oui : YANG↔JSON/XML aller-retour (RFC 7950, RFC 7951, RFC 7952), tests router (statuts, query) et store (URI→XPath, RFC 8040 §3.5.3). Corriger dans la couverture NACM « PUT operation → UPDATE » : sans mapping, POST operation → exec (RFC 8341 §3.2.3). |
 
 ### integration-tests — Tests d'intégration
 **Status:** todo
@@ -74,7 +75,7 @@ repo de dev vide.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | integration-tests : faut-il utiliser le plugin oven de sysrepo (get/set/rpc/notif/del) ou le repo de dev vide — quelle topologie pour les tests système ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | integration-tests : faut-il utiliser le plugin oven de sysrepo (get/set/rpc/notif/del) ou le repo de dev vide — quelle topologie pour les tests système ? | (Agent 2026-12-27) Dépôt temporaire par exécution (`SYSREPO_REPOSITORY_PATH`, `SYSREPO_SHM_DIR`), YANG et `sysrepo-plugind` avec le plugin `oven` pour RPC et notifications ; serveur réel interrogé en h2c. |
 
 ### e2e-gate — E2E scripté (gate)
 **Status:** todo
@@ -91,7 +92,7 @@ propriétaire, 2026-12-16). Bloqué par integration-tests.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | e2e-gate : quel script faut-il retenir — démarrage, requêtes h2c, statuts+corps+effets, nettoyage — et faut-il l'ajouter en CI dès que integration passe ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | e2e-gate : quel script faut-il retenir — démarrage, requêtes h2c, statuts+corps+effets, nettoyage — et faut-il l'ajouter en CI dès que integration passe ? | (Agent 2026-12-27) Oui (déjà validé le 2026-12-16) : un script POSIX qui démarre, envoie les requêtes, vérifie statuts, en-têtes, corps et contenu du datastore, puis nettoie avec `trap`. |
 
 ### fuzz-serialization — Fuzzing sérialisation/désérialisation
 **Status:** todo
@@ -109,7 +110,7 @@ propriétaire, 2026-12-16). Bloqué par integration-tests.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | fuzz-serialization : libFuzzer via clang ou harnais maison — quelle cible viser (YANG↔JSON, Bearer/JWT, edit-config) et quel corpus ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | fuzz-serialization : libFuzzer via clang ou harnais maison — quelle cible viser (YANG↔JSON, Bearer/JWT, edit-config) et quel corpus ? | (Agent 2026-12-27) libFuzzer. Cibles : URI→XPath, parser `fields`, query, Bearer/JWT, corps edit-config. Corpus : exemples RFC 8040 Appendix B et cas de `rc-uri-harness`. |
 
 ### sanitizers-gate — Sanitizers en gate
 **Status:** todo
@@ -123,4 +124,4 @@ des niveaux ci-dessus. Ne jamais embarquer en production.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | sanitizers-gate : faut-il garder ASan/UBSan en gate CI — quelle configuration (RESTCONF_SANITIZE=ON) et faut-il couvrir les tests ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | sanitizers-gate : faut-il garder ASan/UBSan en gate CI — quelle configuration (RESTCONF_SANITIZE=ON) et faut-il couvrir les tests ? | (Agent 2026-12-27) Oui : ASan/UBSan avec `-DRESTCONF_SANITIZE=ON`, `ctest` et e2e inclus, jamais en production. |

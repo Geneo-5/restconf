@@ -45,7 +45,7 @@ Références : RFC 8040 §§1.3 et 3.7 ; RFC 8525 §§3–4 ; RFC 8527 §2.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | schema-resource (RFC 8040 §3.7 + RFC 8525) : faut-il servir les modules YANG — leaf schema, URL, media type application/yang — ou bloquer explicitement ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | schema-resource (RFC 8040 §3.7 + RFC 8525) : faut-il servir les modules YANG — leaf schema, URL, media type application/yang — ou bloquer explicitement ? | (Agent 2026-12-27) Oui (cible exhaustive) : leaf `schema` dans l'entrée de la YANG library, GET avec `Accept: application/yang` (RFC 8040 §3.7), authentifié et soumis à NACM, URL propre au serveur (ex. `/yang/<module>@<rev>`). À faire après yang-library-rfc8040. |
 
 ### yang-library-rfc8040 — Bibliothèque YANG complète
 **Status:** todo
@@ -77,7 +77,7 @@ Références : RFC 8040 §§1.3, 3.3.3, 10 et 10.1 ; RFC 8525 §§3–4 ; RFC 85
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | yang-library-rfc8040 (RFC 8040 §10/§10.1 + RFC 8525) : quelle liste exposer — tous les modules/submodules — et comment vérifier content-id ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | yang-library-rfc8040 (RFC 8040 §10/§10.1 + RFC 8525) : quelle liste exposer — tous les modules/submodules — et comment vérifier content-id ? | (Agent 2026-12-27) Tous les modules et submodules, révisions, features, deviations (RFC 8040 §10, §10.1 ; RFC 8525 §3). Test : relever `content-id`, installer un module, vérifier qu'il change. |
 
 ### metadata-encoding — Métadonnées RESTCONF
 **Status:** todo
@@ -109,7 +109,7 @@ RFC 8342 §§5.3.4 et 7 ; RFC 10099 §§4–6.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | metadata-encoding (RFC 8040 §5.3 + RFC 7952 + RFC 6243 §6) : quelle matrice annotation retenir — default/origin/immutable, héritage, top-level ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | metadata-encoding (RFC 8040 §5.3 + RFC 7952 + RFC 6243 §6) : quelle matrice annotation retenir — default/origin/immutable, héritage, top-level ? | (Agent 2026-12-27) `default` : attribut XML / métadonnée JSON, avec `report-all-tagged` (RFC 8040 §5.3, RFC 6243 §6, RFC 7952). `origin` : requis en top-level de configuration, hérité sinon (RFC 8342 §5.3.4), sous `with-origin` seulement. `immutable` : non supporté (RFC 10099). Tout encodage passe par libyang. |
 
 ### netconf-coexistence — Coexistence et capabilities NETCONF
 **Status:** done

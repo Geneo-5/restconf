@@ -72,6 +72,10 @@ Interface minimale : `nacm_apply(session, identity)` câble `sr_nacm_init` /
 la résolution des utilisateurs/groupes et les contrôles restent à auditer
 (`nacm-enforcement`) : `edit-config` §3.2.5, RPC entrants/exécution §3.4.4,
 nœuds de données/actions §3.4.5, et les cinq contrôles globaux §3.3.4.
+`nacm` utilise `rc_store_session_raw()` comme passerelle interne vers le handle
+sysrepo opaque possédé par `store`. Seul `nacm.c` l'appelle actuellement ; le
+routeur inclut `store.h` mais n'appelle pas cette fonction. Cette passerelle
+reste à l'intérieur de la frontière `store`/`nacm`.
 
 ### store — sysrepo
 
@@ -95,14 +99,22 @@ restent à vérifier (`couches`).
 | libjwt | panne = auth cassée partout | couche `auth` ; NACM intact | profil isolé ; swap documenté |
 | sysrepo | panne = tout le backend | couche `store` ; HTTP intact | sessions isolées ; API documentée |
 | libyang | panne = encodage cassé | couche `encode` ; UN chemin | format runtime ; pas de dupliqué |
+| libkeyutils | lecture de clé impossible = auth indisponible | couche `auth` ; backend fichier réservé aux tests | API keyutils isolée ; keyring par équipement et `kid` |
 | json-c | imposé par ffrouting | non remplaçable volontairement | documenté ; pas de contournement |
+
+Cette matrice est encore qualitative. Le point `ebios-review` doit attribuer,
+pour chaque dépendance, une gravité et une probabilité de 1 à 4, leur produit et
+une atténuation. `libkeyutils` est ajoutée ci-dessus ; OpenSSL et les autres
+dépendances système restent à vérifier avant de clore la revue.
+| OpenSSL | backend crypto de libjwt indisponible ou vulnérable | dépendance système derrière libjwt | versions et mises à jour système à vérifier |
 
 ## Ce qui n'est PAS isolé
 
 - **json-c** : imposé par ffrouting — ne pas contourner, ne pas remplacer.
 - **Le profil JWT** et le **mapping JWT→utilisateur NACM** : décisions métier,
-  pas des dépendances. Le passage de `sub` est décidé ; la cohérence RFC 9068
-  et la résolution NACM restent à auditer (`jwt-rfc9068`, `nacm-enforcement`).
+  pas des dépendances. Le passage de `sub` est décidé ; `aud=restconf` est
+  également décidé mais son contrôle reste à implémenter. La cohérence RFC 9068
+  et la résolution NACM restent à suivre (`jwt-rfc9068`, `nacm-enforcement`).
 - **sysrepo lui-même** : c'est le backend ; l'abstraction confine mais ne
   supprime pas la dépendance. Remplacement = chantier majeur, à documenter si
   jamais engagé.

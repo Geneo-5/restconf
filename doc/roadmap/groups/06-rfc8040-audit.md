@@ -44,7 +44,7 @@ Tu es un architecte RESTCONF/HTTP. Audit en lecture seule, sans modifier le code
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | transport-profile (RFC 8040 §§2.1–2.5/§12) : quel contrat proxy faut-il retenir — certificat client SHOULD, identité dérivée, 0-RTT désactivé, limitation POST/PUT/PATCH ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | transport-profile (RFC 8040 §§2.1–2.5/§12) : quel contrat proxy faut-il retenir — certificat client SHOULD, identité dérivée, 0-RTT désactivé, limitation POST/PUT/PATCH ? | (Agent 2026-12-27) TLS au proxy (RFC 8040 §2.1), h2c en loopback ou socket unix. Certificat client non exigé : authentification Bearer (§2.5, MAY), dérogation au SHOULD ; identité NACM = `sub` du JWT. 0-RTT désactivé (§12, RECOMMENDED). Limite de corps et de connexions au proxy et au serveur (§12, SHOULD). |
 
 ### operation-uri — Distinction RPC, actions et datastores
 **Status:** todo
@@ -69,7 +69,7 @@ Références : RFC 8040 §§3.3.2, 3.6, 3.6.1–3.6.3 et 4.4.2 ; RFC 8527 §§3.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | operation-uri (RFC 8040 §3.6/§4.4.2 + RFC 8342 §6.2) : quelle matrice URI retenir — /operations/<rpc> et /data/<rd>/<action> — et comment traiter /ds ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | operation-uri (RFC 8040 §3.6/§4.4.2 + RFC 8342 §6.2) : quelle matrice URI retenir — /operations/<rpc> et /data/<rd>/<action> — et comment traiter /ds ? | (Agent 2026-12-27) RPC : `POST {+restconf}/operations/<rpc>` ; action : `POST {+restconf}/data/<ressource>/<action>` (RFC 8040 §3.6, §4.4.2). Sous `/ds`, actions uniquement via `/ds/ietf-datastores:operational` (RFC 8527 §3.1, texte explicite : la réserve ci-dessus est levée) ; le nœud doit exister dans operational (RFC 8342 §6.2). |
 
 ### query-matrix — Matrice des paramètres de requête
 **Status:** todo
@@ -94,7 +94,7 @@ Références : RFC 8040 §§4.2, 4.8–4.8.9 et §9.1.1 ; RFC 8527 §3.2.2 ; RFC
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | query-matrix (RFC 8040 §4.8–§4.8.9) : quelle matrice méthode×ressource×paramètre faut-il retenir — content/depth/fields/with-defaults/filter/insert/point/start-time/stop-time/with-origin/with-immutability ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | query-matrix (RFC 8040 §4.8–§4.8.9) : quelle matrice méthode×ressource×paramètre faut-il retenir — content/depth/fields/with-defaults/filter/insert/point/start-time/stop-time/with-origin/with-immutability ? | (Agent 2026-12-27) Voir la réponse de read-query-params (RFC 8040 §4.8, RFC 8527 §3.2.2). `with-immutability` : non supporté (RFC 10099 §4.2.2), donc 400 `invalid-value` et aucune capability. |
 
 ### method-response-contract — Contrats des méthodes et Location
 **Status:** todo
@@ -120,7 +120,7 @@ Références : RFC 8040 §§3.6.1–3.6.2, 4.4.1, 4.4.2, 4.5, 4.6, 4.6.1, 4.7, 4
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | method-response-contract (RFC 8040 §4.4.1/§4.5/§4.6/§4.7/§3.6) : quel contrat faut-il retenir — Location enfant, 409 resource-denied, clés corps≡URI, corps RPC input/output ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | method-response-contract (RFC 8040 §4.4.1/§4.5/§4.6/§4.7/§3.6) : quel contrat faut-il retenir — Location enfant, 409 resource-denied, clés corps≡URI, corps RPC input/output ? | (Agent 2026-12-27) Oui. POST : une instance, 201 + `Location`, 409 `resource-denied` (RFC 8040 §4.4.1). PUT/PATCH : clés identiques (§4.5, §4.6.1). DELETE : une seule instance, 204 (§4.7). RPC/action : input obligatoire si un enfant est mandatory, interdit sans input ; 200 avec output, sinon 204 (§3.6.1, §3.6.2, §4.4.2). |
 
 ### conditional-metadata — ETag, Last-Modified et préconditions
 **Status:** todo
@@ -129,23 +129,23 @@ Références : RFC 8040 §§3.6.1–3.6.2, 4.4.1, 4.4.2, 4.5, 4.6, 4.6.1, 4.7, 4
 
 **Export:** non
 
-Le compteur `dsname-seq` ne documente pas l’ETag différent requis pour chaque représentation. RFC 8040 §3.4.1.2 impose aussi que l’ETag du datastore ne change que pour les données de configuration. Les timestamps sont traités en §3.4.1.1 et §3.5.1 ; les préconditions HTTP sont définies par RFC 7232 §§3.1–3.4 et leur ordre par §6.
+Le compteur `dsname-seq` ne documente pas l’ETag différent requis pour chaque représentation. RFC 8040 §3.4.1.2 impose aussi que l’ETag du datastore ne change que pour les données de configuration. Les timestamps sont traités en §3.4.1.1 et §3.5.1 ; les préconditions HTTP sont maintenant dans RFC 9110 §§13.1–13.2 (RFC 7232 obsolétée).
 
 Étapes intermédiaires :
 
 1. Définir les validateurs par ressource et par représentation XML/JSON.
 2. Distinguer les règles de configuration et non-configuration, et le cas co-located NETCONF/running.
-3. Documenter dans la roadmap l’évaluation If-Match, If-Unmodified-Since, If-None-Match et If-Modified-Since dans l’ordre RFC 7232 §6, puis la faire implémenter dans une passe autorisée.
+3. Documenter dans la roadmap l’évaluation If-Match, If-Unmodified-Since, If-None-Match et If-Modified-Since dans l’ordre RFC 9110 §13.2.2, puis la faire implémenter dans une passe autorisée.
 4. Ne pas appliquer un 304 générique aux méthodes autres que GET/HEAD ; documenter le cas 412 et la politique Last-Modified.
 
-Références : RFC 8040 §§3.4.1.1–3.4.1.3, 3.5.1–3.5.2, 4.3 et 5.5 ; RFC 7232 §§2.3, 3.1–3.4 et 6.
+Références : RFC 8040 §§3.4.1.1–3.4.1.3, 3.5.1–3.5.2, 4.3 et 5.5 ; RFC 9110 §§8.8 et 13.1–13.2 (remplace RFC 7232).
 
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | conditional-metadata (RFC 8040 §3.4.1.2/§5.5 + RFC 7232) : quelle politique de validateurs retenir — ETag par représentation, If-None-Match→304 GET/HEAD seulement, 412 sinon ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | conditional-metadata (RFC 8040 §3.4.1.2/§5.5 + RFC 7232) : quelle politique de validateurs retenir — ETag par représentation, If-None-Match→304 GET/HEAD seulement, 412 sinon ? | (Agent 2026-12-27) Oui : ETag par représentation (RFC 8040 §3.5.2), ordre et codes de RFC 9110 §13.2.2 (RFC 7232 obsolétée). `Last-Modified` optionnel (§3.5.1) : ne pas l'émettre est acceptable ; sans lui, ignorer If-Modified-Since et If-Unmodified-Since (RFC 9110 §13.1.3, §13.1.4). |
 
 ### error-contract — Corps d’erreur et table complète
 **Status:** todo
@@ -173,7 +173,7 @@ Références : RFC 8040 §§2.5, 3.6.3, 4.3–4.7, 5.4, 7, 7.1, 8 et 12 + EID 73
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | error-contract (RFC 8040 §7/§7.1/§8 + EID 7311) : quelle politique retenir — 401 authentification, 403/404 autorisation, tension §12 vs §§4.3–4.7 ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | error-contract (RFC 8040 §7/§7.1/§8 + EID 7311) : quelle politique retenir — 401 authentification, 403/404 autorisation, tension §12 vs §§4.3–4.7 ? | (Agent 2026-12-27) 401 pour l'authentification (RFC 8040 §2.5). Refus d'autorisation : suivre la méthode. GET/HEAD : 401 SHOULD ou 404 MAY (§4.3), le 403 n'y est pas prévu (correction) ; retenir 404. POST/PUT/PATCH/DELETE/RPC : 403 (§4.4–§4.7). Table §7 + `missing-element` 400 (EID 7311). Écart au §12 à documenter. |
 
 ### monitoring-capabilities — Module de monitoring et capabilities
 **Status:** todo
@@ -199,14 +199,14 @@ Références : RFC 8040 §§5.1, 6.2, 9–9.3, 11.4 et Appendix B.1.3 ; RFC 6243
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | monitoring-capabilities (RFC 8040 §9/§11.4 + Appendix B.1.3) : quelles capabilities annoncer — defaults MUST, depth/fields/filter/replay/with-defaults — et comment traiter start-time/stop-time ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | monitoring-capabilities (RFC 8040 §9/§11.4 + Appendix B.1.3) : quelles capabilities annoncer — defaults MUST, depth/fields/filter/replay/with-defaults — et comment traiter start-time/stop-time ? | (Agent 2026-12-27) `defaults` obligatoire (RFC 8040 §9.1.2) ; les autres seulement si implémentées (§9.1.1, §11.4). `replay` couvre `start-time`/`stop-time` : ne pas suivre l'exemple Appendix B.1.3. |
 
 ### notification-profile — Notifications, abonnements et YANG-Push
-**Status:** blocked
+**Status:** in_progress
 
 **Complexity:** complex
 
-**Export:** oui
+**Export:** non
 
 **Décision propriétaire du 2026-12-18 :** les profils RESTCONF complets sont
 retenus (SSE, dynamiques, configurés et YANG-Push) ; aucun endpoint NETCONF
@@ -227,24 +227,20 @@ Le module `ietf-restconf-subscribed-notifications@2019-11-17` appartient au bind
 4. Documenter les abonnements configurés : feature `configured`, persistance, receivers, modification par configuration, source-interface/VRF/QoS et absence de mélange avec les opérations dynamiques sur une même subscription.
 5. Relier YANG-Push à `yang-push-profile` et le binding NETCONF à `netconf-binding-scope`.
 6. Décrire l’autorisation NACM selon RFC 8341 §3.4.6 et RFC 8639 §2.1/§2.7, ainsi que l’authentification mutuelle et le heartbeat TLS de RFC 8639 §7/RFC 8650 §3.1.
-7. Appliquer le modèle acté le 2026-12-18 : viser un thread si possible avec
-   les oper push sysrepo ; si RPC/change/oper get impose un thread sysrepo
-   supplémentaire à la souscription, le laisser créé, sans dépasser deux threads
-   sans nouvelle décision. Distinguer ce worker des flux de notifications et
-   vérifier les blocages de l’API client sysrepo synchrone.
+7. Appliquer le modèle acté : viser un thread si possible ; un worker sysrepo
+   supplémentaire est autorisé, sans dépasser deux. Un callback `oper get` sous
+   `SR_SUBSCR_NO_THREAD` ne peut pas répondre à un `sr_get_data()` synchrone si
+   la boucle ne traite pas l’événement pendant l’appel : ce chemin reste bloqué
+   jusqu’au timeout. Ne retenir l’event pipe dans le thread principal que pour
+   les abonnements qui ne créent pas ce cycle d’attente.
 
 Références : RFC 8040 §§6.1–6.4 ; RFC 5277 §4 ; RFC 8639 §§1.3, 2.1–2.9 et §7 ; RFC 8650 §§3–3.4 et §9 + EID 6367/6379 ; RFC 8641 §§3–5 ; RFC 8640 §§1–5 ; RFC 8341 §3.4.6.
-
-```export
-Tu es un architecte notifications RESTCONF. Audit en lecture seule, sans modifier de fichier. La cible demande TOUTES les options, pas un choix entre SSE et abonnements. Le projet contient ietf-restconf-subscribed-notifications@2019-11-17 mais la documentation mélange encore les profils. Lis RFC 8040 §§6.1–6.4, RFC 8639 §§1.3/2.1–2.9/7, RFC 8650 §§3–3.4/9 et errata, RFC 8641 §§3–5 et RFC 8341 §3.4.6. Détaille les streams SSE (NETCONF, additionnels, retry/event/id/Last-Event-ID), les abonnements dynamiques et configurés, YANG-Push, la découverte, les cycles de vie, TLS/NACM et les décisions du propriétaire. Signale que RFC 8640 est un binding NETCONF distinct, exclu du profil actuel faute d’endpoint NETCONF. Ne présume pas que le worker sysrepo est inactif : le modèle vise un thread si possible avec oper push, et autorise un thread sysrepo supplémentaire à la souscription si RPC/change/oper get l’exige, sans dépasser deux threads sans nouvelle décision.
-```
-
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | notification-profile (RFC 8040 §6 + RFC 5277 §4 + RFC 8639/8650/8641) : quel profil complet retenir — SSE, dynamiques, configurés, YANG-Push — et comment appliquer le modèle de threads ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | notification-profile (RFC 8040 §6 + RFC 5277 §4 + RFC 8639/8650/8641) : quel profil complet retenir — SSE, dynamiques, configurés, YANG-Push — et comment appliquer le modèle de threads ? | (Agent 2026-12-27) Tous les profils actés (SSE, RFC 8650, RFC 8639 `configured`, RFC 8641), livrés dans cet ordre : SSE, dynamiques, YANG-Push, configurés. Le mode `SR_SUBSCR_NO_THREAD` est à sonder selon le type de callback. (2026-12-27, propriétaire) Un `oper get` sans worker peut bloquer `sr_get_data()` synchrone jusqu’au timeout si la boucle n’exécute pas le callback ; ne pas retenir ce mode pour ce chemin. |
 
 ### uri-xpath — Conversion URI RESTCONF vers XPath
 **Status:** done
@@ -290,20 +286,22 @@ causé par la conversion.
 
 Les incohérences initiales relevées dans `doc/rfc-audit.md` sont corrigées dans
 la documentation : corps par défaut 1 MiB et non 16384, réponse too-big 400 et
-non 500 (RFC 8040 §7), plain-patch partiel et non simplement « fait », thread 2
-démarré automatiquement par sysrepo sur attache operational change/get ou RPC,
-et statut des couches d’abstraction. Le modèle acté vise un thread si possible
-avec oper push et autorise un thread sysrepo supplémentaire à la souscription si
-nécessaire, sans dépasser deux threads sans nouvelle décision. Les vérifications
-runtime et d’implémentation restent dans la roadmap. Ne pas modifier les
-commentaires ou le code dans cette passe.
+non 500 (RFC 8040 §7), plain-patch partiel et non simplement « fait », modèle
+de threads et statut des couches d’abstraction. La vérification du 2026-12-27 a corrigé
+l’ancienne affirmation de démarrage automatique : le code courant n’a pas de
+worker ni de souscription de notifications ; NACM passe `SR_SUBSCR_NO_THREAD`.
+Le nombre de threads des souscriptions futures reste à mesurer. Le modèle vise
+un thread si possible, avec un maximum de deux ; le callback `oper get` sans
+worker peut bloquer `sr_get_data()` synchrone jusqu’au timeout. Les vérifications
+runtime et d’implémentation restent dans la roadmap. Aucun commentaire de code
+n’est modifié dans cette passe.
 
 **Fait (2026-12-18)** : vérification des cinq incohérences consignées — corps
 par défaut 1 MiB ✓ (architecture.md + groupe 01 + jwt-profile pour le token),
 réponse too-big 400 ✓ (architecture.md + groupe 01 too-big-413 done),
 plain-patch partiel ✓ cohérent (architecture.md + groupe 01 in_progress),
-thread 2 documenté ✓ (architecture.md + AGENTS.md modèle conservé), statut des
-couches ✓ cohérent (abstractions.md = couches in_progress). architecture.md
+modèle de threads documenté selon l’état source (architecture.md + AGENTS.md),
+statut des couches ✓ cohérent (abstractions.md = couches in_progress). architecture.md
 réaligné : deux passages URI→XPath passés de « pas d’implémentation » à
 « Implémentée (2026-12-18) » (wrap ≤ 80 vérifié).
 

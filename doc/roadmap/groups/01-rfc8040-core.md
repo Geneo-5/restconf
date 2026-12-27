@@ -40,9 +40,9 @@ explicitement ; multiplexage ( une connexion = plusieurs streams — pool borné
 TCP + unix + config + POST + parallélisme ).
 
 ### root-discovery — Découverte racine
-**Status:** blocked
-**Complexity:** ambiguous
-**Export:** oui
+**Status:** todo
+**Complexity:** simple
+**Export:** non
 
 `GET /.well-known/host-meta` → relation `restconf` **exactement une**
 (RFC 8040 §3.1, RFC 6415 et best practice RFC 7320) ; la ressource API est
@@ -62,82 +62,23 @@ complète des modules/submodules (RFC 8040 §10) ; voir `yang-library-rfc8040` e
 `schema-resource` pour la récupération optionnelle des schemas (§3.7).
 Gates verts ; sonde verte.
 
-**État consigné (2026-12-18) — blocage.** L’implémentation actuelle sert la
-découverte racine et la ressource API **sans authentification**. Ce choix est
-une **interprétation**, pas une exemption RFC automatique : RFC 8040 §2.5 impose
-d’authentifier l’accès aux ressources protégées, et RFC 8341 §3.2.3 classe
-HEAD/GET sous « read » — ce qui dépend de la ressource visée. Ni §3.1 ni §3.3 ne
-déclarent explicitement si la découverte racine et la ressource API sont
-protégées ou publiques.
+**Décision propriétaire (2026-12-27)** : `/.well-known/host-meta` reste public ;
+`/restconf` et ses sous-ressources sont protégés par JWT. Sans token, répondre
+401 avec `WWW-Authenticate: Bearer` sans `error`. Cela couvre notamment
+`operations` et `yang-library-version`. La ressource API elle-même n’est pas une
+règle de données NACM ; ses ressources de données le sont selon leurs règles.
+L’implémentation actuelle sert encore `/restconf` sans authentification.
 
-Références :
-
-- RFC 8040 §2.5 : « The RESTCONF server MUST authenticate client access to any
-  protected resource. If the RESTCONF client is not authenticated, the server
-  SHOULD send an HTTP response with a "401 Unauthorized" status-line... The
-  error-tag value "access-denied" is used in this case. » + authentification
-  par certificat TLS SHOULD, sinon HTTP authentication MAY ( un schéma du
-  registre HTTP MUST être utilisé ) ; identité RESTCONF = « RESTCONF username »
-  soumise à NACM [RFC 6536] ; pour TLS = dérivée per §7 de RFC 7589 ; sinon =
-  fournie par le schéma HTTP.
-- RFC 8341 §3.2.3 : table des opérations — HEAD/GET → read ; OPTIONS → none ;
-  POST(datastore,data) → create ; POST(operation) → execute ; PUT(data) →
-  create+update ; PUT(datastore) → update ; PATCH → update ; DELETE(data) →
-  delete ; règles d’ancêtres ( HEAD/GET incluent les ancêtres ; PUT/PATCH/DELETE
-  commencent au nœud cible ; POST commence au fils du nœud cible ).
-- RFC 8040 §3.1 : découverte racine — « exactly one "restconf" link relation » ;
-  host-meta.
-- RFC 8040 §3.3 : ressource API — conteneur `{+restconf}` avec enfants `data`
-  ( obligatoire ), `operations?` ( optionnel ), `yang-library-version`
-  ( obligatoire ) ; pas de déclaration explicite de protection.
-
-Question posée au propriétaire (2026-12-18) : quelles ressources API sont
-protégées — découverte racine (`/.well-known/host-meta`) et ressource API
-(`/restconf`) comprises — et faut-il appliquer NACM à ces ressources ?
-
-Options réelles :
-
-- (a) Ressources API publiques ( découverte + API servies sans auth ) —
-  consigner comme choix assumé, pas comme exemption RFC automatique.
-- (b) Ressources API protégées — appliquer l’auth JWT + NACM read sur
-  `/.well-known/host-meta` et `/restconf` ( HEAD/GET → read ).
-- (c) Découverte publique, API protégée — ou l’inverse.
-- (d) Autre approche.
-
-```export
-Tu es un architecte RESTCONF/sysrepo. Le point `root-discovery` ( RFC 8040
-§3.1/§3.3/§2.5 ) est bloqué sur une question de protection des ressources API
-que netopeer2 ne rencontre pas ( serveur NETCONF ; pas de découverte racine
-RESTCONF ). Lis d’abord :
-
-- `doc/roadmap/groups/01-rfc8040-core.md` ( point root-discovery — état
-  consigné ) ;
-- `doc/jwt-profile.md` ( profil JWT — identité = sub ) ;
-- RFC 8040 §2.5 ( authentification des ressources protégées ; identité
-  RESTCONF soumise à NACM ), §3.1 ( découverte racine — une relation restconf ),
-  §3.3 ( ressource API — conteneur {+restconf} avec data obligatoire,
-  operations optionnel, yang-library-version obligatoire ), §4.8 ( matrice des
-  paramètres par ressource ) ;
-- RFC 8341 §3.2.3 ( table HEAD/GET → read ; règles d’ancêtres ).
-
-Contexte projet : serveur RESTCONF en C ( h2c derrière reverse proxy, jamais de
-TLS ), backend sysrepo 5.5.2 + libyang 6.5.2, couches
-http/auth/encode/nacm/store/router, CCN ≤ 10, formatage kernel-style
-( TAB taille 8 + wrap 80 ), 2 threads max, UN chemin d’encodage via libyang.
-L’implémentation actuelle sert `/.well-known/host-meta` et `/restconf` sans
-authentification.
-
-Attendu : une décision consignée sur la protection des ressources API
-( découverte racine + ressource API ), avec les implications sur l’auth JWT et
-NACM ( HEAD/GET → read ), et les références exactes ( sections RFC, lignes de
-code ). Ne pas deviner — relire les sources et les RFC.
-```
+À réaliser : appliquer cette frontière dans le routeur, garder la découverte
+publique, puis vérifier les méthodes HEAD/GET/OPTIONS et les sous-ressources.
+RFC 8040 §2.5 impose l’authentification des ressources protégées ; RFC 8341
+§3.2.3 mappe HEAD/GET vers `read` et OPTIONS vers `none`.
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Propriétaire | Quelles ressources API sont protégées — découverte racine et ressource API comprises — et faut-il appliquer NACM à ces ressources ? | En attente — export consigné ci-dessus ; un autre agent y répondra. |
+| 2026-12-18 | Propriétaire | Quelles ressources API sont protégées — découverte racine et ressource API comprises — et faut-il appliquer NACM à ces ressources ? | (2026-12-27, propriétaire) `/.well-known/host-meta` public, `/restconf` protégé par JWT (option c ; RFC 8040 §2.5, §3.1, §3.3). Sans token : 401 + `WWW-Authenticate: Bearer` (RFC 6750 §3.1). Interprétation de l'agent : la protection couvre les sous-ressources de l'API (`operations`, `yang-library-version`), sans règle NACM de données sur la ressource API. À implémenter : elle est encore servie sans authentification. |
 
 ### media-types-encoding — Médias & encodage
 **Status:** in_progress
@@ -164,7 +105,7 @@ verte. **Reste** : plain patch ( point séparé ci-dessous ).
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | media-types-encoding (RFC 8040 §3.2/§5.2/§11.3) : quelle politique de sélection d'input/output faut-il retenir — Accept géré, 406 si rien d'accepté, 415 si input non supporté, défaut JSON — et faut-il annoncer application/yang-data+json ET +xml comme MUST ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | media-types-encoding (RFC 8040 §3.2/§5.2/§11.3) : quelle politique de sélection d'input/output faut-il retenir — Accept géré, 406 si rien d'accepté, 415 si input non supporté, défaut JSON — et faut-il annoncer application/yang-data+json ET +xml comme MUST ? | (Agent 2026-12-27) Supporter JSON et XML ; la RFC n'en exige qu'un (RFC 8040 §5.2, MUST un, MAY deux). 406 si aucun format de `Accept` n'est supporté, 415 si l'input ne l'est pas, `Content-Type` requis avec corps (§5.2). Sans `Accept` : format de l'input (SHOULD) ; sans input : préférence serveur, JSON (§5.2). |
 
 ### plain-patch — Plain patch (yang-data+xml|json)
 **Status:** in_progress
@@ -205,7 +146,7 @@ réévaluer si un corps de réponse est voulu ).
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | plain-patch (RFC 8040 §4.6/§4.6.1) : statut succès 200 si corps sinon 204 — faut-il émettre un corps sur PATCH réussi ? Et faut-il corriger le couple 404 unknown-element / 405 operation-not-supported consignés comme interprétations ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | plain-patch (RFC 8040 §4.6/§4.6.1) : statut succès 200 si corps sinon 204 — faut-il émettre un corps sur PATCH réussi ? Et faut-il corriger le couple 404 unknown-element / 405 operation-not-supported consignés comme interprétations ? | (Agent 2026-12-27) 204 sans corps est conforme (RFC 8040 §4.6). Cible absente : ne pas créer (§4.6), répondre 404 `invalid-value` comme GET (§4.3), remplacer `unknown-element`. Leaf-list : la valeur ne doit pas changer (§4.6.1) : même valeur → 204, autre valeur → 400 `invalid-value` (choix local). Liste : clés du corps = clés de l'URI, sinon 400 (§4.6.1). |
 
 ### methods-routing — Méthodes & routage
 **Status:** in_progress
@@ -234,7 +175,7 @@ OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` +
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | methods-routing (RFC 8040 §4) : quelle matrice CRUD↔NETCONF faut-il retenir et comment traiter la query sur édition (aujourd'hui 400 global) — insert/point et fields restent des points séparés ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | methods-routing (RFC 8040 §4) : quelle matrice CRUD↔NETCONF faut-il retenir et comment traiter la query sur édition (aujourd'hui 400 global) — insert/point et fields restent des points séparés ? | (Agent 2026-12-27) Matrice RFC 8040 §4 : OPTIONS (§4.1), HEAD (§4.2), GET (§4.3), POST create/RPC (§4.4), PUT create/replace (§4.5), PATCH merge (§4.6), DELETE (§4.7). Remplacer le 400 global : accepter `insert`/`point` sur POST datastore/data et PUT data (§4.8.5, §4.8.6), 400 `invalid-value` pour tout autre paramètre (§4.8). Oui, points séparés. |
 
 ### content-param — Paramètre content
 **Status:** done
@@ -286,9 +227,9 @@ capability poussée. Sonde verte ( grammar + pruning, y compris DEUX instances
 de liste ) ; format/complexity/cppcheck/clang-tidy verts.
 
 ### insert-point — Paramètres insert & point
-**Status:** blocked
-**Complexity:** ambiguous
-**Export:** oui
+**Status:** todo
+**Complexity:** complex
+**Export:** non
 
 §4.8.5 / §4.8.6 : `insert` ( first | last | before | after ) et `point`
 (chemin de l’instance d’insertion) ; POST datastore/data et PUT data,
@@ -302,9 +243,14 @@ notification. **Décision propriétaire (2026-12-17)** :
 implémenter maintenant. **Programmé** : câbler `sr_move_item` ( before/after
 requis ) ; statuts ; sonde.
 
-**État consigné (2026-12-18) — blocage.** La conception figée ( inject-metas
-+ `sr_edit_batch` ) a été relue en profondeur dans les sources sysrepo et
-révèle un cas non résolu : **PUT modification SANS `insert` explicite**.
+**Constat et décision (2026-12-27).** Sysrepo peut déplacer l’instance pendant
+un PUT replace sans `yang:insert` explicite : `EDIT_APPLY_REPLACE_R` conduit à
+`INSERT_FIRST` si aucun ancrage n’est stagé, ce qui contredit l’erratum EID
+6277. Le propriétaire retient l’option (b) : pour un PUT sur une instance
+existante sans `insert`, stager `yang:insert=after` avec le prédécesseur actuel
+comme ancre, ou `first` si la cible est en tête. L’ancre de liste utilise
+`yang:key`; celle d’une leaf-list utilise `yang:value` (RFC 7950 §§7.8.6,
+7.7.9).
 
 Constat relus ( `/tmp/sysrepo/src/edit_diff.c` ) :
 
@@ -352,65 +298,19 @@ Références :
 - libyang : `lyd_compare_single` retourne `LY_ENOT` si l’un est NULL et l’autre
   non ( `/tmp/ci-cold/build-ext/src/libyang/src/tree_data.c` ligne ~1924 ).
 
-Question posée au propriétaire (2026-12-18) : comment implémenter **PUT
-modification SANS `insert` explicite** sachant que sysrepo déduit un déplacement
-depuis l’ordre de l’édition sous le flag REPLACE_R ?
-
-Options réelles :
-
-- (a) Staging en `merge` pour PUT-modification — contourne le flag mais viole
-  la sémantique PUT ( enfants absents ne sont pas supprimés ).
-- (b) Lecture préalable déjà faite par le flux ; stager `yang:insert=after`
-  avec anchor = précédent courant réel → remplacement conserve la position.
-- (c) Consigner PUT-modification sans `insert` comme cas non supporté ( 400 )
-  jusqu’à réévaluation.
-- (d) Autre approche.
-
-```export
-Tu es un architecte RESTCONF/sysrepo. Le point `insert-point` ( RFC 8040
-§4.8.5/§4.8.6 ) est bloqué sur un cas précis que netopeer2 ne rencontre pas
-( il n’implémente pas insert/point ). Lis d’abord :
-
-- `doc/roadmap/groups/01-rfc8040-core.md` ( point insert-point — état
-  consigné ) ;
-- `doc/jwt-profile.md` ( profil JWT — identité = sub ) ;
-- `/tmp/sysrepo/src/edit_diff.c` lignes 99–180 ( sr_edit_op ), 719–760
-  ( sr_edit_userord_is_moved ), 877–960 ( sr_edit_find ), 1590–1646
-  ( sr_edit_apply_move ), 1740–1760 ( pose EDIT_APPLY_REPLACE_R ),
-  4385–4470 ( sr_edit_batch ), 3161–3330 ( sr_edit_add ) ;
-- `/tmp/ci-cold/build-ext/src/libyang/src/tree_data.c` ligne ~1924
-  ( lyd_compare_single — LY_ENOT si l’un est NULL ) ;
-- RFC 8040 §4.8.5/§4.8.6, §4.4.1, §4.5, Appendix B.3.4/B.3.5 ; errata 6277
-  ( Verified/Technical ) et 6271 ( Rejected ).
-
-Contexte projet : serveur RESTCONF en C ( h2c derrière reverse proxy,
-jamais de TLS ), backend sysrepo 5.5.2 + libyang 6.5.2, couches
-http/auth/encode/nacm/store/router, CCN ≤ 10, formatage kernel-style
-( TAB taille 8 + wrap 80 ), 2 threads max, UN chemin d’encodage via
-libyang. Le flux actuel : parser corps → arbre → conversion URI→XPath →
-edit_batch → apply → statuts. La conception figée ( inject-metas +
-edit_batch ) construit l’arbre complet ( ancêtre frais via lyd_new_path
-parent=NULL + corps inséré comme enfant + metas yang:insert injectés )
-puis pose l’opération par défaut sur le haut-niveau.
-
-Le blocage précis : **PUT modification SANS `insert` explicite**. Le
-flag EDIT_APPLY_REPLACE_R posé par sr_edit_apply_replace fait déduire à
-sr_edit_find un déplacement depuis l’ordre de l’édition ( précédent = NULL
-→ INSERT_FIRST ) → l’instance est physiquement déplacée en premier, contre
-EID 6277. netopeer2 ne rencontre pas ce cas.
-
-Attendu : une stratégie consignée pour ce cas ( merge + consigner /
-anchor = précédent réel / cas non supporté / autre ), avec les implications
-sur POST, PUT-création et PUT-modification, et les références exactes
-( lignes sysrepo, sections RFC, errata ). Ne pas deviner — relire les
-sources.
-```
+Plan d’implémentation : accepter `insert`/`point` uniquement pour POST
+datastore/data et PUT data sur des listes/leaf-lists `ordered-by user` ; rejeter
+les autres combinaisons par 400 `invalid-value`. Pour PUT d’une instance
+existante sans `insert`, lire son ordre courant et ajouter l’ancre de
+préservation. Sonder une modification concurrente entre cette lecture et
+`sr_apply_changes` et définir le traitement si la position a changé. POST et
+PUT sur création gardent le comportement `last` par défaut.
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Propriétaire | Comment implémenter PUT modification SANS `insert` explicite sachant que sysrepo déduit un déplacement sous EDIT_APPLY_REPLACE_R ? | En attente — export consigné ci-dessus ; un autre agent y répondra. |
+| 2026-12-18 | Propriétaire | Comment implémenter PUT modification SANS `insert` explicite sachant que sysrepo déduit un déplacement sous EDIT_APPLY_REPLACE_R ? | (2026-12-27, propriétaire) Option (b) : PUT sur une entrée existante sans `insert` → stager `yang:insert=after` avec le prédécesseur actuel comme ancre, ou `first` si elle est en tête (`yang:key` pour une liste, `yang:value` pour une leaf-list ; RFC 7950 §7.8.6, §7.7.9). Conserve la position (RFC 8040 §4.8.5, EID 6277). Sonder une modification concurrente par un autre client sysrepo entre lecture et application. |
 
 ### location-header — En-tête Location sur création
 **Status:** in_progress
@@ -431,7 +331,7 @@ doivent aussi être couverts.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | location-header (RFC 8040 §4.4.1/§5.1) : construire l'URI de l'enfant créé depuis le corps — quelle forme exacte (nom + clés percent-encodées) et faut-il 409 resource-denied sur cible existante ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | location-header (RFC 8040 §4.4.1/§5.1) : construire l'URI de l'enfant créé depuis le corps — quelle forme exacte (nom + clés percent-encodées) et faut-il 409 resource-denied sur cible existante ? | (Agent 2026-12-27) `Location` obligatoire et désigne l'enfant créé (RFC 8040 §4.4.1) : URI du parent + `module:nom` si le module change, `=clé1,clé2` percent-encodées (§3.5.3, EID 5255/7866). Une référence relative est admise (RFC 9110 §10.2.2) et évite de deviner l'hôte du proxy. Cible existante : oui, 409 `resource-denied` (§4.4.1). Corps : exactement une instance (§4.4.1). |
 
 ### put-creation-status — Statut PUT création vs modification
 **Status:** in_progress
@@ -449,7 +349,7 @@ Le point reste `in_progress` jusqu’à la matrice `method-response-contract`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | put-creation-status (RFC 8040 §4.5) : comment distinguer création (201) de modification (204) — lecture préalable NOT_FOUND ou arbre vide suffit-il ? Et faut-il vérifier les clés corps≡URI ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | put-creation-status (RFC 8040 §4.5) : comment distinguer création (201) de modification (204) — lecture préalable NOT_FOUND ou arbre vide suffit-il ? Et faut-il vérifier les clés corps≡URI ? | (Agent 2026-12-27) 201 si créée, 204 si modifiée (RFC 8040 §4.5). Tester l'existence dans running (pas operational), sans confondre une instance masquée par NACM avec une instance absente, et sans la révéler si l'écriture est refusée (403, §4.5). Un arbre vide n'est pas une preuve : un conteneur sans enfant existe peut-être. Clés corps≡URI : MUST (§4.5), sinon 400. |
 
 ### xml-multi-instance — XML > 1 instance → 400
 **Status:** todo
@@ -470,7 +370,7 @@ sans sonde.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | xml-multi-instance (RFC 8040 §4.3) : quelle forme sysrepo renvoie-t-il pour >1 instance en XML — faut-il 400 invalid-value MUST ? Sonde requise avant implémentation. | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | xml-multi-instance (RFC 8040 §4.3) : quelle forme sysrepo renvoie-t-il pour >1 instance en XML — faut-il 400 invalid-value MUST ? Sonde requise avant implémentation. | (Agent 2026-12-27) Oui : plus d'une instance en XML → 400 `invalid-value` (RFC 8040 §4.3, MUST) ; JSON → tableau (§4.3). Compter les instances avec `lyd_find_xpath` sur le résultat ; forme exacte du retour sysrepo à sonder avant de coder. |
 
 ### leaf-default-get — Défaut leaf/leaf-list sur GET
 **Status:** todo
@@ -490,7 +390,7 @@ comportement sysrepo et le mapping avec `with-defaults-operational`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | leaf-default-get (RFC 8040 §3.5.4) : sysrepo renvoie-t-il les défauts YANG sur GET — faut-il les injecter côté serveur ou s'appuyer sur sysrepo ? Et comment traiter basic-mode sous /ds (RFC 8527 §3.2) ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | leaf-default-get (RFC 8040 §3.5.4) : sysrepo renvoie-t-il les défauts YANG sur GET — faut-il les injecter côté serveur ou s'appuyer sur sysrepo ? Et comment traiter basic-mode sous /ds (RFC 8527 §3.2) ? | (Agent 2026-12-27) Sur `/data` : GET d'un leaf/leaf-list non instancié avec défaut → renvoyer la valeur en usage, en ignorant basic-mode (RFC 8040 §3.5.4). S'appuyer sur les nœuds par défaut de sysrepo/libyang, pas d'injection maison (à sonder). Sous `/ds/...:operational`, suivre RFC 8527 §3.2.1 (valeurs « in use »). |
 
 ### operations-listing — Opérations identifiées dans /operations
 **Status:** todo
@@ -514,7 +414,7 @@ d’une action dérivée sous `/ds` reste à vérifier dans `operation-uri`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | operations-listing (RFC 8040 §3.3.2/§3.6) : quelle liste d'opérations servir — RPC des modules implémentés — et comment distinguer /operations/<rpc> de /ds/.../<action> ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | operations-listing (RFC 8040 §3.3.2/§3.6) : quelle liste d'opérations servir — RPC des modules implémentés — et comment distinguer /operations/<rpc> de /ds/.../<action> ? | (Agent 2026-12-27) Lister tous les RPC des modules implémentés, en leaf `empty` (RFC 8040 §3.3.2). Invocation RPC : `POST {+restconf}/operations/<module:rpc>` (§3.6, §4.4.2). Les actions ne sont pas listées : `/data/<chemin>/<action>` (§3.6) ou `/ds/ietf-datastores:operational/<chemin>/<action>` seulement (RFC 8527 §3.1). |
 
 ### entity-tag-datastore — Entity-tag du datastore
 **Status:** in_progress
@@ -534,7 +434,7 @@ Le point reste `in_progress` ; voir `conditional-metadata`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | entity-tag-datastore (RFC 8040 §3.4.1.2/§9.1) : comment calculer l'ETag par représentation (XML/JSON distincts) et ne le faire changer que pour les données de configuration ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | entity-tag-datastore (RFC 8040 §3.4.1.2/§9.1) : comment calculer l'ETag par représentation (XML/JSON distincts) et ne le faire changer que pour les données de configuration ? | (Agent 2026-12-27) ETag distinct par encodage (RFC 8040 §3.4.1.2, §3.5.2) : compteur de génération de running suffixé `-j`/`-x`. Le compteur ne change que sur la configuration et doit voir les écritures des autres clients sysrepo (abonnement module-change, à sonder : risque d'interblocage avec notre propre `sr_apply_changes`). NACM : l'ETag datastore n'est pas filtré par utilisateur (§12). |
 
 ### too-big-413 — too-big → 413
 **Status:** done
@@ -553,7 +453,8 @@ http.c ; réponse trop grande → **400** ( uniforme, pas de fuite d'interne ) d
 
 `Cache-Control` **obligatoire dans chaque réponse** (§5.5, formulation « every
 response » du texte RFC). Les validateurs et
-préconditions suivent RFC 8040 §5.5 et RFC 7232 §§3.1–3.4/§6 : If-None-Match
+préconditions suivent RFC 8040 §5.5 et RFC 9110 §§13.1–13.2 (RFC 7232 est
+obsolétée) : If-None-Match
 peut produire 304 pour GET/HEAD, mais 412 pour les autres méthodes ; If-Match
 et If-Modified-Since doivent être traités selon leur méthode et leur ordre.
 **Audit :** la règle actuelle « 200 + If-None-Match → 304 » est trop générale,
@@ -566,7 +467,7 @@ reste `in_progress` ; voir `conditional-metadata`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | status-caching (RFC 8040 §5.5 + RFC 7232) : quelle politique de validateurs retenir — If-None-Match→304 pour GET/HEAD seulement, 412 sinon, If-Match/If-Modified-Since traités dans l'ordre §6 ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | status-caching (RFC 8040 §5.5 + RFC 7232) : quelle politique de validateurs retenir — If-None-Match→304 pour GET/HEAD seulement, 412 sinon, If-Match/If-Modified-Since traités dans l'ordre §6 ? | (Agent 2026-12-27) RFC 7232 est obsolétée par RFC 9110 ; ordre §13.2.2 : If-Match, puis If-Unmodified-Since, puis If-None-Match, puis If-Modified-Since. If-None-Match faux : 304 pour GET/HEAD, 412 sinon ; If-Match faux : 412. `Cache-Control` dans chaque réponse (RFC 8040 §5.5). |
 
 ### structured-errors — Erreurs structurées
 **Status:** in_progress
@@ -598,7 +499,7 @@ unique.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | structured-errors (RFC 8040 §3.9/§7/§8) : quelle politique de corps — 4xx sauf 403 avec corps, 401 inclus ou non, 5xx MAY — et faut-il couvrir error-app-tag/error-info ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | structured-errors (RFC 8040 §3.9/§7/§8) : quelle politique de corps — 4xx sauf 403 avec corps, 401 inclus ou non, 5xx MAY — et faut-il couvrir error-app-tag/error-info ? | (Agent 2026-12-27) Corps `errors` pour les 4xx sauf 403 (SHOULD, RFC 8040 §7.1), donc aussi sur 401 ; 5xx facultatif (§5.4). `error-app-tag`/`error-info` optionnels (§7.1, §8) : relayer `error-app-tag` YANG quand sysrepo le fournit, sans donnée non lisible. Lecture refusée : 401 SHOULD ou 404 MAY (§4.3), pas 403 ; retenir 404 `invalid-value`. Écriture refusée : 403 (§4.4–§4.7). §12 (401 MUST) contredit ces sections : suivre §4.x et le documenter. |
 
 ### read-query-params — Query params lecture
 **Status:** in_progress
@@ -619,7 +520,7 @@ les erreurs sont à réviser dans `query-matrix` ; le point reste `in_progress`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | read-query-params (RFC 8040 §4.8–§4.8.9) : quelle matrice complète méthode×ressource×paramètre faut-il retenir — content/depth/fields/with-defaults pour lecture, filter/start-time/stop-time pour streams, insert/point pour édition ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | read-query-params (RFC 8040 §4.8–§4.8.9) : quelle matrice complète méthode×ressource×paramètre faut-il retenir — content/depth/fields/with-defaults pour lecture, filter/start-time/stop-time pour streams, insert/point pour édition ? | (Agent 2026-12-27) Oui : `content`, `with-defaults` : GET/HEAD datastore/data (RFC 8040 §4.8.1, §4.8.9) ; `depth`, `fields` : GET/HEAD API/datastore/data (§4.8.2, §4.8.3) ; `insert`, `point` : POST datastore/data, PUT data (§4.8.5, §4.8.6) ; `filter`, `start-time`, `stop-time` : event stream (§4.8.4, §4.8.7, §4.8.8) ; `with-origin` : operational (RFC 8527 §3.2.2). Sinon 400 `invalid-value`. |
 
 ### capabilities — Annonce des capacités
 **Status:** in_progress
@@ -660,7 +561,7 @@ quand les features sont implémentées et vérifiées.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | capabilities (RFC 8040 §9/§9.1/§11.4) : quelles capabilities annoncer — defaults MUST, depth/fields/filter/replay/with-defaults — et comment traiter start-time/stop-time (Appendix B.1.3 vs §9.1.1) ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | capabilities (RFC 8040 §9/§9.1/§11.4) : quelles capabilities annoncer — defaults MUST, depth/fields/filter/replay/with-defaults — et comment traiter start-time/stop-time (Appendix B.1.3 vs §9.1.1) ? | (Agent 2026-12-27) `defaults?basic-mode=...` obligatoire (RFC 8040 §9.1.2) ; puis uniquement ce qui fonctionne : `depth`, `fields` (implémenté depuis le 2026-12-18, à annoncer), `with-defaults` (§9.1.1) ; `filter` et `replay` avec les streams. `start-time`/`stop-time` sont couverts par `replay` (§4.8.7, §9.1.1) : pas de capability propre. |
 
 ### monitoring — Monitoring
 **Status:** todo
@@ -681,7 +582,7 @@ et `notification-profile`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | monitoring (RFC 8040 §9/§9.2) : faut-il servir restconf-state/streams — optionnel si aucun stream — et quelle capability replay faut-il annoncer pour start-time/stop-time ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | monitoring (RFC 8040 §9/§9.2) : faut-il servir restconf-state/streams — optionnel si aucun stream — et quelle capability replay faut-il annoncer pour start-time/stop-time ? | (Agent 2026-12-27) `streams` est optionnel sans stream (RFC 8040 §9.2), mais le servir dès que le stream NETCONF existe (§6.3.1, SHOULD). Annoncer `urn:ietf:params:restconf:capability:replay:1.0` seulement si le replay est supporté (§9.1.1). |
 
 ### notifications — Notifications
 **Status:** todo
@@ -704,15 +605,17 @@ configurés RFC 8639 (feature `configured`) et YANG-Push RFC 8641 via
 aucun endpoint NETCONF co-localisé n’est retenu. Le modèle vise un thread si
 possible avec oper push ; un thread sysrepo supplémentaire à la souscription est
 autorisé si RPC/change/oper get l’exige, sans dépasser deux threads sans nouvelle
-décision. Sysrepo démarre ce worker automatiquement sur attache operational
-change/get ou RPC ; le nombre réel de threads reste à vérifier.
+décision. Le code courant ne contient pas les souscriptions de notifications.
+Mesurer les threads avec les souscriptions réelles ; `SR_SUBSCR_NO_THREAD` sur
+un callback `oper get` peut bloquer `sr_get_data()` synchrone jusqu’au timeout,
+voir `thread-model`.
 
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | notifications (RFC 8040 §6 + RFC 5277 §4) : quel profil retenir — SSE seul, dynamiques, configurés, YANG-Push — et comment annoncer retry/event/id/Last-Event-ID ? | En attente — à répondre par un autre agent. |
+| 2026-12-18 | Audit | notifications (RFC 8040 §6 + RFC 5277 §4) : quel profil retenir — SSE seul, dynamiques, configurés, YANG-Push — et comment annoncer retry/event/id/Last-Event-ID ? | (Agent 2026-12-27) Profils déjà actés le 2026-12-18 (tous RESTCONF). Ordre proposé : SSE NETCONF, dynamiques (RFC 8650), YANG-Push (RFC 8641), configurés (RFC 8639 §2.5). Aucune annonce pour `retry` (MAY), `event`/`id` (SHOULD NOT) ; `Last-Event-ID` seulement si `id` est envoyé (RFC 8040 §6.4). |
 ## Q&A
 
 | Date | De | Question | Réponse |
