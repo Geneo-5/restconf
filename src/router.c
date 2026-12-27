@@ -5,7 +5,8 @@
  * Wired today:
  *   GET /.well-known/host-meta → 200 application/xrd+xml (§3.1, no auth)
  *   OPTIONS <any>              → 204 Allow + Accept-Patch (§4.1, no auth)
- *   GET/HEAD <root>            → 200 conceptual API resource (§3.3, no auth)
+ *   GET/HEAD <root>            → 200 conceptual API resource (§3.3, JWT
+ *   required)
  *   HEAD/GET <root>/data/...   → auth → operational session → NACM(sub) →
  *                                get_subtree → encode → 200 (§4.3)
  *   POST/PUT/PATCH <root>/data/... → auth → running session → NACM(sub) →
@@ -872,6 +873,45 @@ rc_router_error(rc_router_t *r, const rc_http_request_t *req,
 /* flux                                                                */
 /* ------------------------------------------------------------------ */
 
+/* Challenge pose — profil JWT règle 7 / RFC 6750 §3.1 : sans token,
+ * `WWW-Authenticate: Bearer` sans `error` ; token présent mais invalide,
+ * `error="invalid_token"` ajouté. Jamais de cause cryptographique. */
+static void
+rc_router_pose_bearer_challenge(rc_http_response_t *resp, int token_present)
+{
+	if (token_present) {
+		( void )rc_router_add_header(resp, "www-authenticate",
+			"Bearer, error=\"invalid_token\"");
+	} else {
+		( void )rc_router_add_header(resp, "www-authenticate",
+			"Bearer");
+	}
+}
+
+/* Auth-only motif — no session. Fills resp (401 + challenge) and returns -1
+ * on failure; fills *id and returns 0 on success. Caller frees id. */
+static int
+rc_router_auth_only(rc_router_t *r, const rc_http_request_t *req,
+	rc_identity_t *id, rc_http_response_t *resp)
+{
+	const char *auth = rc_router_find_header(req, "authorization");
+
+	memset(id, 0, sizeof(*id));
+	if (!auth) {
+		rc_router_error(r, req, resp, 401, NULL, 0);
+		rc_router_pose_bearer_challenge(resp, 0);
+		rc_identity_free(id);
+		return -1;
+	}
+	if (rc_auth_validate(auth, id) != 0) {
+		rc_router_error(r, req, resp, 401, NULL, 0);
+		rc_router_pose_bearer_challenge(resp, 1);
+		rc_identity_free(id);
+		return -1;
+	}
+	return 0;
+}
+
 /* Auth + session on the given datastore + NACM user. Fills resp (401/500)
  * and returns -1 on failure; fills id/session and returns 0 on success. */
 static int
@@ -880,16 +920,11 @@ rc_router_flux_begin(rc_router_t *r, const rc_http_request_t *req,
 	rc_identity_t *id, rc_store_session_t **sess_out,
 	rc_http_response_t *resp)
 {
-	const char *auth = rc_router_find_header(req, "authorization");
 	int ret;
 
-	memset(id, 0, sizeof(*id));
 	*sess_out = NULL;
 
-	if (!auth || (rc_auth_validate(auth, id) != 0)) {
-		rc_router_error(r, req, resp, 401, NULL, 0); /* uniforme — no
-		                                                detail leaked */
-		rc_identity_free(id);
+	if (rc_router_auth_only(r, req, id, resp) != 0) {
 		return -1;
 	}
 	ret = rc_store_session_start(r->store, ds, sess_out);
@@ -1712,12 +1747,14 @@ rc_router_api_build(rc_router_t *r, const char *fields,
 }
 
 /* §3.3 — conceptual API resource: data + operations + yang-library-version.
- * Static metadata — answered before auth, like discovery. §4.8.3 allows the
- * fields parameter on it; any other parameter → 400 invalid-value. */
+ * JWT required (propriétaire, 2026-12-27) — answered after auth, like any
+ * protected resource. §4.8.3 allows the fields parameter on it; any other
+ * parameter → 400 invalid-value. */
 static void
 rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, int is_head)
 {
+	rc_identity_t id;
 	char path[RC_HTTP_PATH_MAX];
 	char query[256];
 	char fields[512];
@@ -1726,6 +1763,10 @@ rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 	size_t out_len;
 	int ret;
 
+	if (rc_router_auth_only(r, req, &id, resp) != 0) {
+		return;
+	}
+	rc_identity_free(&id); /* static metadata — identity not needed */
 	rc_router_split_path(req->path, path, sizeof(path), query,
 		sizeof(query));
 	if (rc_router_api_parse_fields(query, fields, sizeof(fields)) != 0) {

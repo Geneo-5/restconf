@@ -40,7 +40,7 @@ explicitement ; multiplexage ( une connexion = plusieurs streams — pool borné
 TCP + unix + config + POST + parallélisme ).
 
 ### root-discovery — Découverte racine
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -69,8 +69,16 @@ Gates verts ; sonde verte.
 règle de données NACM ; ses ressources de données le sont selon leurs règles.
 L’implémentation actuelle sert encore `/restconf` sans authentification.
 
-À réaliser : appliquer cette frontière dans le routeur, garder la découverte
-publique, puis vérifier les méthodes HEAD/GET/OPTIONS et les sous-ressources.
+**Implémenté (2026-12-27)** : `/restconf` servi APRÈS validation JWT — motif
+partagé `rc_router_auth_only` ( pas de session, identité jetée — metadata
+statique ) ; challenge posé partout : sans token → `WWW-Authenticate: Bearer`
+sans `error` ; token présent mais invalide → `error="invalid_token"` ( profil
+JWT règle 7 / RFC 6750 §3.1 ) ; `/.well-known/host-meta` et OPTIONS restent
+publics ; sous-ressources déjà protégées via `rc_router_flux_begin` ( même
+motif ). Sonde verte ( serveur réel, h2c ) : `/restconf` sans token → 401 +
+challenge sans `error` ; token invalide → 401 + `error="invalid_token"` ;
+token valide → 200 corps §3.3 ; `/.well-known/host-meta` sans token → 200 ;
+`/restconf/data` sans token → 401 ; OPTIONS → 204 public. Gates verts.
 RFC 8040 §2.5 impose l’authentification des ressources protégées ; RFC 8341
 §3.2.3 mappe HEAD/GET vers `read` et OPTIONS vers `none`.
 
