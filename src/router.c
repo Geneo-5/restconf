@@ -1508,6 +1508,22 @@ rc_router_rpc_fail(rc_router_t *r, const rc_http_request_t *req,
 	rc_router_flux_end(id, session);
 }
 
+/* Sélection de sortie du flux RPC (§5.2) : retourne 0 en succès (out_fmt posé),
+ * non-zéro sinon — le caller pose l'erreur. Sans Accept : format d'input
+ * (SHOULD consigné — pas de préférence serveur quand un input existe). */
+static int
+rc_router_rpc_select_output(const rc_http_request_t *req,
+	rc_encode_format_t input_fmt, rc_encode_format_t *out_fmt)
+{
+	const char *accept = rc_router_find_header(req, "accept");
+
+	*out_fmt = input_fmt;
+	if (!accept || (accept[0] == '\0')) {
+		return 0;
+	}
+	return rc_encode_select_output(accept, out_fmt);
+}
+
 /* Print the RPC output and pose 200 (corps) ou 204 (vide). Libère data + ctx.
  * Retourne 0 en succès, -1 sinon — l'appelant pose l'erreur. */
 static int
@@ -1554,6 +1570,7 @@ rc_router_rpc_flux(rc_router_t *r, const rc_http_request_t *req,
 	rc_identity_t id;
 	rc_store_session_t *session = NULL;
 	rc_encode_format_t fmt = RC_ENCODE_JSON;
+	rc_encode_format_t out_fmt = RC_ENCODE_JSON;
 	void *tree = NULL;
 	rc_store_data_t *data = NULL;
 	int prep;
@@ -1567,6 +1584,13 @@ rc_router_rpc_flux(rc_router_t *r, const rc_http_request_t *req,
 	prep = rc_router_edit_prepare(r, req, &fmt, &tree);
 	if (prep != 0) {
 		rc_router_rpc_fail(r, req, resp, &id, session, prep,
+			"invalid-value");
+		return;
+	}
+	/* Sélection de sortie (§5.2) — voir helper. Échec → 406. */
+	if (rc_router_rpc_select_output(req, fmt, &out_fmt) != 0) {
+		rc_encode_tree_free(tree);
+		rc_router_rpc_fail(r, req, resp, &id, session, 406,
 			"invalid-value");
 		return;
 	}
@@ -1595,7 +1619,7 @@ rc_router_rpc_flux(rc_router_t *r, const rc_http_request_t *req,
 		}
 		return;
 	}
-	if (rc_router_rpc_pose(r, resp, data, fmt) != 0) {
+	if (rc_router_rpc_pose(r, resp, data, out_fmt) != 0) {
 		rc_router_rpc_fail(r, req, resp, &id, session, 500, NULL);
 		return;
 	}

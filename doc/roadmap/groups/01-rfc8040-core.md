@@ -89,7 +89,7 @@ RFC 8040 §2.5 impose l’authentification des ressources protégées ; RFC 8341
 | 2026-12-18 | Propriétaire | Quelles ressources API sont protégées — découverte racine et ressource API comprises — et faut-il appliquer NACM à ces ressources ? | (2026-12-27, propriétaire) `/.well-known/host-meta` public, `/restconf` protégé par JWT (option c ; RFC 8040 §2.5, §3.1, §3.3). Sans token : 401 + `WWW-Authenticate: Bearer` (RFC 6750 §3.1). Interprétation de l'agent : la protection couvre les sous-ressources de l'API (`operations`, `yang-library-version`), sans règle NACM de données sur la ressource API. À implémenter : elle est encore servie sans authentification. |
 
 ### media-types-encoding — Médias & encodage
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -101,13 +101,22 @@ Sans `Accept`, avec un corps de requête, le format d’input **SHOULD** être u
 ou le serveur **MAY** choisir ; sans input, le défaut est la préférence serveur
 (§5.2). **UN chemin d'encodage** via la
 couche `encode` (libyang : `lyd_print_mem` sortie, `lyd_parse_data` entrée) —
-aucune duplication JSON/XML ailleurs. **Progress (2026-12-17)** : sélection
-sortie câblée pour GET ( `Accept` géré, rien d'accepté → **406 uniforme**,
-défaut JSON ) ; sélection entrée câblée au routeur sur les flux avec corps (
-édition + RPC ) — **415 uniforme** si Content-Type non supporté ; corps vide →
-**400 invalid-value** ; parse → **400 invalid-value** si arbre invalide. Sonde
-verte. **Reste** : plain patch ( point séparé ci-dessous ).
+aucune duplication JSON/XML ailleurs.
 
+**Implémenté (2026-12-27)** : sélection sortie câblée pour GET ( `Accept`
+géré, rien d'accepté → **406 uniforme**, défaut JSON ) et pour le flux RPC
+( trou trouvé cette passe — `rc_router_rpc_flux` ignorait `Accept` et posait
+toujours le format d'input ; extraction d'un helper
+`rc_router_rpc_select_output` pour rester sous CCN 10 ; défaut = format d'input
+quand `Accept` absent — SHOULD consigné ; échec → **406** ) ; sélection
+entrée câblée au routeur sur
+les flux avec corps ( édition + RPC ) — **415 uniforme** si Content-Type non
+supporté ; corps vide → **400 invalid-value** ; parse → **400 invalid-value**
+si arbre invalide. Sonde verte ( serveur réel, h2c ) : RPC + `Accept: text/html`
+→ **406** ; RPC sans `Accept` → sélection passe → **405 pose en JSON** ; RPC +
+`Accept: application/yang-data+xml` → sélection passe → **405 pose en XML** ;
+lecture + `Accept: text/html` → **406**. Format de sortie réel posé APRÈS
+exécution — NON SONDÉ ( seul RPC installé = `factory-reset`, destructif ).
 
 **Q&A**
 
