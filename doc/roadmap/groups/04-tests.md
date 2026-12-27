@@ -45,6 +45,13 @@ OpenSSL::SSL + PkgConfig::JSONC + PkgConfig::CRITERION ) ; CI mis à jour (
 cppcheck ✓ ; clang-tidy ✓ ; format-check ✓. JWT/NACM/sérialisation : tranche 2
 couverte ; sérialisation/désérialisation YANG↔JSON : restant.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | unit-tests (criterion) : quelle couverture viser — sérialisation YANG↔JSON reste — et faut-il ajouter des tests store/router ? | En attente — à répondre par un autre agent. |
+
 ### integration-tests — Tests d'intégration
 **Status:** todo
 **Complexity:** complex
@@ -62,6 +69,13 @@ service sysrepo fonctionnel pour les tests système ( get, set, rpc, notif, del
 À évaluer pour integration-tests / e2e-gate plutôt que de dépendre uniquement du
 repo de dev vide.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | integration-tests : faut-il utiliser le plugin oven de sysrepo (get/set/rpc/notif/del) ou le repo de dev vide — quelle topologie pour les tests système ? | En attente — à répondre par un autre agent. |
+
 ### e2e-gate — E2E scripté (gate)
 **Status:** todo
 **Complexity:** complex
@@ -71,6 +85,13 @@ Script obligatoire : démarre le serveur, envoie des requêtes h2c, vérifie
 statuts + corps + effets sur le repo, nettoie. Gate avant tout merge — pas de
 "ça compile" seul. **Ajout en CI dès que integration passe** (validé
 propriétaire, 2026-12-16). Bloqué par integration-tests.
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | e2e-gate : quel script faut-il retenir — démarrage, requêtes h2c, statuts+corps+effets, nettoyage — et faut-il l'ajouter en CI dès que integration passe ? | En attente — à répondre par un autre agent. |
 
 ### fuzz-serialization — Fuzzing sérialisation/désérialisation
 **Status:** todo
@@ -83,6 +104,13 @@ propriétaire, 2026-12-16). Bloqué par integration-tests.
  indisponible. **Après media-types vert** (validé propriétaire, 2026-12-16).
  Bloqué par media-types-encoding.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | fuzz-serialization : libFuzzer via clang ou harnais maison — quelle cible viser (YANG↔JSON, Bearer/JWT, edit-config) et quel corpus ? | En attente — à répondre par un autre agent. |
+
 ### sanitizers-gate — Sanitizers en gate
 **Status:** todo
 **Complexity:** simple
@@ -90,3 +118,9 @@ propriétaire, 2026-12-16). Bloqué par integration-tests.
 
 Build `-DRESTCONF_SANITIZE=ON` (ASan/UBSan) comme gate de vérification en plus
 des niveaux ci-dessus. Ne jamais embarquer en production.
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | sanitizers-gate : faut-il garder ASan/UBSan en gate CI — quelle configuration (RESTCONF_SANITIZE=ON) et faut-il couvrir les tests ? | En attente — à répondre par un autre agent. |

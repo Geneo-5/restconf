@@ -39,6 +39,13 @@ Références à relire : RFC 8040 §§2.1–2.5 et §12 ; RFC 6750 §§1, 2.1 et
 Tu es un architecte RESTCONF/HTTP. Audit en lecture seule, sans modifier le code. Le propriétaire a acté le proxy TLS comme frontière du service et le h2c interne non exposé directement ; le processus ne contient pas de TLS. Lis RFC 8040 §§2.1–2.5 et §12, RFC 6750 §§1/2.1/3–3.1, RFC 8650 §3.1 et RFC 8639 §7. Vérifie les conditions minimales du proxy, la validation des certificats, les options d’authentification client, le 0-RTT et la limitation des ressources. Distingue RFC 6750 §1 (TLS) de §2.1 (en-tête Bearer). Ne propose pas d’ajouter TLS au processus sans nouvelle décision et ne présente pas le h2c seul comme conforme.
 ```
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | transport-profile (RFC 8040 §§2.1–2.5/§12) : quel contrat proxy faut-il retenir — certificat client SHOULD, identité dérivée, 0-RTT désactivé, limitation POST/PUT/PATCH ? | En attente — à répondre par un autre agent. |
+
 ### operation-uri — Distinction RPC, actions et datastores
 **Status:** todo
 
@@ -57,6 +64,13 @@ La documentation actuelle associe un POST RPC à `/ds/ietf-datastores:operationa
 
 Références : RFC 8040 §§3.3.2, 3.6, 3.6.1–3.6.3 et 4.4.2 ; RFC 8527 §§3.1–3.2 ; RFC 8342 §§6.1–6.2.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | operation-uri (RFC 8040 §3.6/§4.4.2 + RFC 8342 §6.2) : quelle matrice URI retenir — /operations/<rpc> et /data/<rd>/<action> — et comment traiter /ds ? | En attente — à répondre par un autre agent. |
+
 ### query-matrix — Matrice des paramètres de requête
 **Status:** todo
 
@@ -74,6 +88,13 @@ Le rejet global d’une query sur l’API est trop large : RFC 8040 §4.8.2 auto
 4. Réviser les points `root-discovery`, `read-query-params`, `insert-point`, `with-origin` et `immutability-profile` sans changer le code dans cette passe.
 
 Références : RFC 8040 §§4.2, 4.8–4.8.9 et §9.1.1 ; RFC 8527 §3.2.2 ; RFC 10099 §4.2.2 ; RFC 8040 EID 6277.
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | query-matrix (RFC 8040 §4.8–§4.8.9) : quelle matrice méthode×ressource×paramètre faut-il retenir — content/depth/fields/with-defaults/filter/insert/point/start-time/stop-time/with-origin/with-immutability ? | En attente — à répondre par un autre agent. |
 
 ### method-response-contract — Contrats des méthodes et Location
 **Status:** todo
@@ -94,6 +115,13 @@ Les points `location-header`, `put-creation-status` et `methods-routing` ne couv
 
 Références : RFC 8040 §§3.6.1–3.6.2, 4.4.1, 4.4.2, 4.5, 4.6, 4.6.1, 4.7, 4.8.6 et §5.1.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | method-response-contract (RFC 8040 §4.4.1/§4.5/§4.6/§4.7/§3.6) : quel contrat faut-il retenir — Location enfant, 409 resource-denied, clés corps≡URI, corps RPC input/output ? | En attente — à répondre par un autre agent. |
+
 ### conditional-metadata — ETag, Last-Modified et préconditions
 **Status:** todo
 
@@ -111,6 +139,13 @@ Le compteur `dsname-seq` ne documente pas l’ETag différent requis pour chaque
 4. Ne pas appliquer un 304 générique aux méthodes autres que GET/HEAD ; documenter le cas 412 et la politique Last-Modified.
 
 Références : RFC 8040 §§3.4.1.1–3.4.1.3, 3.5.1–3.5.2, 4.3 et 5.5 ; RFC 7232 §§2.3, 3.1–3.4 et 6.
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | conditional-metadata (RFC 8040 §3.4.1.2/§5.5 + RFC 7232) : quelle politique de validateurs retenir — ETag par représentation, If-None-Match→304 GET/HEAD seulement, 412 sinon ? | En attente — à répondre par un autre agent. |
 
 ### error-contract — Corps d’erreur et table complète
 **Status:** todo
@@ -133,6 +168,13 @@ Une politique historique « 401 sans corps » ne correspond pas à RFC 8040 §7.
 
 Références : RFC 8040 §§2.5, 3.6.3, 4.3–4.7, 5.4, 7, 7.1, 8 et 12 + EID 7311 ; RFC 8341 §3.4.3.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | error-contract (RFC 8040 §7/§7.1/§8 + EID 7311) : quelle politique retenir — 401 authentification, 403/404 autorisation, tension §12 vs §§4.3–4.7 ? | En attente — à répondre par un autre agent. |
+
 ### monitoring-capabilities — Module de monitoring et capabilities
 **Status:** todo
 
@@ -151,6 +193,13 @@ RFC 8040 §9 impose le module `ietf-restconf-monitoring` ; §9.1 impose le conte
 5. Relier l’inventaire des capabilities à `schema-resource` et `yang-library-rfc8040`, et aux streams de `notification-profile`.
 
 Références : RFC 8040 §§5.1, 6.2, 9–9.3, 11.4 et Appendix B.1.3 ; RFC 6243 §§2–4 ; RFC 8527 §§3.2.1–3.2.2 ; RFC 10099 §4.2.2.
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | monitoring-capabilities (RFC 8040 §9/§11.4 + Appendix B.1.3) : quelles capabilities annoncer — defaults MUST, depth/fields/filter/replay/with-defaults — et comment traiter start-time/stop-time ? | En attente — à répondre par un autre agent. |
 
 ### notification-profile — Notifications, abonnements et YANG-Push
 **Status:** blocked
@@ -189,6 +238,13 @@ Références : RFC 8040 §§6.1–6.4 ; RFC 5277 §4 ; RFC 8639 §§1.3, 2.1–2
 ```export
 Tu es un architecte notifications RESTCONF. Audit en lecture seule, sans modifier de fichier. La cible demande TOUTES les options, pas un choix entre SSE et abonnements. Le projet contient ietf-restconf-subscribed-notifications@2019-11-17 mais la documentation mélange encore les profils. Lis RFC 8040 §§6.1–6.4, RFC 8639 §§1.3/2.1–2.9/7, RFC 8650 §§3–3.4/9 et errata, RFC 8641 §§3–5 et RFC 8341 §3.4.6. Détaille les streams SSE (NETCONF, additionnels, retry/event/id/Last-Event-ID), les abonnements dynamiques et configurés, YANG-Push, la découverte, les cycles de vie, TLS/NACM et les décisions du propriétaire. Signale que RFC 8640 est un binding NETCONF distinct, exclu du profil actuel faute d’endpoint NETCONF. Ne présume pas que le worker sysrepo est inactif : le modèle vise un thread si possible avec oper push, et autorise un thread sysrepo supplémentaire à la souscription si RPC/change/oper get l’exige, sans dépasser deux threads sans nouvelle décision.
 ```
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | notification-profile (RFC 8040 §6 + RFC 5277 §4 + RFC 8639/8650/8641) : quel profil complet retenir — SSE, dynamiques, configurés, YANG-Push — et comment appliquer le modèle de threads ? | En attente — à répondre par un autre agent. |
 
 ### uri-xpath — Conversion URI RESTCONF vers XPath
 **Status:** done

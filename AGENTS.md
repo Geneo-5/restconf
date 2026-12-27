@@ -82,6 +82,17 @@ Couches dans `doc/abstractions.md` ( cadre EBIOS ) : `http`/`auth`/`encode`/`nac
 
 `doc/roadmap/README.md` documente le format (groupes `groups/NN-slug.md` où `NN` est la position vivante de la backlog et disparaît à l'archivage ; points identifiés par slugs stables ; blocs `export` pour déléguer à un autre modèle ; archivage des groupes finis). Le numéro ne doit JAMAIS apparaître dans les références — utiliser les slugs. Consulter l'index avant de commencer un chantier ; mettre à jour statuts et Q&A au fil de l'eau.
 
+**Règle de passage en ambigu.** Si un point devient ambigu (décision ou
+information manquante que l'agent ne maîtrise pas), ne pas rester bloqué ni
+deviner : (1) marquer le point `Status: blocked` + `Complexity: ambiguous` +
+`Export: oui` ; (2) consigner l'état — constat détaillé, références exactes
+(lignes de sources, sections RFC, errata), options réelles — dans le point ;
+(3) ajouter un bloc `export` auto-contenu (contexte projet + lecture préalable
++ question précise + livrable attendu) ; (4) ajouter une entrée Q&A ; (5) mettre
+à jour l'index ; (6) **passer au point suivant** — l'avancée du projet ne
+dépend pas d'une réponse unique. Ne revenir au point bloqué qu'une fois la
+réponse consignée dans Q&A.
+
 ## Tests
 
 Stratégie (décision propriétaire, 2026-12-16) : **multiplier les stratégies** — unitaires (cmocka), intégration (serveur h2c réel contre le repo sysrepo de dev), e2e scripté en gate, fuzzing sur la sérialisation/désérialisation (libFuzzer via clang), sanitizers (`-DRESTCONF_SANITIZE=ON`) en gate. Voir le groupe tests dans `doc/roadmap/`. Ne pas prétendre à une couverture qui n'existe pas.

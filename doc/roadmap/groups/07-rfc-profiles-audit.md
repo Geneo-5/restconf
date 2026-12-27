@@ -39,6 +39,13 @@ Références : RFC 8527 §§2, 3.1 et 3.2 ; RFC 8342 §§5.1–5.3, 6.2 et 7 ; R
 Tu es un architecte NMDA/RESTCONF. Audit en lecture seule, sans modifier de fichier. Le propriétaire a acté que le périmètre est tous les datastores gérés par sysrepo. Le projet veut exposer des ressources /ds/<datastore> avec sysrepo. Lis RFC 8527 §§2/3.1/3.2, RFC 8342 §§5.1–5.3/6.2/7, RFC 8808 §§3–4, RFC 10016 et RFC 8525 §3. Inventorie les datastores sysrepo et leurs identités, traite les datastores dynamiques exclus de §3.2 et documente la correspondance /data avec operational. Sépare clairement le périmètre sysrepo acté des résidus RFC (intended/system notamment) et des limites backend ; ne déduis pas qu’un datastore en lecture seule par nature peut être modifié.
 ```
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | datastore-profile (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running/candidate/startup MAY, factory-default — et comment documenter intended/system comme résidus ? | En attente — à répondre par un autre agent. |
+
 ### with-origin-defaults — with-origin et with-defaults
 **Status:** in_progress
 
@@ -57,6 +64,13 @@ RFC 8527 §3.2.2 limite `with-origin` à `{+restconf}/ds/ietf-datastores:operati
 
 Références : RFC 8527 §§3.2–3.2.2 ; RFC 8342 §5.3.4 et §7 ; RFC 8040 §§3.5.4, 4.8.9, 5.3–5.3.2 et 9.1.2 ; RFC 6243 §§2–4 et §6.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | with-origin-defaults (RFC 8527 §3.2.1/§3.2.2 + RFC 8342 §5.3.4) : quelle matrice retenir — /data vs operational, report-all/trim/explicit/report-all-tagged, origin top-level requis ? | En attente — à répondre par un autre agent. |
+
 ### yang-library-nmda — YANG library NMDA
 **Status:** todo
 
@@ -74,6 +88,13 @@ La feuille `yang-library-version` de RFC 8040 §3.3.3 indique seulement la révi
 4. Ne pas marquer la découverte NMDA done sur la seule présence de la feuille de version.
 
 Références : RFC 8527 §2 ; RFC 8525 §§1 et 3 ; RFC 8040 §§3.3.3, 3.7, 10 et 10.1.
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | yang-library-nmda (RFC 8527 §2 + RFC 8525 §3 + RFC 8040 §10) : quelle découverte retenir — révision 2019-01-04, liste complète modules/submodules, content-id ? | En attente — à répondre par un autre agent. |
 
 ### nacm-enforcement — Application NACM et mapping identité
 **Status:** in_progress
@@ -107,6 +128,13 @@ Références : RFC 8341 §§3.2.1–3.2.5, 3.3.1–3.3.5, 3.4.1–3.4.6 ; RFC 86
 Tu es un expert NACM/RFC 8341 et sysrepo. Audit en lecture seule, sans modifier de code. Le propriétaire a acté que le JWT fournit `sub` à la session sysrepo, que sysrepo assure le backend NACM et que libyang traite les données YANG, sans mapping de rôles maison. Lis RFC 8341 §§3.2.1–3.2.5, 3.3.1–3.3.5 et 3.4.1–3.4.6. Vérifie quels contrôles de sysrepo 5.5.2 restent nécessaires pour lectures, éditions `edit-config`, RPC et nœuds/actions, le mapping CRUDX des nouveaux datastores, les cinq contrôles globaux, les quatre types de règles et la recovery session/premier démarrage. Ne confonds pas omission de lecture, rejet d’écriture et exécution RPC et ne présente pas la délégation comme une preuve de conformité.
 ```
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | nacm-enforcement (RFC 8341 §§3.2.1–3.2.5/§3.3/§3.4) : quels contrôles vérifier dans sysrepo — lectures omises, écritures rejetées, RPC exécutées, contrôles globaux, recovery session ? | En attente — à répondre par un autre agent. |
+
 ### jwt-rfc9068 — Cohérence du profil JWT avec RFC 9068
 **Status:** blocked
 
@@ -132,6 +160,13 @@ Références : RFC 9068 §§2.1–2.2, 3 et 4 ; RFC 6750 §§1, 2.1–2.3 et 3�
 ```export
 Tu es un expert JWT/OAuth. Audit en lecture seule, sans modifier de fichier. Le propriétaire a acté un profil local HMAC avec user keyring partagé entre containers ; ce profil est une dérogation à RFC 9068, pas une cible conforme. Il utilise typ=at+jwt, HS256/384/512 uniquement, requiert iss/sub/exp mais pas aud ; la sélection par iss non vérifié choisit seulement la clé. Lis RFC 9068 §§2.1/2.2/3/4, RFC 6750 §§1/2.1–2.3/3–3.1 et RFC 8725 §§3.8–3.9/3.11. Inventorie les résidus : RS256, claims requis, iss/aud, typ et casse, leeway, sources issuer/clés, chiffrement/claims d’authentification, WWW-Authenticate/invalid_token et méthodes Bearer. Ne modifie pas les décisions du propriétaire et ne propose pas de contournement.
 ```
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | jwt-rfc9068 (RFC 9068 §§2.1–2.2/§4) : quels résidus inventorier — RS256, claims requis, typ casse, leeway, sources issuer/clés — et comment documenter la dérogation ? | En attente — à répondre par un autre agent. |
 
 ### immutability-profile — RFC 10099 et with-immutability
 **Status:** blocked
@@ -163,6 +198,13 @@ Références : RFC 10099 §§3, 4.1, 4.2.2, 5–6, 8 et 10.3 ; RFC 10016.
 ```export
 Tu es un architecte RESTCONF/NMDA et un expert RFC 10099/10016. Audit en lecture seule, sans modifier de fichier. Le propriétaire a acté que RFC 10099/10016 ne sont pas implémentables avec le sysrepo actuel, car non supportés ; ils restent un résidu backend à contrôler à chaque nouvelle version de sysrepo. Lis RFC 10099 §§3, 4.1, 4.2.2, 5–6, 8 et 10.3 ainsi que RFC 10016. Explique les datastores valides (system, intended, operational), le paramètre with-immutability sans valeur, les erreurs unknown-element et 400 invalid-value, les types de nœuds, l’héritage, l’annotation immutable et les interactions NACM. Ne propose pas d’annoncer la capability sans implémentation et ne présente pas le résidu comme conforme.
 ```
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | immutability-profile (RFC 10099 §§3–6/§8/§10.3 + RFC 10016) : faut-il refaire l'inventaire à chaque nouvelle version de sysrepo — quelle capability annoncer ? | En attente — à répondre par un autre agent. |
 
 ### yang-references — Numéros RFC YANG
 **Status:** done
@@ -226,6 +268,13 @@ Références : RFC 6750 §§1, 2.1–2.3 et 3–3.1 ; RFC 9068 §4 ; RFC 8040 §
 Tu es un expert OAuth/Bearer et RESTCONF. Audit en lecture seule, sans modifier de fichier. Le propriétaire a acté une réponse 401 RESTCONF avec `WWW-Authenticate: Bearer error=invalid_token`, `Authorization: Bearer` comme unique méthode, et un refresh token via `/auth` documenté comme flux OAuth distinct. Form-body et query sont exclus explicitement : la cible exhaustive RFC 6750 n’est pas revendiquée. Lis RFC 6750 §§1/2.1–2.3/3–3.1, RFC 9068 §4 et RFC 8040 §2.5. Vérifie la cohérence du challenge, de l’absence de fuite, du refresh `/auth` et de TLS sans confondre 401 RESTCONF et refresh token. Ne modifie aucun fichier.
 ```
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | bearer-methods (RFC 6750 §§2.1–2.3/§3 + RFC 9068 §4) : quel challenge retenir — WWW-Authenticate Bearer error=invalid_token — et comment documenter l'exclusion form-body/query ? | En attente — à répondre par un autre agent. |
+
 ### yang-push-profile — Abonnements aux datastores YANG-Push
 **Status:** blocked
 
@@ -262,6 +311,13 @@ Références : RFC 8641 §§3–5 ; RFC 8650 §3, §3.3 et appendice A ; RFC 863
 ```export
 Tu es un architecte YANG-Push/RESTCONF. Audit en lecture seule. La cible demande toutes les options et le projet ne documente pas encore RFC 8641. Lis RFC 8641 §§3–5, RFC 8650 §3/§3.3/appendice A, RFC 8639 §§1.3/2.4–2.9/7 et RFC 8341 §3.4.6. Inventorie les modules/features, les modes périodique et on-change, filtres, replay, encodages, QoS, receivers, abonnements configurés/dynamiques, NACM et les décisions de threads. Ne présume pas que ietf-yang-push est installé et ne modifie aucun fichier.
 ```
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | yang-push-profile (RFC 8641 §§3–5 + RFC 8650 §3) : quels modes retenir — périodique et on-change — et comment documenter filtres/dampening/QoS ? | En attente — à répondre par un autre agent. |
 
 ### netconf-binding-scope — Binding NETCONF RFC 8640
 **Status:** done

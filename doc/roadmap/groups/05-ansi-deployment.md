@@ -91,6 +91,13 @@ sysrepo 5.5.2 :
   `common.sh` posés (miroir netopeer2, installation des modules via `sysrepoctl`
   à l'install) ; binaire en `CMAKE_INSTALL_SBINDIR`. deb/systemd en suspens.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | install-packaging : quel utilisateur de service retenir — même que netconf/sysrepo — et faut-il un paquet deb + systemd optionnel ? | En attente — à répondre par un autre agent. |
+
 ### reverse-proxy — Reverse proxy & déploiement
 **Status:** todo
 **Complexity:** simple
@@ -99,3 +106,9 @@ sysrepo 5.5.2 :
 Documentation de la topologie : reverse proxy terminant HTTPS (HTTP/1.1, h2 ou
 h3) devant le serveur h2c. Pas de TLS dans le processus. **Haproxy** installé —
 proxy retenu (2026-12-16). Bloqué par install-packaging.
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | reverse-proxy : quelle topologie haproxy retenir — quel contrat (HTTPS terminal, transfert sans altérer les URI) et faut-il documenter le profil ? | En attente — à répondre par un autre agent. |

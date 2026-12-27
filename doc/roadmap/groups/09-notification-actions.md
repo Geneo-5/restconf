@@ -22,6 +22,13 @@ l’implémentation.
 
 Références : RFC 8040 §§6.1–6.4 et §3.8 ; RFC 5277 §4.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | notification-sse (RFC 8040 §6.1–§6.4 + RFC 5277 §4) : quel profil SSE retenir — NETCONF SHOULD, retry/event/id/Last-Event-ID — et comment annoncer location ? | En attente — à répondre par un autre agent. |
+
 ### notification-subscriptions — Abonnements RFC 8639/8650
 **Status:** blocked
 **Complexity:** simple
@@ -35,6 +42,13 @@ subscription.
 
 Références : RFC 8639 §§1.3, 2.1–2.9 et §7 ; RFC 8650 §§3–3.4 et §9.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | notification-subscriptions (RFC 8639/8650 §§3–3.4) : quels abonnements retenir — dynamiques et configurés — et comment documenter establish/modify/delete/kill ? | En attente — à répondre par un autre agent. |
+
 ### notification-yang-push — YANG-Push RFC 8641
 **Status:** blocked
 **Complexity:** simple
@@ -45,3 +59,9 @@ les modes périodique et on-change, anchor-time, dampening-period, change-type,
 filtres, replay, encodages, QoS/DSCP, receivers, NACM et cycles de vie.
 
 Références : RFC 8641 §§3–5 ; RFC 8650 §3 et §3.3 ; RFC 8341 §3.4.6.
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | notification-yang-push (RFC 8641 §§3–5) : quels modes retenir — périodique et on-change — et comment documenter filtres/dampening/QoS ? | En attente — à répondre par un autre agent. |

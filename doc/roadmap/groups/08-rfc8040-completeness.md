@@ -40,6 +40,13 @@ structure imposée et sa récupération utilise `Accept: application/yang`.
 
 Références : RFC 8040 §§1.3 et 3.7 ; RFC 8525 §§3–4 ; RFC 8527 §2.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | schema-resource (RFC 8040 §3.7 + RFC 8525) : faut-il servir les modules YANG — leaf schema, URL, media type application/yang — ou bloquer explicitement ? | En attente — à répondre par un autre agent. |
+
 ### yang-library-rfc8040 — Bibliothèque YANG complète
 **Status:** todo
 
@@ -65,6 +72,13 @@ NMDA ultérieur, avec datastores/schemas et `content-id`.
 
 Références : RFC 8040 §§1.3, 3.3.3, 10 et 10.1 ; RFC 8525 §§3–4 ; RFC 8527 §2.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | yang-library-rfc8040 (RFC 8040 §10/§10.1 + RFC 8525) : quelle liste exposer — tous les modules/submodules — et comment vérifier content-id ? | En attente — à répondre par un autre agent. |
+
 ### metadata-encoding — Métadonnées RESTCONF
 **Status:** todo
 
@@ -89,6 +103,13 @@ d’héritage et de top-level ; elles ne doivent pas être encodées maison.
 
 Références : RFC 8040 §§4.8.9 et 5.3–5.3.2 ; RFC 7952 ; RFC 6243 §6 ;
 RFC 8342 §§5.3.4 et 7 ; RFC 10099 §§4–6.
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | metadata-encoding (RFC 8040 §5.3 + RFC 7952 + RFC 6243 §6) : quelle matrice annotation retenir — default/origin/immutable, héritage, top-level ? | En attente — à répondre par un autre agent. |
 
 ### netconf-coexistence — Coexistence et capabilities NETCONF
 **Status:** done

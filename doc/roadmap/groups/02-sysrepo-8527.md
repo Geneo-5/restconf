@@ -57,6 +57,13 @@ l’émetteur — extraction côté RESTCONF programmée, non implémentée.
 **Reste** : atomicité candidate ( scope = running au départ — consigné )
 ; errors-atomicity ( corps structurés câblés — point structured-errors ).
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | session-lifecycle (RFC 6241 §7.2/§8.5 + RFC 8527) : quelle garantie d'atomicité sysrepo offre-t-il — faut-il documenter candidate/running et vérifier rollback-on-error ? | En attente — à répondre par un autre agent. |
+
 ### datastores-8527 — Datastores RFC 8527
 **Status:** in_progress
 **Complexity:** complex
@@ -119,6 +126,13 @@ absents de sysrepo (`intended`, `system`, et tout autre cas non géré) restent
 inventoriés comme écarts résiduels ; ils ne sont pas présentés comme couverts
 par cette décision de périmètre.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | datastores-8527 (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running MAY, candidate/startup/factory-default — et comment traiter intended (absent de sysrepo) ? | En attente — à répondre par un autre agent. |
+
 ### with-defaults-operational — with-defaults sur operational
 **Status:** in_progress
 **Complexity:** complex
@@ -138,6 +152,13 @@ lecture et la capability operational est poussée. **Audit :** ne pas dire
 (RFC 8527 §3.2.1). Le rendu 200 avec données opérationnelles réelles n’est pas
 vérifié ; le point reste `in_progress`.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | with-defaults-operational (RFC 8527 §3.2.1) : quelle sémantique operational retenir — report-all/trim/explicit/report-all-tagged — et faut-il annoncer la capability ? | En attente — à répondre par un autre agent. |
+
 ### with-origin — with-origin
 **Status:** in_progress
 **Complexity:** complex
@@ -156,6 +177,13 @@ configuration data nodes. `default` n’est utilisé que sans autre source et
 `unknown` est recommandé si la source ne peut pas être déterminée avec exactitude.
 **Audit :** le point reste `in_progress` ; vérifier le flag sysrepo, les annotations
 réelles et l’omission avant de le marquer done.
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | with-origin (RFC 8527 §3.2.2 + RFC 8342 §5.3.4/§7) : comment vérifier le flag sysrepo et les annotations origin réelles — omission hérite du parent, top-level requis ? | En attente — à répondre par un autre agent. |
 
 ### libyang-context — Contexte libyang & modules
 **Status:** done
@@ -180,6 +208,12 @@ et §8.5 rend `rollback-on-error` conditionnel à une capability. Documenter le
 comportement réel en cas d’erreur et distinguer candidate/running. **Programmé** :
 mapping complet des erreurs sysrepo et vérification du rollback ; sonde.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | errors-atomicity (RFC 6241 §7.2/§8.5 + RFC 8040 §7) : quel mapping complet sysrepo→corps structuré faut-il retenir et quelle garantie de rollback existe-t-il ? | En attente — à répondre par un autre agent. |
 ## Q&A
 
 | Date | De | Question | Réponse |

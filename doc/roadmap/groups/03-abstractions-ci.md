@@ -31,6 +31,13 @@ d'une lib.
  câblé). Reste : vérification finale que aucun symbole externe n'apparaît hors
  de sa couche.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | couches (doc/abstractions.md) : rc_store_session_raw est-il justifié comme point de passage store/nacm — faut-il le supprimer ou le documenter ? | En attente — à répondre par un autre agent. |
+
 ### headers-refcounted — Headers à référence comptée
 **Status:** todo
 **Complexity:** complex
@@ -47,6 +54,13 @@ d'une lib.
  Corps : PAS de référence comptée — copie bornée obligatoire ( consigné dans
  doc/architecture.md ).
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | headers-refcounted (nghttp2 on_header_callback2) : faut-il remplacer l'assembly par copie bornée par référence comptée — quelle stratégie de durée de vie ? | En attente — à répondre par un autre agent. |
+
 ### drop-body-pre-auth — Drop du corps avant auth
 **Status:** todo
 **Complexity:** simple
@@ -59,6 +73,13 @@ d'une lib.
  est soumise à la fin du flux ; aucun corps transmis au routeur. Voir
  doc/architecture.md « Flux de requête ».
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | drop-body-pre-auth : faut-il désactiver l'assembly du corps pré-auth — quelle réponse uniforme poser à la fin du flux ? | En attente — à répondre par un autre agent. |
+
 ### config-libconfig — Fichier de config via libconfig
 **Status:** todo
 **Complexity:** simple
@@ -70,6 +91,13 @@ d'une lib.
  `strtok_r` ) par libconfig ; priorité `--bind` > `--config` > défaut conservée
  ; sonde.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | config-libconfig : faut-il remplacer le parser maison de bind par libconfig — quelle priorité conserver (--bind > --config > défaut) ? | En attente — à répondre par un autre agent. |
+
 ### doxygen — Documentation doxygen
 **Status:** todo
 **Complexity:** simple
@@ -79,6 +107,13 @@ d'une lib.
  les en-têtes et fonctions publiques ; sortie dans `doc/doxygen/` ; wrapée à 80
  colonnes. **Programmé** : ajouter Doxyfile + cible `doxygen` ; vérifier que la
  sortie est générée ; ne pas committer la sortie générée ( gitignorer ).
+
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | doxygen : quelle structure deDoxyfile retenir — sortie gitignorée, commentaires /// dans les en-têtes — et faut-il une cible CI ? | En attente — à répondre par un autre agent. |
 
 ### thread-model — Modèle de threads (objectif 1, maximum 2)
 **Status:** in_progress
@@ -112,6 +147,13 @@ YANG RESTCONF ; il faut éviter ce chemin lorsque oper push suffit et vérifier
 le nombre réel de threads. Ne pas déduire l’inactivité du worker de l’absence
 d’un `pthread` dans `main.c`.
 
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | thread-model : sysrepo démarre-t-il réellement un thread à l'attache operational — faut-il vérifier le nombre réel et la file bornée 256 ? | En attente — à répondre par un autre agent. |
+
 ### ci-github — CI GitHub
 **Status:** done
 **Complexity:** simple
@@ -141,3 +183,9 @@ d’un `pthread` dans `main.c`.
  `doc/abstractions.md` (matrice mise à jour) ; json-c exclu volontairement
  (imposé par ffrouting) ; revue complète avant le premier déploiement (groupe
  ansi-deployment).
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2026-12-18 | Audit | ebios-review : quelle matrice gravité×probabilité faut-il documenter dans doc/abstractions.md avant le premier déploiement ? | En attente — à répondre par un autre agent. |
