@@ -358,19 +358,31 @@ Le point reste `in_progress` jusqu’à la matrice `method-response-contract`.
 
 §4.3 : retrieval sur leaf-list/list identifiant **plus d'une instance** + XML →
 **400 invalid-value** MUST ; JSON → tableau JSON ( timestamp/entity-tag associé
-au premier ) ; >1 élément XML MUST NOT être retourné. **Consigné — SONDE
-REQUISE**
-: libyang n'a pas de `lyd_next_sibling` publique ; vérifier la forme renvoyée
-par
-sysrepo pour >1 instance avant d'implémenter ( ne pas deviner ). Ne pas attaquer
-sans sonde.
+au premier ) ; >1 élément XML MUST NOT être retourné.
 
+**Sonde réalisée (2026-12-27)** — édition réelle dans le repo de dev ( nacm /
+rule-list, 2 instances `sonde-a`/`sonde-b`, nettoyage vérifié ) + arbre en
+mémoire :
+
+- Haut-niveau renvoyé par `sr_get_data` = **le conteneur parent**
+  ( ex. `nacm` ), PAS les instances elles-mêmes — même quand le chemin
+  demandé est la liste elle-même. Les instances apparaissent comme
+  enfants de la liste imbriquée dans l'arbre renvoyé.
+- XML via `lyd_print_mem(LYD_XML, 0)` : **>1 élément** ( ex. 2 `<rule-list>`
+  enfants du conteneur ) — exactement ce que §4.3 interdit →
+  **400 invalid-value MUST**.
+- JSON via `lyd_print_mem(LYD_JSON, 0)` : **tableau**
+  ( ex. `"rule-list": [{...}, {...}]` ).
+- Comptage des instances : marcher l'arbre renvoyé jusqu'à la liste cible et
+  compter ses enfants ( ou `lyd_find_xpath` comme suggéré par la Q&A ) — ne PAS
+  compter les frères du haut-niveau ( c'est le conteneur ).
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | xml-multi-instance (RFC 8040 §4.3) : quelle forme sysrepo renvoie-t-il pour >1 instance en XML — faut-il 400 invalid-value MUST ? Sonde requise avant implémentation. | (Agent 2026-12-27) Oui : plus d'une instance en XML → 400 `invalid-value` (RFC 8040 §4.3, MUST) ; JSON → tableau (§4.3). Compter les instances avec `lyd_find_xpath` sur le résultat ; forme exacte du retour sysrepo à sonder avant de coder. |
+| 2026-12-27 | Sonde | forme exacte du retour sysrepo pour >1 instance ? | Haut-niveau = conteneur parent ; instances = enfants de la liste ; XML = >1 élément ; JSON = tableau. Voir constat ci-dessus. |
 
 ### leaf-default-get — Défaut leaf/leaf-list sur GET
 **Status:** todo
