@@ -1365,33 +1365,51 @@ rc_router_edit_pose_success(rc_router_t *r, const rc_http_request_t *req,
 }
 
 /* §4.6/§4.6.1 — lecture préalable pour PATCH : la cible ne DOIT PAS être
- * créée. NOT_FOUND (ou arbre vide) → poser 404 et retourner -1 ; leaf-list
- * cible → poser 405 (MUST NOT changer la valeur — politique consignée) et
- * retourner -1 ; toute autre erreur → retourner 0 (laisser apply décider —
- * pas de devinette). Data libéré sur tous les chemins. */
+ * créée. NOT_FOUND (ou arbre vide) → poser 404 invalid-value et retourner -1 ;
+ * toute autre erreur → retourner 0 (laisser apply décider — pas de devinette) ;
+ * sinon vérifier la compatibilité corps/cible (leaf-list : même valeur ; liste
+ *   :
+ * clés identiques à l'URI) — incompatible → 400 invalid-value ; erreur interne
+ *   →
+ * 500. Data libéré sur tous les chemins. */
 static int
 rc_router_patch_precheck(rc_router_t *r, const rc_http_request_t *req,
 	rc_store_session_t *session, const char *yang_path,
+	const void *body_tree,
 	rc_http_response_t *resp)
 {
 	rc_store_data_t *data = NULL;
+	const void *target;
 	int ret;
+	int compat;
 
 	ret = rc_store_get_data(session, yang_path, 0, RC_OPER_DEFAULT, &data);
 	if ((ret == 5) || ((ret == 0) && !data)) {  /* SR_ERR_NOT_FOUND */
-		rc_router_error(r, req, resp, 404, "unknown-element", 0);
+		rc_router_error(r, req, resp, 404, "invalid-value", 0);
 		return -1;
 	}
 	if (ret != 0) {
 		return 0; /* autre erreur — laisser apply décider */
 	}
-	if (rc_encode_root_is_leaf_list(rc_store_data_tree(data))) {
-		rc_store_data_free(data);
-		rc_router_error(r, req, resp, 405, "operation-not-supported",
-			0);
+	rc_store_data_free(data);
+	/* §4.6.1 — la vérification inspecte la cible elle-même : naviguer le
+	 * corps jusqu'à la cible (haut-niveau du corps = conteneur racine, pas
+	 *   la
+	 * cible). Cible absente du corps → clés corps ≠ clés de l'URI → 400. */
+	target = rc_encode_find_target(body_tree, yang_path);
+	if (!target) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
 		return -1;
 	}
-	rc_store_data_free(data);
+	compat = rc_encode_patch_compatible(target, yang_path);
+	if (compat < 0) {
+		rc_router_error(r, req, resp, 500, NULL, 0);
+		return -1;
+	}
+	if (compat == 0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
 	return 0;
 }
 
@@ -1404,6 +1422,7 @@ static int rc_router_put_is_create(rc_store_session_t *session,
 static int
 rc_router_edit_precheck(rc_router_t *r, const rc_http_request_t *req,
 	rc_store_session_t *session, const char *yang_path,
+	const void *body_tree,
 	rc_http_response_t *resp, int *put_create_out)
 {
 	if (strcmp(req->method, "PUT") == 0) {
@@ -1413,7 +1432,7 @@ rc_router_edit_precheck(rc_router_t *r, const rc_http_request_t *req,
 	if (strcmp(req->method, "PATCH") == 0) {
 		*put_create_out = 0;
 		return rc_router_patch_precheck(r, req, session, yang_path,
-			    resp);
+			    body_tree, resp);
 	}
 	*put_create_out = 0;
 	return 0;
@@ -1476,7 +1495,8 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 	   création (201) de modification (204) ; PATCH refuse si la cible
 	   n'existe pas ou est une leaf-list. Échec autre → apply décide. */
 	if (!is_delete) {
-		if (rc_router_edit_precheck(r, req, session, yang_path, resp,
+		if (rc_router_edit_precheck(r, req, session, yang_path, tree,
+			    resp,
 			    &put_create) != 0) {
 			rc_router_flux_end(&id, session);
 			return;

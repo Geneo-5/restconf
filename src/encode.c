@@ -275,6 +275,401 @@ rc_encode_root_is_leaf_list(const void *tree)
 	return (root->schema->nodetype & LYS_LEAFLIST) != 0;
 }
 
+#define RC_ENCODE_PRED_MAX 256
+#define RC_ENCODE_KEY_MAX  128
+#define RC_ENCODE_PAIR_MAX 8
+
+struct rc_encode_pair {
+	char key[RC_ENCODE_KEY_MAX];
+	char value[RC_ENCODE_PRED_MAX];
+};
+
+/* Split one xpath segment into its module prefix and node name. The segment
+ * may carry a predicate ("name[k='v']") — it is stripped. Copies at most
+ * @p module_cap / @p name_cap bytes, NUL-terminated. Returns 0 on success,
+ * -1 otherwise. */
+static int
+rc_encode_split_segment(const char *seg, size_t seg_len,
+	char *module_out, size_t module_cap, char *name_out, size_t name_cap)
+{
+	const char *bracket = memchr(seg, '[', seg_len);
+	const char *colon;
+	const char *name_start;
+	size_t name_len;
+
+	if (bracket) {
+		seg_len = ( size_t )(bracket - seg);
+	}
+	colon = memchr(seg, ':', seg_len);
+	if (colon) {
+		size_t m = ( size_t )(colon - seg);
+
+		if (m >= module_cap) {
+			return -1;
+		}
+		memcpy(module_out, seg, m);
+		module_out[m] = '\0';
+		name_start = colon + 1;
+	} else {
+		module_out[0] = '\0';
+		name_start = seg;
+	}
+	name_len = ( size_t )(seg + seg_len - name_start);
+	if ((name_len == 0) || (name_len >= name_cap)) {
+		return -1;
+	}
+	memcpy(name_out, name_start, name_len);
+	name_out[name_len] = '\0';
+	return 0;
+}
+
+/* True if @p node's schema matches @p module / @p name (module empty = any). */
+static int
+rc_encode_schema_matches(const struct lyd_node *node,
+	const char *module_name, const char *node_name)
+{
+	const struct lysc_node *schema = node->schema;
+
+	if (!schema || (strcmp(schema->name, node_name) != 0)) {
+		return 0;
+	}
+	if (module_name[0] &&
+	        (!schema->module || (strcmp(schema->module->name,
+			    module_name) != 0))) {
+		return 0;
+	}
+	return 1;
+}
+
+/* Find the child of @p node whose schema name (and module, when given)
+ * matches. Returns the borrowed child or NULL. */
+static const struct lyd_node *
+rc_encode_find_child(const struct lyd_node *node, const char *module_name,
+	const char *node_name)
+{
+	const struct lyd_node *child;
+
+	for (child = lyd_child(( struct lyd_node * )node);
+	        child;
+	        child = child->next) {
+		if (rc_encode_schema_matches(child, module_name, node_name)) {
+			return child;
+		}
+	}
+	return NULL;
+}
+
+/* Read + split the segment starting at @p. Fills @p module / @p name and
+ * @p advance_out (past the segment, or past the skipped slash) and @p last_out
+ * (1 if this is the final segment). Returns 0 on success, 1 if @p sits on a
+ * skipped slash (advance only), -1 on failure. */
+static int
+rc_encode_read_segment(const char *p, char *module, size_t module_cap,
+	char *name, size_t name_cap, const char **advance_out, int *last_out)
+{
+	const char *slash = strchr(p, '/');
+	const char *seg_end = slash ? slash : p + strlen(p);
+	size_t seg_len = ( size_t )(seg_end - p);
+
+	if (seg_len == 0) {
+		if (!slash) {
+			return -1;
+		}
+		*advance_out = slash + 1;
+		*last_out = 0;
+		return 1;
+	}
+	if (seg_len > 1024) {
+		return -1;
+	}
+	if (rc_encode_split_segment(p, seg_len, module, module_cap,
+		    name, name_cap) != 0) {
+		return -1;
+	}
+	*advance_out = slash ? slash + 1 : NULL;
+	*last_out = slash ? 0 : 1;
+	return 0;
+}
+
+const void *
+rc_encode_find_target(const void *tree, const char *xpath)
+{
+	const struct lyd_node *current = ( const struct lyd_node * )tree;
+	const char *p;
+	int first = 1;
+
+	if (!current || !xpath) {
+		return NULL;
+	}
+	p = xpath;
+	for ( ;; ) {
+		char module[64];
+		char name[128];
+		const char *advance;
+		int last;
+		int step;
+		const struct lyd_node *next;
+
+		step = rc_encode_read_segment(p, module, sizeof(module),
+			    name, sizeof(name), &advance, &last);
+		if (step < 0) {
+			return NULL;
+		}
+		if (step == 1) {
+			p = advance;
+			continue;
+		}
+		if (first) {
+			/* Premier segment = haut-niveau du corps — vérifier, ne
+			    pas
+			 * descendre. */
+			first = 0;
+			if (!rc_encode_schema_matches(current, module, name)) {
+				return NULL;
+			}
+			p = advance;
+			continue;
+		}
+		next = rc_encode_find_child(current, module, name);
+		if (!next) {
+			return NULL;
+		}
+		if (last) {
+			return next;
+		}
+		current = next;
+		p = advance;
+	}
+}
+
+/* Extract the predicate groups of the target segment of an xpath built by
+ * rc_store_uri_to_xpath (format: "name[k='v'][k2='v2']" or "name[.='v']").
+ * Each group is NUL-terminated in @p groups. Returns 0 on success, -1 on
+ * failure. */
+static int
+rc_encode_xpath_target_preds(const char *xpath,
+	char groups[][RC_ENCODE_PRED_MAX], size_t max, size_t *count_out)
+{
+	const char *slash = strrchr(xpath, '/');
+	const char *p;
+	size_t count = 0;
+
+	p = slash ? slash + 1 : xpath;
+	while (*p) {
+		if (*p == '[') {
+			const char *end = strchr(p, ']');
+			size_t len;
+
+			if (!end) {
+				return -1;
+			}
+			len = ( size_t )(end - p - 1);
+			if ((len == 0) || (len >= RC_ENCODE_PRED_MAX) ||
+			        (count >= max)) {
+				return -1;
+			}
+			memcpy(groups[count], p + 1, len);
+			groups[count][len] = '\0';
+			count++;
+			p = end + 1;
+		} else {
+			p++;
+		}
+	}
+	*count_out = count;
+	return 0;
+}
+
+/* Parse one predicate group ("key='value'" or ".='value'") into @p key_out and
+ * @p val_out. Returns 0 on success, -1 otherwise. */
+static int
+rc_encode_parse_pred(const char *group, char *key_out, size_t key_cap,
+	char *val_out, size_t val_cap)
+{
+	const char *eq = strchr(group, '=');
+	const char *q;
+	const char *end;
+	size_t klen;
+	size_t vlen;
+
+	if (!eq || (eq == group)) {
+		return -1;
+	}
+	klen = ( size_t )(eq - group);
+	if (klen >= key_cap) {
+		return -1;
+	}
+	memcpy(key_out, group, klen);
+	key_out[klen] = '\0';
+	q = eq + 1;
+	if ((*q != '\'') && (*q != '"')) {
+		return -1;
+	}
+	end = strchr(q + 1, *q);
+	if (!end) {
+		return -1;
+	}
+	vlen = ( size_t )(end - q - 1);
+	if (vlen >= val_cap) {
+		return -1;
+	}
+	memcpy(val_out, q + 1, vlen);
+	val_out[vlen] = '\0';
+	return 0;
+}
+
+/* Collect the key leaf pairs of a list haut-niveau tree (schema order). */
+static int
+rc_encode_patch_collect_body(const struct lyd_node *root,
+	struct rc_encode_pair *pairs, size_t max, size_t *count_out)
+{
+	const struct lyd_node *child;
+	size_t count = 0;
+
+	for (child = lyd_child(root); child; child = child->next) {
+		const char *v;
+
+		if (!lysc_is_key(child->schema)) {
+			continue;
+		}
+		if (count >= max) {
+			return -1;
+		}
+		v = lyd_get_value(child);
+		if (!v) {
+			return -1;
+		}
+		if (snprintf(pairs[count].key, RC_ENCODE_KEY_MAX, "%s",
+			    child->schema->name) < 0) {
+			return -1;
+		}
+		if (snprintf(pairs[count].value, RC_ENCODE_PRED_MAX, "%s",
+			    v) < 0) {
+			return -1;
+		}
+		count++;
+	}
+	*count_out = count;
+	return 0;
+}
+
+/* Collect the (key, value) pairs of the URI predicate groups. */
+static int
+rc_encode_patch_collect_uri(char groups[][RC_ENCODE_PRED_MAX],
+	size_t group_count, struct rc_encode_pair *pairs, size_t max,
+	size_t *count_out)
+{
+	size_t count = 0;
+	size_t i;
+
+	for (i = 0; i < group_count; i++) {
+		if (count >= max) {
+			return -1;
+		}
+		if (rc_encode_parse_pred(groups[i], pairs[count].key,
+			    RC_ENCODE_KEY_MAX, pairs[count].value,
+			    RC_ENCODE_PRED_MAX) != 0) {
+			return -1;
+		}
+		count++;
+	}
+	*count_out = count;
+	return 0;
+}
+
+/* Every URI pair must appear in the body with the same value. */
+static int
+rc_encode_patch_compare(const struct rc_encode_pair *uri, size_t uri_count,
+	const struct rc_encode_pair *body, size_t body_count)
+{
+	size_t i;
+
+	if (uri_count != body_count) {
+		return 0;
+	}
+	for (i = 0; i < uri_count; i++) {
+		size_t j;
+		int found = 0;
+
+		for (j = 0; j < body_count; j++) {
+			if ((strcmp(uri[i].key, body[j].key) == 0) &&
+			        (strcmp(uri[i].value, body[j].value) == 0)) {
+				found = 1;
+				break;
+			}
+		}
+		if (!found) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+/* Leaf-list: compatible iff the body value equals the predicate value. */
+static int
+rc_encode_patch_leaf_list(const struct lyd_node *root,
+	char groups[][RC_ENCODE_PRED_MAX], size_t group_count)
+{
+	const char *body_value;
+	char key[RC_ENCODE_KEY_MAX];
+	char uri_value[RC_ENCODE_PRED_MAX];
+
+	body_value = lyd_get_value(root);
+	if (!body_value) {
+		return -1;
+	}
+	if (group_count != 1) {
+		return -1;
+	}
+	if (rc_encode_parse_pred(groups[0], key, RC_ENCODE_KEY_MAX, uri_value,
+		    RC_ENCODE_PRED_MAX) != 0) {
+		return -1;
+	}
+	if (strcmp(key, ".") != 0) {
+		return -1;
+	}
+	return (strcmp(body_value, uri_value) == 0) ? 1 : 0;
+}
+
+int
+rc_encode_patch_compatible(const void *tree, const char *xpath)
+{
+	const struct lyd_node *root = ( const struct lyd_node * )tree;
+	const struct lysc_node *schema;
+	char groups[RC_ENCODE_PAIR_MAX][RC_ENCODE_PRED_MAX];
+	size_t group_count = 0;
+
+	if (!root || !root->schema || !xpath) {
+		return -1;
+	}
+	schema = root->schema;
+	if (rc_encode_xpath_target_preds(xpath, groups, RC_ENCODE_PAIR_MAX,
+		    &group_count) != 0) {
+		return -1;
+	}
+	if (schema->nodetype & LYS_LEAFLIST) {
+		return rc_encode_patch_leaf_list(root, groups, group_count);
+	}
+	if (schema->nodetype & LYS_LIST) {
+		struct rc_encode_pair body[RC_ENCODE_PAIR_MAX];
+		struct rc_encode_pair uri[RC_ENCODE_PAIR_MAX];
+		size_t body_count = 0;
+		size_t uri_count = 0;
+
+		if (rc_encode_patch_collect_body(root, body, RC_ENCODE_PAIR_MAX,
+			    &body_count) != 0) {
+			return -1;
+		}
+		if (rc_encode_patch_collect_uri(groups, group_count, uri,
+			    RC_ENCODE_PAIR_MAX, &uri_count) != 0) {
+			return -1;
+		}
+		return rc_encode_patch_compare(uri, uri_count, body,
+			    body_count);
+	}
+	return 1;  /* conteneur/feuille — pas de contrainte §4.6.1 */
+}
+
 static const char *
 rc_api_revision(const struct ly_ctx *ly_ctx)
 {

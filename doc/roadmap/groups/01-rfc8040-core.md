@@ -125,7 +125,7 @@ exécution — NON SONDÉ ( seul RPC installé = `factory-reset`, destructif ).
 | 2026-12-18 | Audit | media-types-encoding (RFC 8040 §3.2/§5.2/§11.3) : quelle politique de sélection d'input/output faut-il retenir — Accept géré, 406 si rien d'accepté, 415 si input non supporté, défaut JSON — et faut-il annoncer application/yang-data+json ET +xml comme MUST ? | (Agent 2026-12-27) Supporter JSON et XML ; la RFC n'en exige qu'un (RFC 8040 §5.2, MUST un, MAY deux). 406 si aucun format de `Accept` n'est supporté, 415 si l'input ne l'est pas, `Content-Type` requis avec corps (§5.2). Sans `Accept` : format de l'input (SHOULD) ; sans input : préférence serveur, JSON (§5.2). |
 
 ### plain-patch — Plain patch (yang-data+xml|json)
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -134,29 +134,27 @@ OPTIONS `Accept-Patch` (§4.1 **MUST** retourné) ; corps **MUST être
 yang-data+xml|json** fusionné ; cible ne DOIT PAS être créée ; succès → **200 si
 corps, sinon 204** ; non autorisé → **403 SHOULD / MAY 404 invalid-value** ;
 leaf-list PATCH → **MUST NOT changer la valeur** ; list PATCH → clés corps
-**MUST égaler** celles de l'URI ; le plain patch ne doit **pas supprimer d’enfant**
-(§4.6.1). **Implémenté (2026-12-17)** : OPTIONS pose
+**MUST égaler** celles de l'URI ; le plain patch ne doit **pas supprimer
+d’enfant** (§4.6.1). **Implémenté (2026-12-28)** : OPTIONS pose
 `accept-patch: application/yang-data+json, application/yang-data+xml` ( §4.1
 MUST ) ; flux PATCH câblé via le flux édition existant ( fusion — sysrepo
-applique
-la fusion en interne ) ; pré-vérification avant apply : lecture préalable →
-cible introuvable → **404 unknown-element** dans l’implémentation actuelle.
-**INTERPRÉTATION :** RFC 8040 §4.6 impose seulement de ne pas créer la cible ;
-il ne fixe pas ce couple statut/error-tag. Le GET d’une ressource inexistante
-utilise 404 `invalid-value` (§4.3), pas `unknown-element`. Cible leaf-list →
-**405 operation-not-supported** dans l’implémentation actuelle : **INTERPRÉTATION**,
-le RFC impose de ne pas changer la valeur (§4.6.1) sans imposer ce statut ;
-statut succès **204** (pas de corps — cohérent
-avec
-§4.6 « 200 si corps, sinon 204 » ). Sondes historiques : OPTIONS et corps invalide → **400 invalid-value** ✓. Le
-couple `404 unknown-element` pour une cible absente et le GET operational sont
-à réactualiser selon les sections ci-dessus. **Non vérifié localement** : fusion positive sur conteneur
-existant
-( running vide — polluer le repo de dev non voulu ) ; leaf-list refusé ( pas de
-leaf-list dans running connu ) ; list PATCH clés corps≡URI ( sysrepo non sondé —
-consigner, ne pas deviner ). **Reste** : sonde fusion positive + leaf-list +
-list-clé ; statut 200 si corps envoyé ( politique actuelle : toujours 204 — à
-réévaluer si un corps de réponse est voulu ).
+applique la fusion en interne ) ; lecture préalable câblée : cible introuvable →
+**404 invalid-value** ( remplace `unknown-element` — Q&A Agent 2026-12-27 ) ;
+autre erreur → laisser apply décider ; navigation corps→cible via
+`rc_encode_find_target` ( haut-niveau du corps ≠ cible — conteneur racine ) →
+échec → **400 invalid-value** ; comparaison corps/URI via
+`rc_encode_patch_compatible` : leaf-list → même valeur → 204, autre valeur →
+**400 invalid-value** ; liste → clés corps = clés de l'URI, sinon **400
+invalid-value** (§4.6.1) ; conteneur/feuille → autorisé ; statut succès **204**
+( pas de corps — politique conservée, Q&A 2026-12-27 ). Sonde verte ( serveur
+réel, h2c, repo de dev ) : fusion identique sur instance leaf-list → **204** ;
+valeur différente → **400 invalid-value** + GET confirme aucun changement ;
+DELETE nettoie l'instance de sonde ; rule-list inutilisable pour la sonde liste
+( sous `nacm:default-deny-all` — comportement correct de sysrepo, consigné ) ;
+aucun module installé offre une liste ordered-by user adressable hors
+default-deny ( schema-comparison interne, tls-common/yang-patch non installés )
+→ sonde liste non réalisable localement, consignée. Statut 200 si corps envoyé :
+politique actuelle toujours 204 ( pas de corps de réponse ) — consigné.
 
 
 **Q&A**

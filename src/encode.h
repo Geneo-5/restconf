@@ -62,6 +62,24 @@ int rc_encode_root_is_operation(const void *tree);
  * have been parsed with schema resolution, not OPAQ). False otherwise. */
 int rc_encode_root_is_leaf_list(const void *tree);
 
+/* Navigate an opaque libyang tree down to the target named by @p xpath
+ * (the converted xpath produced by rc_store_uri_to_xpath, e.g.
+ * "/sysrepo-plugind:sysrepo-plugind/plugin-order/plugin[.='sonde-a']").
+ * Returns the borrowed target node (do NOT free — it belongs to @p tree) or
+ * NULL if @p tree does not contain the target. Module-qualified segments
+ * require a matching module; unqualified segments match any module. */
+const void *rc_encode_find_target(const void *tree, const char *xpath);
+
+/* §4.6.1 — check a PATCH body against the target identified by @p xpath.
+ * The body's root node must be the target itself (a list instance or a
+ * leaf-list). For a leaf-list: compatible iff the body value equals the
+ * predicate value in the xpath. For a list: compatible iff the body key
+ * values equal the predicate key values in the xpath (same count, same
+ * names, same values). For any other root: always compatible (no constraint).
+ * Returns 1 (compatible), 0 (incompatible — router → 400 invalid-value) or
+ * -1 (internal error — router → 500). */
+int rc_encode_patch_compatible(const void *tree, const char *xpath);
+
 /* Build + print an errors body (RFC 8040 §3.9, grouping "errors" of
  * ietf-restconf): one error entry with error-type (transport|rpc|protocol|
  * application), error-tag and optional error-message. ctx is an opaque
