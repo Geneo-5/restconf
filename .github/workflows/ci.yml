@@ -94,7 +94,7 @@ jobs:
       - name: Build + run unit tests
         run: |
           cmake --build $BUILD_DIR
-          cd $BUILD_DIR && ctest --output-on-failure
+          cd $BUILD_DIR && ctest -V
 
   static:
     name: Static analysis (cppcheck, clang-tidy)

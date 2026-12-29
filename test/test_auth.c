@@ -8,6 +8,7 @@
 #include <criterion/criterion.h>
 #include <errno.h>
 #include <jwt.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,6 +115,56 @@ bearer(const char *token)
 	cr_assert_not_null(h, "bearer buffer");
 	snprintf(h, cap, "Bearer %s", token);
 	return h;
+}
+
+/* Hand-craft a token from arbitrary payload/signature strings. */
+static char *
+craft(const char *payload_b64, const char *extra)
+{
+	size_t cap = strlen(payload_b64) + strlen(extra) + 16;
+	char *t = malloc(cap);
+
+	cr_assert_not_null(t, "craft buffer");
+	snprintf(t, cap, "eyJhbGciOiJIUzI1NiJ9.%s.%s", payload_b64, extra);
+	return t;
+}
+
+/* base64url-encode a short string (no padding). */
+static char *
+b64url(const char *in)
+{
+	size_t len = strlen(in);
+	size_t out_cap = 4 * ((len + 2) / 3) + 1;
+	char *out = malloc(out_cap);
+	const char *alpha =
+	        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+	size_t i = 0, j = 0;
+
+	cr_assert_not_null(out, "b64url buffer");
+	while (i < len) {
+		uint8_t b0 = ( uint8_t )in[i++];
+		uint8_t b1 = 0, b2 = 0;
+		int have = 1;
+
+		if (i < len) {
+			b1 = ( uint8_t )in[i++];
+			have = 2;
+		}
+		if (i < len) {
+			b2 = ( uint8_t )in[i++];
+			have = 3;
+		}
+		out[j++] = alpha[b0 >> 2];
+		out[j++] = alpha[((b0 & 0x03) << 4) | (b1 >> 4)];
+		if (have >= 2) {
+			out[j++] = alpha[((b1 & 0x0f) << 2) | (b2 >> 6)];
+		}
+		if (have >= 3) {
+			out[j++] = alpha[b2 & 0x3f];
+		}
+	}
+	out[j] = '\0';
+	return out;
 }
 
 Test(Auth, valid_token_yields_identity)
@@ -279,6 +330,49 @@ Test(Auth, oversized_token_rejected)
 	rc_identity_t id;
 
 	cr_assert_eq(rc_auth_validate(h, &id), -1, "oversized token rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, four_segment_token_rejected)
+{
+	char *payload =
+	        b64url(
+		    "{\"iss\":\"issuer-a\",\"sub\":\"user-1\",\"exp\":9999999999}");
+	char *tok = craft(payload, "sig.extra");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_eq(rc_auth_validate(h, &id), -1,
+		"four-segment token rejected");
+	free(h);
+	free(tok);
+	free(payload);
+}
+
+Test(Auth, non_string_iss_rejected)
+{
+	char *payload =
+	        b64url("{\"iss\":123,\"sub\":\"user-1\",\"exp\":9999999999}");
+	char *tok = craft(payload, "sig");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_eq(rc_auth_validate(h, &id), -1,
+		"non-string iss rejected");
+	free(h);
+	free(tok);
+	free(payload);
+}
+
+Test(Auth, invalid_base64url_rejected)
+{
+	char *tok = craft("!!!not-base64!!!", "sig");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_eq(rc_auth_validate(h, &id), -1,
+		"invalid base64url rejected");
 	free(h);
 	free(tok);
 }

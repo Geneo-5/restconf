@@ -391,44 +391,25 @@ rc_encode_read_segment(const char *p, char *module, size_t module_cap,
 	return 0;
 }
 
-const void *
-rc_encode_find_target(const void *tree, const char *xpath)
+/* Descend from @current along the remaining xpath segments. Returns the
+ * target node or NULL. */
+static const struct lyd_node *
+rc_encode_find_target_descent(const struct lyd_node *current,
+	const char *p)
 {
-	const struct lyd_node *current = ( const struct lyd_node * )tree;
-	const char *p;
-	int first = 1;
+	char module[64];
+	char name[128];
+	const char *advance;
+	int last;
+	int step;
 
-	if (!current || !xpath) {
-		return NULL;
-	}
-	p = xpath;
 	for ( ;; ) {
-		char module[64];
-		char name[128];
-		const char *advance;
-		int last;
-		int step;
 		const struct lyd_node *next;
 
-		step = rc_encode_read_segment(p, module, sizeof(module),
-			    name, sizeof(name), &advance, &last);
-		if (step < 0) {
+		step = rc_encode_read_segment(p, module, sizeof(module), name,
+			    sizeof(name), &advance, &last);
+		if (step != 0) {
 			return NULL;
-		}
-		if (step == 1) {
-			p = advance;
-			continue;
-		}
-		if (first) {
-			/* Premier segment = haut-niveau du corps — vérifier, ne
-			    pas
-			 * descendre. */
-			first = 0;
-			if (!rc_encode_schema_matches(current, module, name)) {
-				return NULL;
-			}
-			p = advance;
-			continue;
 		}
 		next = rc_encode_find_child(current, module, name);
 		if (!next) {
@@ -440,6 +421,38 @@ rc_encode_find_target(const void *tree, const char *xpath)
 		current = next;
 		p = advance;
 	}
+}
+
+const void *
+rc_encode_find_target(const void *tree, const char *xpath)
+{
+	const struct lyd_node *current = ( const struct lyd_node * )tree;
+	const char *p;
+	char module[64];
+	char name[128];
+	const char *advance;
+	int last;
+	int step;
+
+	if (!current || !xpath) {
+		return NULL;
+	}
+	p = xpath;
+	while (*p == '/') {
+		p++;
+	}
+	step = rc_encode_read_segment(p, module, sizeof(module), name,
+		    sizeof(name), &advance, &last);
+	if (step != 0) {
+		return NULL;
+	}
+	if (!rc_encode_schema_matches(current, module, name)) {
+		return NULL;
+	}
+	if (last) {
+		return current;
+	}
+	return rc_encode_find_target_descent(current, advance);
 }
 
 /* Extract the predicate groups of the target segment of an xpath built by
