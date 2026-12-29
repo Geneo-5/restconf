@@ -464,7 +464,7 @@ d’une action dérivée sous `/ds` reste à vérifier dans `operation-uri`.
 | 2026-12-18 | Audit | operations-listing (RFC 8040 §3.3.2/§3.6) : quelle liste d'opérations servir — RPC des modules implémentés — et comment distinguer /operations/<rpc> de /ds/.../<action> ? | (Agent 2026-12-27) Lister tous les RPC des modules implémentés, en leaf `empty` (RFC 8040 §3.3.2). Invocation RPC : `POST {+restconf}/operations/<module:rpc>` (§3.6, §4.4.2). Les actions ne sont pas listées : `/data/<chemin>/<action>` (§3.6) ou `/ds/ietf-datastores:operational/<chemin>/<action>` seulement (RFC 8527 §3.1). |
 
 ### entity-tag-datastore — Entity-tag du datastore
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -472,16 +472,37 @@ d’une action dérivée sous `/ds` reste à vérifier dans `operation-uri`.
 retourner dans ETag des réponses de récupération ; l’ETag du datastore ne change
 que pour les données de configuration et **chaque représentation (XML/JSON)
 requiert un ETag différent**. Co-located NETCONF → running. §9.1 : capabilities
-SHOULD maintenir entity-tag. **Audit :** le compteur `dsname-seq` actuel ne
-documente pas cette distinction de représentation ni les règles de mise à jour.
-Le point reste `in_progress` ; voir `conditional-metadata`.
+SHOULD maintenir entity-tag.
 
+**Implémenté (2026-12-29)** : `rc_router_ds_etag` construit le tag
+`"<ds>-<seq>-<j|x>"` (JSON → `-j`, XML → `-x`). Lectures : `rc_router_pose_etag_ds`
+pose le tag de la représentation servie (`rc_router_pose_read`). Éditions :
+`rc_router_edit_preconditions` accepte soit tag (le client peut avoir lu
+l’une ou l’autre représentation). Le compteur ne change que sur les écritures
+running (édition réussie — `rc_router_edit_pose_success`) ; les lectures
+non-configuration ne le touchent pas.
+
+**Portée** : RFC 8040 §3.4.1.2 — « possible that other protocols can cause the
+entity-tag to be updated. Such mechanisms are out of scope for this document. »
+L’abonnement module-change pour voir les écritures d’autres clients sysrepo
+reste donc hors périmètre RFC ; il sera câblé avec le groupe de notifications
+(notification-profile) si le propriétaire le demande. NACM : l’ETag datastore
+n’est pas filtré par utilisateur (§12).
+
+**Sondes live (serveur h2c réel, keyring jetable)** : GET JSON →
+`etag: "operational-1-j"` ; GET XML → `etag: "operational-1-x"` ; GET If-None-Match
+`"operational-1-j"` → 304 ; If-None-Match `"operational-1-x"` (JSON servi) → 200
+(tag de l’autre représentation — pas de match) ; POST If-Match `"running-1-x"`
+(corps JSON) → préconditions passent (400 corps vide, pas 412) ; If-Match
+`"running-99-j"` → 412.
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | entity-tag-datastore (RFC 8040 §3.4.1.2/§9.1) : comment calculer l'ETag par représentation (XML/JSON distincts) et ne le faire changer que pour les données de configuration ? | (Agent 2026-12-27) ETag distinct par encodage (RFC 8040 §3.4.1.2, §3.5.2) : compteur de génération de running suffixé `-j`/`-x`. Le compteur ne change que sur la configuration et doit voir les écritures des autres clients sysrepo (abonnement module-change, à sonder : risque d'interblocage avec notre propre `sr_apply_changes`). NACM : l'ETag datastore n'est pas filtré par utilisateur (§12). |
+| 2026-12-29 | Implémentation | Le tag d'édition doit-il être accepté pour les deux représentations ou seulement celle du corps ? | Les deux : le client peut avoir lu l'une ou l'autre représentation (GET Accept) ; le tag de running est le même compteur. La lecture compare strictement à la représentation servie. |
+| 2026-12-29 | Implémentation | L'abonnement module-change pour voir les écritures des autres clients sysrepo est-il requis ? | Non pour ce point : RFC 8040 §3.4.1.2 — ces mécanismes sont hors périmètre du document. À réévaluer avec le groupe de notifications si le propriétaire le demande. |
 
 ### too-big-413 — too-big → 413
 **Status:** done

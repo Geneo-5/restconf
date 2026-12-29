@@ -713,7 +713,7 @@ rc_router_pose_etag(rc_http_response_t *resp, const unsigned char *body,
 
 /* §3.4 — entity-tag réel du datastore : compteur monotone pose en ETag
    (quoted-string, RFC 7232) ; tout changement du datastore en produit un
-   nouveau. Chaque représentation porte le tag courant du datastore. */
+   nouveau. Chaque représentation porte un tag distinct (RFC 8040 §3.4.1.2). */
 static const char *
 rc_router_ds_name(rc_store_ds_t ds)
 {
@@ -732,14 +732,23 @@ rc_router_ds_name(rc_store_ds_t ds)
 	return "datastore";
 }
 
+/* §3.4.1.2 — tag du datastore pour une représentation. */
+static void
+rc_router_ds_etag(rc_store_ds_t ds, uint64_t seq, rc_encode_format_t fmt,
+	char *buf, size_t cap)
+{
+	snprintf(buf, cap, "\"%s-%llu-%s\"",
+		rc_router_ds_name(ds), ( unsigned long long )seq,
+		(fmt == RC_ENCODE_XML) ? "x" : "j");
+}
+
 static void
 rc_router_pose_etag_ds(rc_http_response_t *resp, rc_store_ds_t ds,
-	uint64_t seq)
+	uint64_t seq, rc_encode_format_t fmt)
 {
 	char etag[64];
 
-	snprintf(etag, sizeof(etag), "\"%s-%llu\"",
-		rc_router_ds_name(ds), ( unsigned long long )seq);
+	rc_router_ds_etag(ds, seq, fmt, etag, sizeof(etag));
 	( void )rc_router_add_header(resp, "etag", etag);
 }
 
@@ -1416,7 +1425,7 @@ rc_router_pose_read(rc_http_response_t *resp, char *out,
 	resp->status = 200;
 	( void )rc_router_add_header(resp, "content-type",
 		rc_encode_media_type(fmt));
-	rc_router_pose_etag_ds(resp, ds, etag_seq);
+	rc_router_pose_etag_ds(resp, ds, etag_seq, fmt);
 	rc_router_pose_last_modified(resp, modified);
 	if (is_head) {
 		char cl[24];
@@ -1996,14 +2005,21 @@ static int
 rc_router_edit_preconditions(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp)
 {
-	char etag[64];
+	char etag_j[64], etag_x[64];
 	int pre;
 
-	snprintf(etag, sizeof(etag), "\"%s-%llu\"",
-		rc_router_ds_name(RC_DS_RUNNING),
-		( unsigned long long )r->etag_seq[RC_DS_RUNNING]);
-	pre = rc_router_preconditions(req, req->method, etag,
+	/* §3.4.1.2 — chaque représentation porte un tag distinct ; le client
+	   peut avoir lu l'une ou l'autre, donc les deux sont acceptés. */
+	rc_router_ds_etag(RC_DS_RUNNING, r->etag_seq[RC_DS_RUNNING],
+		RC_ENCODE_JSON, etag_j, sizeof(etag_j));
+	rc_router_ds_etag(RC_DS_RUNNING, r->etag_seq[RC_DS_RUNNING],
+		RC_ENCODE_XML, etag_x, sizeof(etag_x));
+	pre = rc_router_preconditions(req, req->method, etag_j,
 		    r->last_modified[RC_DS_RUNNING], 0);
+	if (pre == 1) {
+		pre = rc_router_preconditions(req, req->method, etag_x,
+			    r->last_modified[RC_DS_RUNNING], 0);
+	}
 	if (pre == 1) {
 		rc_router_error(r, req, resp, 412, "operation-failed", 0);
 		return -1;
