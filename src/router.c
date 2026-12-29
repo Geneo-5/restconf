@@ -31,11 +31,13 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #include "auth.h"
 #include "encode.h"
@@ -63,6 +65,7 @@ struct rc_router {
 	rc_nacm_sub_t *nacm_sub;        /* opaque, never dereferenced */
 	uint64_t etag_seq[5];           /* entity-tag compteur par datastore
 	                                   (§3.4) */
+	time_t last_modified[5];       /* timestamp par datastore (§3.4.1.1) */
 };
 
 /* Push the implemented capabilities into operational at startup (owner
@@ -99,6 +102,22 @@ rc_router_push_capabilities(rc_router_t *r)
 	if (rc_store_push_oper(r->store, tree) != 0) {
 		fprintf(stderr,
 			"restconf: capabilities push: apply failed — skipped\n");
+	}
+}
+
+/* §3.4/§3.4.1.1 — seed the per-datastore entity-tag counters and
+ * Last-Modified timestamps (running/operational start at 1; the rest at 0
+ * and the current time). */
+static void
+rc_router_init_datastores(rc_router_t *r)
+{
+	time_t now = time(NULL);
+	int i;
+
+	r->etag_seq[RC_DS_RUNNING] = 1;
+	r->etag_seq[RC_DS_OPERATIONAL] = 1;
+	for (i = 0; i < 5; i++) {
+		r->last_modified[i] = now;
 	}
 }
 
@@ -142,8 +161,7 @@ rc_router_new(const char *root)
 		free(r);
 		return NULL;
 	}
-	r->etag_seq[RC_DS_RUNNING] = 1;
-	r->etag_seq[RC_DS_OPERATIONAL] = 1;
+	rc_router_init_datastores(r);
 	rc_router_push_capabilities(r);
 	return r;
 }
@@ -735,6 +753,24 @@ rc_router_skip_ws(const char *p)
 	return p;
 }
 
+/* Value is exactly "*" (after trimming ws) — the any-representation marker
+ * (§13.1.1/§13.1.2). */
+static int
+rc_router_eq_is_star(const char *v)
+{
+	const char *p = rc_router_skip_ws(v);
+	const char *end = p + 1;
+
+	if (*p != '*') {
+		return 0;
+	}
+	while ((*end == ' ') || (*end == '\t') || (*end == '\r') ||
+	        (*end == '\n')) {
+		end++;
+	}
+	return *end == '\0';
+}
+
 /* Strip trailing spaces, tabs and commas, then surrounding quotes. */
 static void
 rc_router_etag_trim(char *dst)
@@ -752,39 +788,64 @@ rc_router_etag_trim(char *dst)
 	}
 }
 
-/* Normalize an ETag item: strip weak prefix and surrounding quotes. */
-static void
+/* Normalize an ETag item: strip weak prefix and surrounding quotes.
+ * Returns 1 if the item was weak (W/ prefix), 0 otherwise. */
+static int
 rc_router_etag_item(char *dst, size_t cap, const char *item)
 {
 	const char *p = rc_router_skip_ws(item);
+	int weak = 0;
 
 	if (((p[0] == 'W') || (p[0] == 'w')) && (p[1] == '/')) {
+		weak = 1;
 		p = rc_router_skip_ws(p + 2);
 	}
 	snprintf(dst, cap, "%s", p);
 	rc_router_etag_trim(dst);
+	return weak;
 }
 
-/* If-None-Match may hold a comma list with weak prefixes and '*'. */
+/* One list item vs the wanted tag — strong comparison requires a strong
+ * item (weak entries can never match). '*' matches any representation. */
 static int
-rc_router_etag_matches(const char *inm, const char *etag)
+rc_router_etag_item_match(const char *norm, const char *want, int strong,
+	int item_weak)
+{
+	if (strong && item_weak) {
+		return 0;
+	}
+	if (strcmp(norm, "*") == 0) {
+		return 1;
+	}
+	return strcmp(norm, want) == 0;
+}
+
+/* Shared walk — @p strong selects the strong comparison function. */
+static int
+rc_router_etag_matches_kind(const char *inm, const char *etag, int strong)
 {
 	char buf[512];
 	char want_buf[64];
 	char *save = NULL;
 	char *item;
+	int want_weak;
 
 	if (!inm || !etag || (strlen(inm) >= sizeof(buf))) {
 		return 0;
 	}
-	rc_router_etag_item(want_buf, sizeof(want_buf), etag);
+	want_weak = rc_router_etag_item(want_buf, sizeof(want_buf), etag);
+	if (strong && want_weak) {
+		return 0; /* current representation weak — strong match
+		             impossible */
+	}
 	strcpy(buf, inm);
 	item = strtok_r(buf, ",", &save);
 	while (item) {
 		char norm[64];
+		int item_weak = rc_router_etag_item(norm, sizeof(norm), item);
 
-		rc_router_etag_item(norm, sizeof(norm), item);
-		if ((strcmp(norm, "*") == 0) || (strcmp(norm, want_buf) == 0)) {
+		if (rc_router_etag_item_match(norm, want_buf, strong,
+			    item_weak)) {
 			return 1;
 		}
 		item = strtok_r(NULL, ",", &save);
@@ -792,26 +853,363 @@ rc_router_etag_matches(const char *inm, const char *etag)
 	return 0;
 }
 
-/* §5.5 — Cache-Control obligatoire sur chaque réponse ; If-None-Match → 304. */
-static void
-rc_router_finish(const rc_http_request_t *req, rc_http_response_t *resp)
+/* Weak comparison (If-None-Match) — opaque tags match regardless of weak
+ * prefixes. '*' matches any existing representation. */
+static int
+rc_router_etag_matches(const char *inm, const char *etag)
 {
-	const char *inm;
+	return rc_router_etag_matches_kind(inm, etag, 0);
+}
+
+/* RFC 9110 §8.8.3.2 — strong comparison (If-Match): both tags must be
+ * strong and their opaque tags must match character-by-character. */
+static int
+rc_router_etag_matches_strong(const char *inm, const char *etag)
+{
+	return rc_router_etag_matches_kind(inm, etag, 1);
+}
+
+/* Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+ * algorithm) — timegm() is not portable here (_POSIX_C_SOURCE). */
+static long
+rc_router_ymd_to_days(int y, int mo, int d)
+{
+	int era = (y >= 0 ? y : y - 399) / 400;
+	unsigned yoe = ( unsigned )(y - era * 400);
+	unsigned doy = (153u * (mo <= 2 ? ( unsigned )(mo + 9) :
+	        ( unsigned )(mo - 3)) + 2u) / 5 +
+	        ( unsigned )(d - 1);
+	unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+
+	return era * 146097 + ( long )doe;
+}
+
+/* RFC 9110 §5.6.7 — weekday/month tables (informational weekday validated
+ * against the fixed-width layout; month is load-bearing). */
+static int
+rc_router_http_weekday(const char *s)
+{
+	static const char *dow_tbl[7] = {
+		"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
+	};
+	int i;
+
+	for (i = 0; i < 7; i++) {
+		if (strncmp(s, dow_tbl[i], 3) == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int
+rc_router_http_month(const char *s)
+{
+	static const char *mon_tbl[12] = {
+		"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+	};
+	int i;
+
+	for (i = 0; i < 12; i++) {
+		if (strncmp(s, mon_tbl[i], 3) == 0) {
+			return i + 1;
+		}
+	}
+	return 0;
+}
+
+static int
+rc_router_http_digits(const char *s, int pos)
+{
+	if (!isdigit(( unsigned char )s[pos]) ||
+	        !isdigit(( unsigned char )s[pos + 1])) {
+		return -1;
+	}
+	return (s[pos] - '0') * 10 + (s[pos + 1] - '0');
+}
+
+static int
+rc_router_http_year(const char *s, int pos)
+{
+	if (!isdigit(( unsigned char )s[pos]) ||
+	        !isdigit(( unsigned char )s[pos + 1]) ||
+	        !isdigit(( unsigned char )s[pos + 2]) ||
+	        !isdigit(( unsigned char )s[pos + 3])) {
+		return -1;
+	}
+	return (s[pos] - '0') * 1000 + (s[pos + 1] - '0') * 100 +
+	       (s[pos + 2] - '0') * 10 + (s[pos + 3] - '0');
+}
+
+static int
+rc_router_http_structure(const char *s)
+{
+	return s[3] == ',' && s[4] == ' ' && s[7] == ' ' && s[11] == ' ' &&
+	       s[16] == ' ' && s[19] == ':' && s[22] == ':' && s[25] == ' ';
+}
+
+static int
+rc_router_http_components(const char *s, int *day, int *year,
+	int *hour, int *min, int *sec)
+{
+	*day = rc_router_http_digits(s, 5);
+	*year = rc_router_http_year(s, 12);
+	*hour = rc_router_http_digits(s, 17);
+	*min = rc_router_http_digits(s, 20);
+	*sec = rc_router_http_digits(s, 23);
+	if ((*day < 0) || (*year < 0) || (*hour < 0) || (*min < 0) ||
+	        (*sec < 0)) {
+		return -1;
+	}
+	return 0;
+}
+
+static int
+rc_router_http_valid_parts(int day, int year, int hour, int min, int sec)
+{
+	return day >= 1 && day <= 31 && hour <= 23 && min <= 59 &&
+	       sec <= 59 && year >= 1970;
+}
+
+/* RFC 9110 §5.6.7 HTTP-date — strict parse of the 29-char fixed-width
+ * form ("Sun, 06 Nov 1994 08:49:37 GMT"). Returns 0 and fills *out
+ * (seconds since epoch, UTC) on success, -1 otherwise. */
+static int
+rc_router_parse_http_date(const char *s, time_t *out)
+{
+	int day, year, hour, min, sec, month;
+
+	if (!s || (strlen(s) != 29)) {
+		return -1;
+	}
+	if (!rc_router_http_structure(s)) {
+		return -1;
+	}
+	if (!rc_router_http_weekday(s)) {
+		return -1;
+	}
+	month = rc_router_http_month(s + 8);
+	if (month == 0) {
+		return -1;
+	}
+	if (rc_router_http_components(s, &day, &year, &hour, &min, &sec) != 0) {
+		return -1;
+	}
+	if (strncmp(s + 26, "GMT", 3) != 0) {
+		return -1;
+	}
+	if (!rc_router_http_valid_parts(day, year, hour, min, sec)) {
+		return -1;
+	}
+	*out = rc_router_ymd_to_days(year, month, day) * 86400 +
+	        hour * 3600 + min * 60 + sec;
+	return 0;
+}
+
+static const char *rc_router_dow[7] = {
+	"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
+};
+static const char *rc_router_mon[12] = {
+	"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+};
+
+/* RFC 9110 §5.6.7 — format a timestamp as an HTTP-date (GMT). NUL-terminated.
+ */
+static void
+rc_router_format_http_date(time_t t, char *out, size_t cap)
+{
+	const struct tm *tm;
+
+	tm = gmtime(&t);
+	if (!tm) {
+		out[0] = '\0';
+		return;
+	}
+	snprintf(out, cap, "%s, %02d %s %04d %02d:%02d:%02d GMT",
+		rc_router_dow[tm->tm_wday], tm->tm_mday,
+		rc_router_mon[tm->tm_mon], tm->tm_year + 1900,
+		tm->tm_hour, tm->tm_min, tm->tm_sec);
+}
+
+/* §3.4.1.1 — pose the datastore Last-Modified timestamp (§3.5.1 fallback:
+ * data resources reuse the datastore timestamp). */
+static void
+rc_router_pose_last_modified(rc_http_response_t *resp, time_t ts)
+{
+	char out[32];
+
+	rc_router_format_http_date(ts, out, sizeof(out));
+	if (out[0] != '\0') {
+		( void )rc_router_add_header(resp, "last-modified", out);
+	}
+}
+
+/* §13.2.2 step 1/2 — If-Match (strong) ou, si absent, If-Unmodified-Since.
+ * Returns 0 (continue) or 1 (412). */
+static int
+rc_router_step_1_2(const rc_http_request_t *req, const char *etag,
+	time_t modified)
+{
+	const char *if_match;
+	const char *ius;
+	time_t since;
+
+	if_match = rc_router_find_header(req, "if-match");
+	if (if_match) {
+		/* §13.1.1 — "*" → true (we have a representation); sinon strong
+		   comparison; false → 412 */
+		if (!rc_router_eq_is_star(if_match) &&
+		        (!etag || !rc_router_etag_matches_strong(if_match,
+				    etag))) {
+			return 1;
+		}
+		return 0;
+	}
+	ius = rc_router_find_header(req, "if-unmodified-since");
+	if (ius && (modified != ( time_t )-1) &&
+	        (rc_router_parse_http_date(ius, &since) == 0) &&
+	        (modified > since)) {
+		/* §13.1.4 — false → 412 */
+		return 1;
+	}
+	return 0;
+}
+
+/* §13.2.2 step 3 — If-None-Match (weak comparison). Returns 0 (perform),
+ * 1 (412) or 2 (304); -1 means the header is absent (caller proceeds to
+ * step 4). */
+static int
+rc_router_step_3(const rc_http_request_t *req, const char *etag,
+	int is_get_head)
+{
+	const char *inm = rc_router_find_header(req, "if-none-match");
+
+	if (!inm) {
+		return -1;
+	}
+	/* §13.1.2 — false if "*" (we have a representation) or any listed
+	   tag weak-matches; false → 304 (GET/HEAD) / 412 */
+	if (rc_router_eq_is_star(inm)) {
+		return is_get_head ? 2 : 1;
+	}
+	if (etag && rc_router_etag_matches(inm, etag)) {
+		return is_get_head ? 2 : 1;
+	}
+	return 0;
+}
+
+/* §13.2.2 step 4 — GET/HEAD + If-Modified-Since (If-None-Match absent).
+ * Returns 0 (perform) or 2 (304). */
+static int
+rc_router_step_4(const rc_http_request_t *req, time_t modified,
+	int is_get_head)
+{
+	const char *ims;
+	time_t since;
+
+	if (!is_get_head || (modified == ( time_t )-1)) {
+		return 0;
+	}
+	ims = rc_router_find_header(req, "if-modified-since");
+	if (ims && (rc_router_parse_http_date(ims, &since) == 0) &&
+	        (modified <= since)) {
+		/* §13.1.3 — false → 304 */
+		return 2;
+	}
+	return 0;
+}
+
+/* §13.2.2 step 3/4 — If-None-Match (weak) ; si absent, GET/HEAD +
+ * If-Modified-Since. Returns 0 (perform), 1 (412) or 2 (304). */
+static int
+rc_router_step_3_4(const rc_http_request_t *req, const char *etag,
+	time_t modified, int is_get_head)
+{
+	int step3;
+
+	step3 = rc_router_step_3(req, etag, is_get_head);
+	if (step3 >= 0) {
+		return step3;
+	}
+	return rc_router_step_4(req, modified, is_get_head);
+}
+
+/* RFC 9110 §13.2.2 — evaluate the request preconditions against the current
+ * datastore state. Returns:
+ *   0 — perform the method unchanged
+ *   1 — 412 Precondition Failed (must not perform the method)
+ *   2 — 304 Not Modified (GET/HEAD only) */
+static int
+rc_router_preconditions(const rc_http_request_t *req, const char *method,
+	const char *etag, time_t modified, int is_get_head)
+{
+	int pre;
+
+	( void )method;
+	pre = rc_router_step_1_2(req, etag, modified);
+	if (pre == 1) {
+		return 1;
+	}
+	return rc_router_step_3_4(req, etag, modified, is_get_head);
+}
+
+static void rc_router_error(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, int status, const char *error_tag,
+	int is_head);
+
+/* §5.5 — Cache-Control obligatoire sur chaque réponse ; §13.2.2 —
+ * préconditions (GET/HEAD post-hoc — les éditions sont évaluées avant
+ * application dans rc_router_edit_flux). */
+static void
+rc_router_finish(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp)
+{
 	const char *etag;
+	const char *last_modified;
+	time_t modified = ( time_t )-1;
+	int is_get_head;
+	int pre;
 
 	if (!rc_router_resp_find_header(resp, "cache-control")) {
 		( void )rc_router_add_header(resp, "cache-control", "no-cache");
 	}
-	inm = rc_router_find_header(req, "if-none-match");
-	etag = rc_router_resp_find_header(resp, "etag");
-	if ((resp->status == 200) && inm && etag && rc_router_etag_matches(inm,
-		    etag)) {
-		free(resp->body);
-		resp->body = NULL;
-		resp->body_len = 0;
-		rc_router_resp_remove_header(resp, "content-length");
-		resp->status = 304;
+	if ((resp->status < 200) || (resp->status >= 300)) {
+		return; /* préconditions ne s'appliquent pas aux échecs */
 	}
+	is_get_head = (strcmp(req->method, "GET") == 0) ||
+	        (strcmp(req->method, "HEAD") == 0);
+	if (!is_get_head) {
+		return; /* édition — préconditions déjà évaluées avant
+		           application */
+	}
+	etag = rc_router_resp_find_header(resp, "etag");
+	last_modified = rc_router_resp_find_header(resp, "last-modified");
+	if (last_modified &&
+	        (rc_router_parse_http_date(last_modified, &modified) != 0)) {
+		modified = ( time_t )-1;
+	}
+	pre = rc_router_preconditions(req, req->method, etag, modified, 1);
+	if (pre == 0) {
+		return;
+	}
+	free(resp->body);
+	resp->body = NULL;
+	resp->body_len = 0;
+	rc_router_resp_remove_header(resp, "content-length");
+	if (pre == 2) {
+		/* 304 — etag/last-modified/cache-control conservés (§15.4.5) */
+		resp->status = 304;
+		return;
+	}
+	/* 412 — la représentation ne correspond plus ; en-têtes d'origine
+	   retirés, corps d'erreur posé. is_head = vrai seulement pour HEAD —
+	   un GET reçoit le corps d'erreur. */
+	rc_router_resp_remove_header(resp, "etag");
+	rc_router_resp_remove_header(resp, "last-modified");
+	rc_router_error(r, req, resp, 412, "operation-failed",
+		(strcmp(req->method, "HEAD") == 0));
 }
 
 /* §3.9/§7.1 — corps d'erreur générique. Politique consignée (groupe 01) :
@@ -843,6 +1241,10 @@ rc_router_error_pose(rc_router_t *r, const rc_http_request_t *req,
 	}
 	rc_store_release_context(r->store);
 	out_len = strlen(out);
+	/* remplace le content-type éventuel de la réponse d'origine (ex.
+	   application/yang-data+json d'un GET) — une seule valeur par en-tête
+	 */
+	rc_router_resp_remove_header(resp, "content-type");
 	( void )rc_router_add_header(resp, "content-type",
 		rc_encode_media_type(fmt));
 	if (is_head) {
@@ -1004,17 +1406,18 @@ rc_router_read_fail(rc_router_t *r, const rc_http_request_t *req,
 	rc_router_error(r, req, resp, status, err, is_head);
 }
 
-/* Fill the 200 response: status, content-type, etag, HEAD content-length /
- * body. Frees *out either way. */
+/* Fill the 200 response: status, content-type, etag, last-modified, HEAD
+ * content-length / body. Frees *out either way. */
 static void
 rc_router_pose_read(rc_http_response_t *resp, char *out,
 	size_t out_len, int is_head, rc_encode_format_t fmt,
-	rc_store_ds_t ds, uint64_t etag_seq)
+	rc_store_ds_t ds, uint64_t etag_seq, time_t modified)
 {
 	resp->status = 200;
 	( void )rc_router_add_header(resp, "content-type",
 		rc_encode_media_type(fmt));
 	rc_router_pose_etag_ds(resp, ds, etag_seq);
+	rc_router_pose_last_modified(resp, modified);
 	if (is_head) {
 		char cl[24];
 
@@ -1109,7 +1512,8 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 		rc_encode_tree_free(pruned);
 	}
 	out_len = strlen(out);
-	rc_router_pose_read(resp, out, out_len, is_head, fmt, ds, etag_seq);
+	rc_router_pose_read(resp, out, out_len, is_head, fmt, ds, etag_seq,
+		r->last_modified[ds]);
 	rc_store_data_free(data);
 	rc_store_release_context(r->store);
 }
@@ -1349,6 +1753,7 @@ rc_router_edit_pose_success(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, const char *location, int put_create)
 {
 	r->etag_seq[RC_DS_RUNNING]++;
+	r->last_modified[RC_DS_RUNNING] = time(NULL);
 	if (strcmp(req->method, "POST") == 0) {
 		resp->status = 201;
 		/* §4.4.1 — Location MUST identifiant la ressource créée (§5.1,
@@ -1585,6 +1990,48 @@ rc_router_edit_preflight(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
+/* §13.2.2 — préconditions d'édition (ETag courant du datastore running).
+ * Returns 0 (perform) or -1 (réponse 412 posée, caller termine). */
+static int
+rc_router_edit_preconditions(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp)
+{
+	char etag[64];
+	int pre;
+
+	snprintf(etag, sizeof(etag), "\"%s-%llu\"",
+		rc_router_ds_name(RC_DS_RUNNING),
+		( unsigned long long )r->etag_seq[RC_DS_RUNNING]);
+	pre = rc_router_preconditions(req, req->method, etag,
+		    r->last_modified[RC_DS_RUNNING], 0);
+	if (pre == 1) {
+		rc_router_error(r, req, resp, 412, "operation-failed", 0);
+		return -1;
+	}
+	return 0;
+}
+
+/* Prepare the tree for a non-delete edit. Returns 0 on success (fmt, tree,
+ * defop filled); 1 on failure (response already set by rc_router_error —
+ * caller ends the flux and returns). */
+static int
+rc_router_edit_prepare_tree(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_encode_format_t *fmt, void **tree,
+	const char **defop)
+{
+	int prep;
+
+	prep = rc_router_edit_prepare(r, req, fmt, tree);
+	if (prep != 0) {
+		const char *tag = (prep == 500) ? NULL : "invalid-value";
+
+		rc_router_error(r, req, resp, prep, tag, 0);
+		return 1;
+	}
+	*defop = (strcmp(req->method, "PUT") == 0) ? "replace" : "merge";
+	return 0;
+}
+
 /* POST/PUT/PATCH/DELETE flux — édition sur le datastore donné (running au
  * départ ; voir dispatch). Fills resp and returns nothing. */
 static void
@@ -1598,7 +2045,6 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 	rc_encode_format_t fmt = RC_ENCODE_JSON;
 	void *tree = NULL;
 	const char *defop;
-	int prep;
 	int ret;
 	int put_create = 0;
 	/* POST — référence relative de la ressource créée (Location §4.4.1) */
@@ -1610,19 +2056,21 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 	if (rc_router_flux_begin(r, req, ds, &id, &session, resp) != 0) {
 		return;
 	}
+	/* §13.2.2 — préconditions AVANT toute application (§13.1.1/§13.1.4 :
+	   MUST NOT perform si false). ETag = tag courant du datastore (avant
+	   changement). */
+	if (rc_router_edit_preconditions(r, req, resp) != 0) {
+		rc_router_flux_end(&id, session);
+		return;
+	}
 	if (is_delete) {
 		defop = NULL; /* pas d'arbre — sr_delete_item */
 	} else {
-		prep = rc_router_edit_prepare(r, req, &fmt, &tree);
-		if (prep != 0) {
-			const char *tag = (prep ==
-			        500) ? NULL : "invalid-value";
-
-			rc_router_error(r, req, resp, prep, tag, 0);
+		if (rc_router_edit_prepare_tree(r, req, resp, &fmt, &tree,
+			    &defop) != 0) {
 			rc_router_flux_end(&id, session);
 			return;
 		}
-		defop = (strcmp(req->method, "PUT") == 0) ? "replace" : "merge";
 	}
 	if (!is_delete) {
 		if (rc_router_edit_preflight(r, req, resp, session,
@@ -2047,6 +2495,6 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req,
 	memset(resp, 0, sizeof(*resp));
 	rc_router_split_path(req->path, path, sizeof(path), NULL, 0);
 	rc_router_route(r, req, resp, path);
-	rc_router_finish(req, resp);
+	rc_router_finish(r, req, resp);
 	return 0;
 }

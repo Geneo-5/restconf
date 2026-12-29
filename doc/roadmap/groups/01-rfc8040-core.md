@@ -494,27 +494,48 @@ http.c ; réponse trop grande → **400** ( uniforme, pas de fuite d'interne ) d
 `rc_dispatch_handler`. Sonde verte.
 
 ### status-caching — Statuts & mise en cache
-**Status:** in_progress
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
 `Cache-Control` **obligatoire dans chaque réponse** (§5.5, formulation « every
-response » du texte RFC). Les validateurs et
-préconditions suivent RFC 8040 §5.5 et RFC 9110 §§13.1–13.2 (RFC 7232 est
-obsolétée) : If-None-Match
-peut produire 304 pour GET/HEAD, mais 412 pour les autres méthodes ; If-Match
-et If-Modified-Since doivent être traités selon leur méthode et leur ordre.
-**Audit :** la règle actuelle « 200 + If-None-Match → 304 » est trop générale,
-`Last-Modified` non émis n’est pas automatiquement conforme (RFC 8040
-§3.4.1.1/§3.5.1), et ignorer If-Modified-Since ne documente pas §5.5. Le point
-reste `in_progress` ; voir `conditional-metadata`.
+response » du texte RFC) — déjà câblé dans `rc_router_finish`. Les validateurs
+suivent RFC 9110 §§13.1–13.2 (RFC 7232 est obsolétée) :
 
+- **ETag** : posé sur chaque réponse de lecture (datastore courant,
+  `<ds>-<seq>`, incrémenté à chaque édition running) — §3.4.1.2 ;
+- **Last-Modified** : posé sur chaque réponse de lecture (timestamp du
+  datastore, §3.4.1.1 ; resources data → fallback §3.5.1) ;
+- **If-Match** (strong, §13.1.1) : « * » → true ; liste → strong comparison ;
+  faux → 412 ;
+- **If-Unmodified-Since** (§13.1.4) : ignoré si If-Match présent ; faux → 412 ;
+- **If-None-Match** (weak, §13.1.2) : « * » → false si ressource existe ;
+  liste → weak comparison ; faux → 304 (GET/HEAD) / 412 (autres) ;
+- **If-Modified-Since** (§13.1.3) : GET/HEAD uniquement ; ignoré si
+  If-None-Match présent ; faux → 304 ;
+- **Cache-Control** : `no-cache` dans chaque réponse (§5.5).
+
+Ordre d'évaluation §13.2.2 : If-Match, puis If-Unmodified-Since, puis
+If-None-Match, puis If-Modified-Since. Les préconditions s'appliquent aux
+lectures (GET/HEAD, `rc_router_finish`) et aux éditions (`rc_router_edit_flux`,
+avant toute application). **Note de scope** : le chemin RPC
+(`rc_router_rpc_flux`) ne reçoit pas d'évaluation de préconditions — hors
+pré-périmètre de ce point (à consigner si le point RPC le requiert).
+
+**Implémenté (2026-12-29)** : parseur strict d'HTTP-date (29 caractères,
+sans strptime), helpers extraits (`rc_router_step_1_2` / `rc_router_step_3_4`,
+`rc_router_edit_preconditions`, `rc_router_edit_prepare_tree`), helpers
+`rc_router_etag_item_match` / `rc_router_http_*`. Sondes live : GET
+If-None-Match match/mismatch/« * »/weak-prefix, If-Modified-Since futur/passé,
+If-Unmodified-Since futur/passé (200/412), HEAD 304, POST If-Match faux → 412
+(corps d'erreur), POST If-Match « * » → passe les préconditions.
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | status-caching (RFC 8040 §5.5 + RFC 7232) : quelle politique de validateurs retenir — If-None-Match→304 pour GET/HEAD seulement, 412 sinon, If-Match/If-Modified-Since traités dans l'ordre §6 ? | (Agent 2026-12-27) RFC 7232 est obsolétée par RFC 9110 ; ordre §13.2.2 : If-Match, puis If-Unmodified-Since, puis If-None-Match, puis If-Modified-Since. If-None-Match faux : 304 pour GET/HEAD, 412 sinon ; If-Match faux : 412. `Cache-Control` dans chaque réponse (RFC 8040 §5.5). |
+| 2026-12-29 | Audit | status-caching : le chemin RPC doit-il évaluer les préconditions ? | Hors périmètre de ce point — à consigner si le point RPC le requiert. |
 
 ### structured-errors — Erreurs structurées
 **Status:** in_progress
