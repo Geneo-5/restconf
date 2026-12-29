@@ -670,6 +670,226 @@ rc_encode_patch_compatible(const void *tree, const char *xpath)
 	return 1;  /* conteneur/feuille — pas de contrainte §4.6.1 */
 }
 
+/* Percent-encode one byte — unreserved (ALPHA/DIGIT/-/./_/~) passes through,
+ * everything else becomes %XX (uppercase). Appends to @p out at @p *cur_io.
+ * Returns 0 on success, -1 if capacity is exceeded. */
+static int
+rc_encode_is_unreserved(unsigned char c)
+{
+	return ((c >= 'A') && (c <= 'Z')) ||
+	       ((c >= 'a') && (c <= 'z')) ||
+	       ((c >= '0') && (c <= '9')) ||
+	       (c == '-') || (c == '.') || (c == '_') ||
+	       (c == '~');
+}
+
+static int
+rc_encode_pct_byte(unsigned char c, char *out, size_t cap, size_t *cur_io)
+{
+	size_t cur = *cur_io;
+
+	if (rc_encode_is_unreserved(c)) {
+		if (cur + 1 >= cap) {
+			return -1;
+		}
+		out[cur++] = ( char )c;
+	} else {
+		if (cur + 3 >= cap) {
+			return -1;
+		}
+		snprintf(out + cur, cap - cur, "%%%02X", c);
+		cur += 3;
+	}
+	*cur_io = cur;
+	return 0;
+}
+
+/* Percent-encode @p s into @p out starting at @p *cur_io. Returns 0 on
+ * success, -1 on capacity exceeded. */
+static int
+rc_encode_pct_encode(const char *s, char *out, size_t cap, size_t *cur_io)
+{
+	while (*s) {
+		if (rc_encode_pct_byte(( unsigned char )*s++, out, cap,
+			    cur_io) != 0) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* Collect the key leaves of a list haut-niveau in schema order — same motif
+ * as rc_uri_list_keys (store.c): walk the schema children, keep the LYS_KEY
+ * leaves, then find the matching leaf in the node by name. Returns the count
+ * or -1. */
+static int
+rc_encode_list_key_nodes(const struct lyd_node *root,
+	struct lyd_node **keys, int max)
+{
+	const struct lysc_node *child;
+	int count = 0;
+
+	for (child = lysc_node_child(root->schema); child;
+	        child = child->next) {
+		const struct lyd_node *kn;
+
+		if (!lysc_is_key(child)) {
+			continue;
+		}
+		if (count >= max) {
+			return -1;
+		}
+		kn = rc_encode_find_child(root, "", child->name);
+		if (!kn) {
+			return -1;
+		}
+		keys[count++] = ( struct lyd_node * )kn;
+	}
+	return count;
+}
+
+static int
+rc_encode_prepend_prefix(const char *mod_name, int prepend,
+	char *out, size_t cap, size_t *cur)
+{
+	size_t m;
+
+	if (!prepend) {
+		return 0;
+	}
+	m = strlen(mod_name);
+	if (*cur + m + 2 >= cap) {
+		return -1;
+	}
+	memcpy(out + *cur, mod_name, m);
+	*cur += m;
+	out[(*cur)++] = ':';
+	return 0;
+}
+
+static int
+rc_encode_append_name(const char *name, char *out, size_t cap,
+	size_t *cur)
+{
+	size_t n = strlen(name);
+
+	if (*cur + n + 1 >= cap) {
+		return -1;
+	}
+	memcpy(out + *cur, name, n);
+	*cur += n;
+	return 0;
+}
+
+static int
+rc_encode_list_segment(const struct lyd_node *root, char *out,
+	size_t cap, size_t *cur)
+{
+	struct lyd_node *keys[8];
+	int nkeys;
+	int i;
+
+	nkeys = rc_encode_list_key_nodes(root, keys, 8);
+	if (nkeys < 0) {
+		return -1;
+	}
+	if (nkeys == 0) {
+		return 0;
+	}
+	if (*cur + 1 >= cap) {
+		return -1;
+	}
+	out[(*cur)++] = '=';
+	for (i = 0; i < nkeys; i++) {
+		const char *v = lyd_get_value(keys[i]);
+
+		if (!v) {
+			return -1;
+		}
+		if (i > 0) {
+			if (*cur + 1 >= cap) {
+				return -1;
+			}
+			out[(*cur)++] = ',';
+		}
+		if (rc_encode_pct_encode(v, out, cap, cur) != 0) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+static int
+rc_encode_leaf_list_segment(const struct lyd_node *root, char *out,
+	size_t cap, size_t *cur)
+{
+	const char *v = lyd_get_value(( struct lyd_node * )root);
+
+	if (!v) {
+		return -1;
+	}
+	if (*cur + 1 >= cap) {
+		return -1;
+	}
+	out[(*cur)++] = '=';
+	return rc_encode_pct_encode(v, out, cap, cur);
+}
+
+static int
+rc_encode_segment_tail(const struct lyd_node *root,
+	const struct lysc_node *schema, char *out, size_t cap,
+	size_t *cur)
+{
+	if (schema->nodetype & LYS_LIST) {
+		return rc_encode_list_segment(root, out, cap, cur);
+	}
+	if (schema->nodetype & LYS_LEAFLIST) {
+		return rc_encode_leaf_list_segment(root, out, cap, cur);
+	}
+	return 0;
+}
+
+static int
+rc_encode_child_prefix(const struct lyd_node *root,
+	const char *parent_module, char *out, size_t cap,
+	size_t *cur)
+{
+	const struct lysc_node *schema = root->schema;
+	const char *mod_name = schema->module ? schema->module->name : "";
+	int prepend = (!parent_module || (parent_module[0] == '\0')) ||
+	        (strcmp(mod_name, parent_module) != 0);
+
+	if (rc_encode_prepend_prefix(mod_name, prepend, out, cap, cur) != 0) {
+		return -1;
+	}
+	return rc_encode_append_name(schema->name, out, cap, cur);
+}
+
+int
+rc_encode_child_segment(const void *tree, const char *parent_module,
+	char *out, size_t cap)
+{
+	const struct lyd_node *root = ( const struct lyd_node * )tree;
+	size_t cur = 0;
+	int rc;
+
+	if (!root || !root->schema || !out || (cap == 0)) {
+		return -1;
+	}
+	if (rc_encode_child_prefix(root, parent_module, out, cap, &cur) != 0) {
+		return -1;
+	}
+	rc = rc_encode_segment_tail(root, root->schema, out, cap, &cur);
+	if (rc != 0) {
+		return -1;
+	}
+	if (cur >= cap) {
+		return -1;
+	}
+	out[cur] = '\0';
+	return 0;
+}
+
 static const char *
 rc_api_revision(const struct ly_ctx *ly_ctx)
 {

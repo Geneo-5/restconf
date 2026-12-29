@@ -80,6 +80,17 @@ const void *rc_encode_find_target(const void *tree, const char *xpath);
  * -1 (internal error — router → 500). */
 int rc_encode_patch_compatible(const void *tree, const char *xpath);
 
+/* Build the URI segment identifying the child resource created by a POST
+ * body (RFC 8040 §4.4.1, §5.1, §3.5.3): [module:]name[=key1,key2] (list),
+ * [module:]name=value (leaf-list) or [module:]name (otherwise), every byte
+ * outside the unreserved set percent-encoded. tree is the parsed POST body
+ * (haut-niveau = l'enfant). parent_module is the module name of the parent
+ * node (empty = datastore) — the module prefix is prepended iff the child's
+ * module differs from @p parent_module or @p parent_module is empty. out is
+ * NUL-terminated. Returns 0 on success, -1 on failure. */
+int rc_encode_child_segment(const void *tree, const char *parent_module,
+	char *out, size_t cap);
+
 /* Build + print an errors body (RFC 8040 §3.9, grouping "errors" of
  * ietf-restconf): one error entry with error-type (transport|rpc|protocol|
  * application), error-tag and optional error-message. ctx is an opaque

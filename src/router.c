@@ -1341,27 +1341,52 @@ rc_router_edit_apply(rc_router_t *r, const rc_http_request_t *req,
 }
 
 /* §4.4.1/§4.5 — pose statut + Location sur succès d'édition ; bump du tag
-   du datastore (§3.4 — changement → nouveau tag). */
+   du datastore (§3.4 — changement → nouveau tag). @p location est la
+   référence relative de la ressource créée (POST) ou NULL — la pose du
+   header ne se fait que si la référence tient dans la borne header. */
 static void
 rc_router_edit_pose_success(rc_router_t *r, const rc_http_request_t *req,
-	rc_http_response_t *resp, const char *raw_path, int put_create)
+	rc_http_response_t *resp, const char *location, int put_create)
 {
 	r->etag_seq[RC_DS_RUNNING]++;
 	if (strcmp(req->method, "POST") == 0) {
 		resp->status = 201;
-		/* §4.4.1 — Location MUST identifiant la ressource créée ; le
-		    path de
-		   la requête EST l'identifiant (borne header respectée — pas de
-		   troncature silencieuse d'une URL) */
-		if (strlen(raw_path) < RC_HTTP_VALUE_MAX) {
+		/* §4.4.1 — Location MUST identifiant la ressource créée (§5.1,
+		   référence relative admise — RFC 9110 §10.2.2) */
+		if (location && (strlen(location) < RC_HTTP_VALUE_MAX)) {
 			( void )rc_router_add_header(resp, "location",
-				raw_path);
+				location);
 		}
 	} else if ((strcmp(req->method, "PUT") == 0) && put_create) {
 		resp->status = 201; /* §4.5 — création */
 	} else {
 		resp->status = 204; /* modification / PATCH / DELETE */
 	}
+}
+
+/* Extrait le nom du module du dernier segment d'un chemin URI (le parent
+ * d'un corps POST). Chaîne vide si pas de ':' — le encodeur préfixe alors
+ * toujours (conservateur). */
+static void
+rc_router_parent_module(const char *yang_path, char *out, size_t cap)
+{
+	const char *last = strrchr(yang_path, '/');
+	const char *seg = last ? last + 1 : yang_path;
+	const char *colon = strchr(seg, ':');
+	size_t n;
+
+	if (!colon) {
+		if (cap > 0) {
+			out[0] = '\0';
+		}
+		return;
+	}
+	n = ( size_t )(colon - seg);
+	if (n >= cap) {
+		n = cap - 1;
+	}
+	memcpy(out, seg, n);
+	out[n] = '\0';
 }
 
 /* §4.6/§4.6.1 — lecture préalable pour PATCH : la cible ne DOIT PAS être
@@ -1426,7 +1451,20 @@ rc_router_edit_precheck(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, int *put_create_out)
 {
 	if (strcmp(req->method, "PUT") == 0) {
+		int compat;
+
 		*put_create_out = rc_router_put_is_create(session, yang_path);
+		/* §4.5 — instance de liste : clés du corps MUST être identiques
+		   aux clés de l'URI (MUST NOT changer les clés) */
+		compat = rc_encode_patch_compatible(body_tree, yang_path);
+		if (compat < 0) {
+			rc_router_error(r, req, resp, 500, NULL, 0);
+			return -1;
+		}
+		if (compat == 0) {
+			rc_router_error(r, req, resp, 400, "invalid-value", 0);
+			return -1;
+		}
 		return 0;
 	}
 	if (strcmp(req->method, "PATCH") == 0) {
@@ -1438,8 +1476,10 @@ rc_router_edit_precheck(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
-/* §4.5 — lecture préalable : NOT_FOUND (ou arbre vide) → création. Toute
-   autre erreur → modification (laisser apply décider — pas de devinette). */
+/* §4.5 — lecture préalable : seul NOT_FOUND (ret == 5) signifie création.
+   Arbre vide ≠ preuve d'absence (une cible masquée par NACM peut renvoyer
+   un arbre vide) ; toute autre erreur → modification (laisser apply
+   décider — pas de devinette). */
 static int
 rc_router_put_is_create(rc_store_session_t *session, const char *yang_path)
 {
@@ -1447,11 +1487,100 @@ rc_router_put_is_create(rc_store_session_t *session, const char *yang_path)
 	int ret;
 
 	ret = rc_store_get_data(session, yang_path, 0, RC_OPER_DEFAULT, &data);
-	if ((ret == 5) || ((ret == 0) && !data)) {  /* SR_ERR_NOT_FOUND */
+	if (ret == 5) {  /* SR_ERR_NOT_FOUND */
 		return 1;
 	}
 	if (data) {
 		rc_store_data_free(data);
+	}
+	return 0;
+}
+
+/* POST — construire le segment de l'enfant (§3.5.3) + la référence
+ * relative de la ressource créée (Location §4.4.1) ; vérifier l'absence
+ * de l'enfant (409 resource-denied si existante). Le segment est écrit
+ * dans @p segment ; la référence dans @p location ; @p location_out
+ * reçoit la référence. Retourne 0 en succès (location_out posé), -1
+ * sinon — l'erreur est posée par la fonction. */
+static int
+rc_router_edit_post_prepare(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_session_t *session,
+	const char *yang_path, const char *raw_path, const void *tree,
+	char *segment, size_t seg_cap, char *location, size_t loc_cap,
+	const char **location_out)
+{
+	char parent_module[64];
+	char child_uri[3 * RC_HTTP_PATH_MAX];
+	char child_xpath[3 * RC_HTTP_PATH_MAX];
+
+	rc_router_parent_module(yang_path, parent_module,
+		sizeof(parent_module));
+	if (rc_encode_child_segment(tree, parent_module, segment,
+		    seg_cap) != 0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	if (strcmp(yang_path, "/") == 0) {
+		snprintf(child_uri, sizeof(child_uri), "/%s", segment);
+	} else {
+		snprintf(child_uri, sizeof(child_uri), "%s/%s",
+			yang_path, segment);
+	}
+	/* Existence — seule une lecture réussie (ret == 0) avec
+	   un arbre non vide prouve l'existence ; toute autre issue
+	   laisse apply décider. */
+	if (rc_store_uri_to_xpath(r->store, child_uri, child_xpath,
+		    sizeof(child_xpath)) == 0) {
+		rc_store_data_t *data = NULL;
+
+		if (rc_store_get_data(session, child_xpath, 0,
+			    RC_OPER_DEFAULT, &data) == 0) {
+			const void *tree_child =
+			        rc_store_data_tree(data);
+
+			if (tree_child) {
+				rc_store_data_free(data);
+				rc_router_error(r, req, resp, 409,
+					"resource-denied", 0);
+				return -1;
+			}
+			rc_store_data_free(data);
+		}
+	}
+	/* Location = raw_path + "/" + segment (référence relative) */
+	if (strcmp(raw_path, "/") == 0) {
+		snprintf(location, loc_cap, "/%s", segment);
+	} else {
+		snprintf(location, loc_cap, "%s/%s", raw_path,
+			segment);
+	}
+	*location_out = location;
+	return 0;
+}
+
+/* POST/PUT/PATCH — pré-vol avant application : POST construit le segment
+ * de l'enfant (Location §4.4.1) et vérifie son absence (409) ; PUT
+ * distingue création (201) de modification (204) et vérifie clés corps
+ * ≡ clés URI ; PATCH refuse si la cible n'existe pas ou est une leaf-list.
+ * Retourne 0 en succès, -1 sinon — l'erreur est posée par la fonction. */
+static int
+rc_router_edit_preflight(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_session_t *session,
+	const char *yang_path, const char *raw_path, const void *tree,
+	char *segment, size_t seg_cap, char *location, size_t loc_cap,
+	const char **location_out, int *put_create_out)
+{
+	if (strcmp(req->method, "POST") == 0) {
+		if (rc_router_edit_post_prepare(r, req, resp, session,
+			    yang_path, raw_path, tree, segment,
+			    seg_cap, location, loc_cap,
+			    location_out) != 0) {
+			return -1;
+		}
+	}
+	if (rc_router_edit_precheck(r, req, session, yang_path, tree,
+		    resp, put_create_out) != 0) {
+		return -1;
 	}
 	return 0;
 }
@@ -1472,6 +1601,10 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 	int prep;
 	int ret;
 	int put_create = 0;
+	/* POST — référence relative de la ressource créée (Location §4.4.1) */
+	char segment[RC_HTTP_PATH_MAX] = "";
+	char location[3 * RC_HTTP_PATH_MAX] = "";
+	const char *location_out = NULL;
 
 	memset(&id, 0, sizeof(id));
 	if (rc_router_flux_begin(r, req, ds, &id, &session, resp) != 0) {
@@ -1491,12 +1624,11 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 		}
 		defop = (strcmp(req->method, "PUT") == 0) ? "replace" : "merge";
 	}
-	/* §4.5/§4.6 — lecture préalable avant application : PUT distingue
-	   création (201) de modification (204) ; PATCH refuse si la cible
-	   n'existe pas ou est une leaf-list. Échec autre → apply décide. */
 	if (!is_delete) {
-		if (rc_router_edit_precheck(r, req, session, yang_path, tree,
-			    resp,
+		if (rc_router_edit_preflight(r, req, resp, session,
+			    yang_path, raw_path, tree, segment,
+			    sizeof(segment), location,
+			    sizeof(location), &location_out,
 			    &put_create) != 0) {
 			rc_router_flux_end(&id, session);
 			return;
@@ -1511,7 +1643,7 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_flux_end(&id, session);
 		return;
 	}
-	rc_router_edit_pose_success(r, req, resp, raw_path, put_create);
+	rc_router_edit_pose_success(r, req, resp, location_out, put_create);
 	rc_router_flux_end(&id, session);
 }
 

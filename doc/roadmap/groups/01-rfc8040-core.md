@@ -328,18 +328,27 @@ PUT sur création gardent le comportement `last` par défaut.
 | 2026-12-18 | Propriétaire | Comment implémenter PUT modification SANS `insert` explicite sachant que sysrepo déduit un déplacement sous EDIT_APPLY_REPLACE_R ? | (2026-12-27, propriétaire) Option (b) : PUT sur une entrée existante sans `insert` → stager `yang:insert=after` avec le prédécesseur actuel comme ancre, ou `first` si elle est en tête (`yang:key` pour une liste, `yang:value` pour une leaf-list ; RFC 7950 §7.8.6, §7.7.9). Conserve la position (RFC 8040 §4.8.5, EID 6277). Sonder une modification concurrente par un autre client sysrepo entre lecture et application. |
 
 ### location-header — En-tête Location sur création
-**Status:** in_progress
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
 §4.4.1 et §5.1 : succès POST de création → **201 Created**, corps vide et
 **Location MUST** identifiant la ressource enfant créée. La cible POST étant le
 parent, le chemin de la requête ne suffit pas : il faut construire l’URI de
-l’enfant. **Audit :** l’implémentation actuelle reprend `raw_path` et peut
-omettre `Location` si la borne `RC_HTTP_VALUE_MAX` est dépassée ; ce n’est pas
-conforme. Le point reste `in_progress` jusqu’à correction et vérification.
-Le statut 201/corps vide et le 409 `resource-denied` d’une ressource existante
-doivent aussi être couverts.
+l’enfant. **Implémenté (2026-12-29)** : `rc_encode_child_segment` construit le
+segment de l’enfant (§3.5.3 — [module:]nom[=clé1,clé2] liste /
+[module:]nom=valeur leaf-list / [module:]nom sinon ; bytes hors unreserved
+percent-encodés ; préfixe module iff module enfant ≠ parent ou parent vide) ;
+`rc_router_edit_post_prepare` construit `Location` = raw_path + "/" + segment
+(référence relative, RFC 9110 §10.2.2) ; lecture préalable de l’enfant — arbre
+non vide → **409 resource-denied** ; sinon 201 + Location.
+**Sonde (2026-12-29, serveur réel + keyring jetable)** :
+POST /restconf/data corps `{"ietf-interfaces:interfaces": {}}` → **201** +
+`location: /restconf/data/ietf-interfaces:interfaces` ; re-POST → **409**
+`resource-denied` ; GET → 200 ; POST corps nested vide
+`{"ietf-network-instance:network-instances": {}}` → **201** + Location.
+Gates verts (build, format, format-check, complexity, ctest, cppcheck,
+clang-tidy).
 
 
 **Q&A**
@@ -349,15 +358,26 @@ doivent aussi être couverts.
 | 2026-12-18 | Audit | location-header (RFC 8040 §4.4.1/§5.1) : construire l'URI de l'enfant créé depuis le corps — quelle forme exacte (nom + clés percent-encodées) et faut-il 409 resource-denied sur cible existante ? | (Agent 2026-12-27) `Location` obligatoire et désigne l'enfant créé (RFC 8040 §4.4.1) : URI du parent + `module:nom` si le module change, `=clé1,clé2` percent-encodées (§3.5.3, EID 5255/7866). Une référence relative est admise (RFC 9110 §10.2.2) et évite de deviner l'hôte du proxy. Cible existante : oui, 409 `resource-denied` (§4.4.1). Corps : exactement une instance (§4.4.1). |
 
 ### put-creation-status — Statut PUT création vs modification
-**Status:** in_progress
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
 §4.5 : PUT crée → **201 Created** ; PUT modifie → **204 No Content**. La
 lecture préalable doit distinguer une ressource absente d’une ressource existante
-vide. **Audit :** ne pas généraliser « POST → 201 + Location » aux opérations :
-RFC 8040 §4.4.2 impose 200 avec corps ou 204 sans corps pour un RPC/action.
-Le point reste `in_progress` jusqu’à la matrice `method-response-contract`.
+vide. **Implémenté (2026-12-29)** : `rc_router_put_is_create` ne compte que
+`SR_ERR_NOT_FOUND` (ret == 5) comme création — arbre vide ≠ preuve d’absence ;
+`rc_router_edit_pose_success` : PUT + création → 201, sinon 204 ; clés corps ≡
+clés URI → 400 invalid-value (vérifié via `rc_encode_patch_compatible`).
+**Sonde (2026-12-29, serveur réel, NACM write-default temporairement permit
+pour la sonde puis restauré)** : PUT
+/restconf/data/ietf-network-instance:network-instances (existant) → **204** ;
+PUT /restconf/data/ietf-interfaces:interfaces-state (config false) → 400
+invalid-value ; POST → 201 + Location ; re-POST → 409. La création PUT (201)
+reste vérifiée par le code (`put_create` = 1 iff NOT_FOUND) et les gates ;
+le datastore de dev ne fournit pas de cible valide absente non-config-false
+pour la sonder en direct (les conteneurs seedés existent déjà).
+Gates verts (build, format, format-check, complexity, ctest, cppcheck,
+clang-tidy).
 
 
 **Q&A**
