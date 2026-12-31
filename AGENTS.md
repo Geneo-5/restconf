@@ -80,8 +80,8 @@ Style netopeer2 — l'intégrateur final choisit où chaque chose va :
 |---|---|---|
 | `CMAKE_INSTALL_PREFIX` | `/usr/local` | préfixe racine |
 | `CMAKE_INSTALL_SBINDIR` | `sbindir` | binaire du serveur (démon réseau) |
-| `RESTCONF_YANG_MODULE_DIR` | `<prefix>/share/yang/modules/restconf` | modules YANG installés |
-| `RESTCONF_DATA_DIR` | `<prefix>/share/restconf` | données partagées (scripts) |
+| `RESTCONF_YANG_MODULE_DIR` | `share/yang/modules/restconf` (relatif au préfixe, résolu à l'installation ; absolu accepté) | modules YANG installés |
+| `RESTCONF_DATA_DIR` | `share/restconf` (relatif au préfixe, résolu à l'installation ; absolu accepté) | données partagées (scripts) |
 | `RESTCONF_MODULES_PERMS` | `0644` | perms des modules installés |
 | `RESTCONF_MODULES_OWNER` / `_GROUP` | auto (`id -un` / `id -gn`) | propriétaire des modules |
 | `SR_YANG_MODULE_DIR` | dérivé du préfixe sysrepo | modules sysrepo installés par setup.sh |

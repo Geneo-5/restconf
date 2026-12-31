@@ -61,8 +61,14 @@ endif()
 # Deployment paths — integrator-facing, netopeer2-style. The binary goes to
 # CMAKE_INSTALL_SBINDIR (a network-facing daemon); YANG modules and shared
 # data go under CMAKE_INSTALL_DATADIR.
-set(RESTCONF_YANG_MODULE_DIR "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/yang/modules/restconf" CACHE STRING "Directory where the YANG modules are installed")
-set(RESTCONF_DATA_DIR "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATADIR}/restconf" CACHE STRING "Directory with shared restconf data")
+# Defaults are relative to the install prefix so that `cmake --install
+# --prefix <dir>` (and DESTDIR) are honoured: baking CMAKE_INSTALL_PREFIX
+# into these at configure time makes an install-time --prefix override
+# silently install YANG modules and scripts under /usr/local instead.
+# An absolute -D override is still honoured as-is. The install(CODE) below
+# resolves the effective absolute directory at install time.
+set(RESTCONF_YANG_MODULE_DIR "${CMAKE_INSTALL_DATADIR}/yang/modules/restconf" CACHE STRING "Directory where the YANG modules are installed (relative to the install prefix, or absolute)")
+set(RESTCONF_DATA_DIR "${CMAKE_INSTALL_DATADIR}/restconf" CACHE STRING "Directory with shared restconf data (relative to the install prefix, or absolute)")
 set(RESTCONF_MODULES_PERMS "0644" CACHE STRING "File access permissions set for all the server modules")
 if(NOT RESTCONF_MODULES_OWNER)
     execute_process(COMMAND id -un RESULT_VARIABLE RET
@@ -157,13 +163,28 @@ install(FILES ${CMAKE_SOURCE_DIR}/scripts/common.sh
 if(RESTCONF_SYSREPO_SETUP)
     install(CODE "
         message(STATUS \"Installing missing sysrepo modules (setup.sh)...\")
-        set(ENV{RC_MODULE_DIR} \"${RESTCONF_YANG_MODULE_DIR}\")
+        # Resolve the effective absolute directories at install time:
+        # CMAKE_INSTALL_PREFIX here reflects a `cmake --install --prefix`
+        # override, while ${RESTCONF_YANG_MODULE_DIR} / ${RESTCONF_DATA_DIR}
+        # are the configure-time values (relative by default, absolute if
+        # explicitly overridden with -D).
+        if(IS_ABSOLUTE \"${RESTCONF_YANG_MODULE_DIR}\")
+            set(_rc_yang_module_dir \"${RESTCONF_YANG_MODULE_DIR}\")
+        else()
+            set(_rc_yang_module_dir \"\${CMAKE_INSTALL_PREFIX}/${RESTCONF_YANG_MODULE_DIR}\")
+        endif()
+        if(IS_ABSOLUTE \"${RESTCONF_DATA_DIR}\")
+            set(_rc_data_dir \"${RESTCONF_DATA_DIR}\")
+        else()
+            set(_rc_data_dir \"\${CMAKE_INSTALL_PREFIX}/${RESTCONF_DATA_DIR}\")
+        endif()
+        set(ENV{RC_MODULE_DIR} \"\${_rc_yang_module_dir}\")
         set(ENV{RC_MODULE_PERMS} \"${RESTCONF_MODULES_PERMS}\")
         set(ENV{RC_MODULE_OWNER} \"${RESTCONF_MODULES_OWNER}\")
         set(ENV{RC_MODULE_GROUP} \"${RESTCONF_MODULES_GROUP}\")
         set(ENV{SR_MODULE_DIR} \"${SR_YANG_MODULE_DIR}\")
         set(ENV{SYSREPOCTL_EXECUTABLE} \"${SYSREPOCTL_EXECUTABLE}\")
-        execute_process(COMMAND \"\$ENV{DESTDIR}${RESTCONF_DATA_DIR}/scripts/setup.sh\"
+        execute_process(COMMAND \"\$ENV{DESTDIR}\${_rc_data_dir}/scripts/setup.sh\"
                 RESULT_VARIABLE CMD_RES
                 OUTPUT_VARIABLE CMD_OUT
                 ERROR_VARIABLE CMD_ERR
