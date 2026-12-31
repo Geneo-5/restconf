@@ -70,6 +70,14 @@ int rc_encode_root_is_leaf_list(const void *tree);
  * require a matching module; unqualified segments match any module. */
 const void *rc_encode_find_target(const void *tree, const char *xpath);
 
+/* RFC 8040 §4.3 — XML retrieval of a list/leaf-list identifying more
+ * than one instance MUST be rejected (400 invalid-value); JSON returns
+ * a table. Counts the instances of the target identified by @p xpath
+ * in @p tree: 0 (target absent — caller decides 404/500), 1 (single
+ * instance — allowed in XML), 2 (more than one — XML rejected). The
+ * target's own predicate, if any, narrows to one instance. */
+int rc_encode_multi_instance_count(const void *tree, const char *xpath);
+
 /* §4.6.1 — check a PATCH body against the target identified by @p xpath.
  * The body's root node must be the target itself (a list instance or a
  * leaf-list). For a leaf-list: compatible iff the body value equals the

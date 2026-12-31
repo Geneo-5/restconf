@@ -401,7 +401,7 @@ clang-tidy).
 | 2026-12-18 | Audit | put-creation-status (RFC 8040 §4.5) : comment distinguer création (201) de modification (204) — lecture préalable NOT_FOUND ou arbre vide suffit-il ? Et faut-il vérifier les clés corps≡URI ? | (Agent 2026-12-27) 201 si créée, 204 si modifiée (RFC 8040 §4.5). Tester l'existence dans running (pas operational), sans confondre une instance masquée par NACM avec une instance absente, et sans la révéler si l'écriture est refusée (403, §4.5). Un arbre vide n'est pas une preuve : un conteneur sans enfant existe peut-être. Clés corps≡URI : MUST (§4.5), sinon 400. |
 
 ### xml-multi-instance — XML > 1 instance → 400
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -432,6 +432,14 @@ mémoire :
 |---|---|---|---|
 | 2026-12-18 | Audit | xml-multi-instance (RFC 8040 §4.3) : quelle forme sysrepo renvoie-t-il pour >1 instance en XML — faut-il 400 invalid-value MUST ? Sonde requise avant implémentation. | (Agent 2026-12-27) Oui : plus d'une instance en XML → 400 `invalid-value` (RFC 8040 §4.3, MUST) ; JSON → tableau (§4.3). Compter les instances avec `lyd_find_xpath` sur le résultat ; forme exacte du retour sysrepo à sonder avant de coder. |
 | 2026-12-27 | Sonde | forme exacte du retour sysrepo pour >1 instance ? | Haut-niveau = conteneur parent ; instances = enfants de la liste ; XML = >1 élément ; JSON = tableau. Voir constat ci-dessus. |
+
+**Implémenté.** `rc_encode_multi_instance_count` compte les instances
+de la cible (navigation `rc_encode_find_target` — frères de même
+schéma via `lyd_first_sibling` ; prédicat de dernier segment = 1
+instance) ; `rc_router_flux_read_pose` refuse 400 `invalid-value` en
+XML quand le compte est 2, avant élagage `fields`. JSON inchangé
+(tableau). Tests `multi_instance_count_*` dans
+`test/test_encode_tree.c`.
 
 ### leaf-default-get — Défaut leaf/leaf-list sur GET
 **Status:** todo

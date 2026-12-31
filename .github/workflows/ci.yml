@@ -5,7 +5,7 @@ name: CI
 # -DRESTCONF_JWT_KEYRING=OFF (test-only file backend, doc/jwt-profile.md).
 on:
   push:
-    branches: [main, inkling/h2c]
+    branches: [main, inkling/h2c, muse/h2c]
   workflow_dispatch:
 
 env:

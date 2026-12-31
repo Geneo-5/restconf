@@ -455,6 +455,68 @@ rc_encode_find_target(const void *tree, const char *xpath)
 	return rc_encode_find_target_descent(current, advance);
 }
 
+/* Last segment of @p xpath, written to @p out (cap includes NUL). */
+static int
+rc_encode_last_segment(const char *xpath, char *out, size_t cap)
+{
+	const char *seg;
+
+	seg = strrchr(xpath, '/');
+	seg = seg ? seg + 1 : xpath;
+	if (strlen(seg) >= cap) {
+		return -1;
+	}
+	memcpy(out, seg, strlen(seg) + 1);
+	return 0;
+}
+
+/* Count sibling instances sharing @p target's schema. */
+static size_t
+rc_encode_count_siblings(const struct lyd_node *target)
+{
+	const struct lyd_node *first, *n;
+	size_t count = 0;
+
+	first = lyd_first_sibling(( struct lyd_node * )target);
+	for (n = first; n; n = n->next) {
+		if (n->schema == target->schema) {
+			count++;
+		}
+	}
+	return count;
+}
+
+/* Count the instances of the target identified by @p xpath in @p tree.
+ * A predicate in the last segment (e.g. "interfaces[name='eth0']" or
+ * "tags[.='v']") pins the retrieval to a single instance. Returns 0
+ * (absent), 1 (single), 2 (more than one), or -1 (bad arguments). */
+int
+rc_encode_multi_instance_count(const void *tree, const char *xpath)
+{
+	const struct lyd_node *target;
+	char last[1024];
+	size_t count;
+
+	if (!tree || !xpath || !xpath[0]) {
+		return -1;
+	}
+	target = rc_encode_find_target(tree, xpath);
+	if (!target) {
+		return 0;
+	}
+	if (rc_encode_last_segment(xpath, last, sizeof(last)) != 0) {
+		return -1;
+	}
+	if (memchr(last, '[', strlen(last))) {
+		return 1;
+	}
+	count = rc_encode_count_siblings(target);
+	if (count > 1) {
+		return 2;
+	}
+	return (count == 1) ? 1 : 0;
+}
+
 /* Extract the predicate groups of the target segment of an xpath built by
  * rc_store_uri_to_xpath (format: "name[k='v'][k2='v2']" or "name[.='v']").
  * Each group is NUL-terminated in @p groups. Returns 0 on success, -1 on

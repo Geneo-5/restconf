@@ -449,3 +449,102 @@ Test(EncodeTree, patch_compatible_container_is_unconstrained)
 	lyd_free_tree(album);
 	et_teardown(ctx, dir, yang);
 }
+
+/* ------------------------------------------------------------------ */
+/* multi_instance_count (RFC 8040 §4.3)                                */
+/* ------------------------------------------------------------------ */
+
+Test(EncodeTree, multi_instance_count_single_and_absent)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	struct lyd_node *first = NULL;
+
+	cr_assert_not_null(ctx, "setup");
+	first = et_build_interfaces(ctx);
+	cr_assert_not_null(first, "instance");
+	cr_assert_eq(rc_encode_multi_instance_count(first,
+		    "/test-encode-tree:interfaces"), 1,
+		"single instance");
+	cr_assert_eq(rc_encode_multi_instance_count(first,
+		    "/test-encode-tree:interfaces[name='eth0']"), 1,
+		"predicate pins to one");
+	cr_assert_eq(rc_encode_multi_instance_count(first,
+		    "/test-encode-tree:interfaces[name='eth9']"), 1,
+		"predicate ignored by find_target");
+	cr_assert_eq(rc_encode_multi_instance_count(first,
+		    "/test-encode-tree:tags"), 0, "no tags");
+	cr_assert_eq(rc_encode_multi_instance_count(NULL, "x"), -1,
+		"NULL tree");
+	cr_assert_eq(rc_encode_multi_instance_count(first, ""), -1,
+		"empty xpath");
+	lyd_free_siblings(first);
+	et_teardown(ctx, dir, yang);
+}
+
+Test(EncodeTree, multi_instance_count_two_instances)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	struct lyd_node *first = NULL, *second = NULL;
+
+	cr_assert_not_null(ctx, "setup");
+	first = et_build_interfaces(ctx);
+	cr_assert_not_null(first, "first instance");
+	if (lyd_new_path(first, ctx,
+		    "/test-encode-tree:interfaces[name='eth1']", NULL, 0,
+		    &second) != LY_SUCCESS) {
+		cr_assert_not_null(second, "second instance");
+	}
+	cr_assert_eq(rc_encode_multi_instance_count(first,
+		    "/test-encode-tree:interfaces"), 2,
+		"two instances -> multi");
+	cr_assert_eq(rc_encode_multi_instance_count(first,
+		    "/test-encode-tree:interfaces[name='eth1']"), 1,
+		"predicate pins to one");
+	lyd_free_siblings(first);
+	et_teardown(ctx, dir, yang);
+}
+
+Test(EncodeTree, multi_instance_count_leaf_list)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	struct lyd_node *first = NULL, *second = NULL;
+
+	cr_assert_not_null(ctx, "setup");
+	first = et_build_tags(ctx, "rock");
+	cr_assert_not_null(first, "first tag");
+	if (lyd_new_path(first, ctx, "/test-encode-tree:tags[.='pop']",
+		    NULL, 0, &second) != LY_SUCCESS) {
+		cr_assert_not_null(second, "second tag");
+	}
+	cr_assert_eq(rc_encode_multi_instance_count(first,
+		    "/test-encode-tree:tags"), 2, "two leaf-list values");
+	cr_assert_eq(rc_encode_multi_instance_count(first,
+		    "/test-encode-tree:tags[.='pop']"), 1,
+		"predicate pins to one");
+	lyd_free_siblings(first);
+	et_teardown(ctx, dir, yang);
+}
+
+Test(EncodeTree, multi_instance_count_nested_list)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	struct lyd_node *album = NULL;
+
+	cr_assert_not_null(ctx, "setup");
+	album = et_build_album(ctx);
+	cr_assert_not_null(album, "album");
+	cr_assert_eq(rc_encode_multi_instance_count(album,
+		    "/test-encode-tree:album/admin"), 1,
+		"nested container single");
+	cr_assert_eq(rc_encode_multi_instance_count(album,
+		    "/test-encode-tree:album/admin/sub/deep"), 1,
+		"nested leaf single");
+	cr_assert_eq(rc_encode_multi_instance_count(album,
+		    "/test-encode-tree:album"), 1, "root single");
+	lyd_free_tree(album);
+	et_teardown(ctx, dir, yang);
+}

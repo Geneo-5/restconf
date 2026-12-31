@@ -1625,6 +1625,55 @@ rc_router_read_fetch(rc_router_t *r, rc_store_session_t *session,
 	return 0;
 }
 
+/* Pose a fetched tree: §4.3 XML multi-instance check, fields pruning,
+ * print, 200 fill. Frees data + ctx on every path. Returns 0 / -1
+ * (error posed). */
+static int
+rc_router_flux_read_pose(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_data_t *data, const void *tree,
+	const char *yang_path, rc_encode_format_t fmt, int is_head,
+	unsigned int wd_flags, rc_store_ds_t ds, uint64_t etag_seq,
+	const char *fields)
+{
+	const void *print_tree;
+	void *pruned = NULL;
+	char *out = NULL;
+	int ret;
+	size_t out_len;
+
+	if ((fmt == RC_ENCODE_XML) &&
+	        (rc_encode_multi_instance_count(tree, yang_path) == 2)) {
+		rc_router_read_fail(r, req, resp, data, NULL, is_head, 400,
+			"invalid-value");
+		return -1;
+	}
+	ret = rc_router_apply_fields(tree, fields, &print_tree, &pruned);
+	if (ret == 1) {
+		rc_router_read_fail(r, req, resp, data, pruned, is_head,
+			400, "invalid-value");
+		return -1;
+	}
+	if (ret == 2) {
+		rc_router_read_fail(r, req, resp, data, pruned, is_head,
+			500, NULL);
+		return -1;
+	}
+	if (rc_encode_print(print_tree, fmt, wd_flags, &out) != 0) {
+		rc_router_read_fail(r, req, resp, data, pruned, is_head,
+			500, NULL);
+		return -1;
+	}
+	if (pruned) {
+		rc_encode_tree_free(pruned);
+	}
+	out_len = strlen(out);
+	rc_router_pose_read(resp, out, out_len, is_head, fmt, ds, etag_seq,
+		r->last_modified[ds]);
+	rc_store_data_free(data);
+	rc_store_release_context(r->store);
+	return 0;
+}
+
 /* get_data → (fields) → print → fill 200 (or 404/500). HEAD keeps headers,
  * drops body. */
 static void
@@ -1637,11 +1686,7 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 {
 	rc_store_data_t *data = NULL;
 	const void *tree;
-	const void *print_tree;
-	void *pruned = NULL;
-	char *out = NULL;
 	int ret;
-	size_t out_len;
 
 	ret = rc_router_read_fetch(r, session, yang_path, depth, oper_flags,
 		    &data);
@@ -1659,30 +1704,9 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 			NULL);
 		return;
 	}
-	ret = rc_router_apply_fields(tree, fields, &print_tree, &pruned);
-	if (ret == 1) {
-		rc_router_read_fail(r, req, resp, data, pruned, is_head, 400,
-			"invalid-value");
-		return;
-	}
-	if (ret == 2) {
-		rc_router_read_fail(r, req, resp, data, pruned, is_head, 500,
-			NULL);
-		return;
-	}
-	if (rc_encode_print(print_tree, fmt, wd_flags, &out) != 0) {
-		rc_router_read_fail(r, req, resp, data, pruned, is_head, 500,
-			NULL);
-		return;
-	}
-	if (pruned) {
-		rc_encode_tree_free(pruned);
-	}
-	out_len = strlen(out);
-	rc_router_pose_read(resp, out, out_len, is_head, fmt, ds, etag_seq,
-		r->last_modified[ds]);
-	rc_store_data_free(data);
-	rc_store_release_context(r->store);
+	( void )rc_router_flux_read_pose(r, req, resp, data, tree, yang_path,
+		fmt, is_head, wd_flags, ds, etag_seq, fields);
+
 }
 
 /* Map a detected flux to its read datastore. Returns 0 on success with
