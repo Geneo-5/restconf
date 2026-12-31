@@ -9,6 +9,13 @@ h2c uniquement dans le processus, TLS terminé par le proxy ; ce choix est à
 qualifier au regard de RFC 8040 §2.1. Chaque point cite la section exacte du
 RFC ; les choix d’interprétation sont explicitement marqués.
 
+**Qualification h2c + proxy (2026-12-31, interprétation de l’agent) :** RFC 8040
+§2.1 interdit RESTCONF sur HTTP sans TLS. La conformité ne peut se revendiquer
+que pour l’ensemble proxy + processus. Conditions de déploiement : le proxy
+assure TLS et le certificat X.509 (§2.1, §2.2) ; le lien proxy→serveur est
+limité à un socket unix ou au loopback (vérifier ce que `--bind` autorise) ;
+aucun client n’atteint h2c directement. Le processus seul n’est pas conforme.
+
 > **Audit 2026-12-18 :** les progress historiques ci-dessous ne valent pas
 > validation de conformité. La cible demandée couvre **toutes les options RFC**,
 > y compris celles marquées OPTIONAL/MAY ; une absence reste un point ouvert ou
@@ -54,7 +61,7 @@ et XML équivalent ) ; sélection sortie via `Accept` ( rien d'accepté → **40
 défaut JSON ) ; query : appliquer la matrice §4.8 — `depth` et `fields` sont
 autorisés sur API si supportés, les autres paramètres selon leur ressource ;
 révision du module = révision de
-`ietf-yang-library` implémentée ( `ly_ctx_get_module_implemented`, défaut sysrepo : 2019-01-04 ) ; pas d’auth sur la ressource API dans l’implémentation actuelle. **Audit :** ce
+`ietf-yang-library` implémentée ( `ly_ctx_get_module_implemented`, défaut sysrepo : 2019-01-04 ) ; ressource API protégée par JWT (voir la décision du 2026-12-27 ci-dessous). **Audit :** ce
 choix doit être justifié ressource par ressource (RFC 8040 §2.5 et RFC 8341
 §3.2.3) ; il n’est pas une exemption RFC automatique. La feuille de version
 ne prouve pas la découverte YANG library NMDA (RFC 8527 §2) ni la bibliothèque
@@ -67,7 +74,7 @@ Gates verts ; sonde verte.
 401 avec `WWW-Authenticate: Bearer` sans `error`. Cela couvre notamment
 `operations` et `yang-library-version`. La ressource API elle-même n’est pas une
 règle de données NACM ; ses ressources de données le sont selon leurs règles.
-L’implémentation actuelle sert encore `/restconf` sans authentification.
+Au moment de la décision, `/restconf` était servi sans authentification.
 
 **Implémenté (2026-12-27)** : `/restconf` servi APRÈS validation JWT — motif
 partagé `rc_router_auth_only` ( pas de session, identité jetée — metadata
@@ -86,7 +93,7 @@ RFC 8040 §2.5 impose l’authentification des ressources protégées ; RFC 8341
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Propriétaire | Quelles ressources API sont protégées — découverte racine et ressource API comprises — et faut-il appliquer NACM à ces ressources ? | (2026-12-27, propriétaire) `/.well-known/host-meta` public, `/restconf` protégé par JWT (option c ; RFC 8040 §2.5, §3.1, §3.3). Sans token : 401 + `WWW-Authenticate: Bearer` (RFC 6750 §3.1). Interprétation de l'agent : la protection couvre les sous-ressources de l'API (`operations`, `yang-library-version`), sans règle NACM de données sur la ressource API. À implémenter : elle est encore servie sans authentification. |
+| 2026-12-18 | Propriétaire | Quelles ressources API sont protégées — découverte racine et ressource API comprises — et faut-il appliquer NACM à ces ressources ? | (2026-12-27, propriétaire) `/.well-known/host-meta` public, `/restconf` protégé par JWT (option c ; RFC 8040 §2.5, §3.1, §3.3). Sans token : 401 + `WWW-Authenticate: Bearer` (RFC 6750 §3.1). Interprétation de l'agent : la protection couvre les sous-ressources de l'API (`operations`, `yang-library-version`), sans règle NACM de données sur la ressource API. Implémenté le 2026-12-27. |
 
 ### media-types-encoding — Médias & encodage
 **Status:** done
@@ -183,7 +190,8 @@ RPC actuel sur `/ds/ietf-datastores:operational` n’est pas l’URI des RPC
 RFC 8040 §3.6/§4.4.2 (`/operations/<operation>`) ; voir `operation-uri` ;
 OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` +
 **Accept-Patch annoncé** — yang-data+json|xml, point plain-patch ). Sonde verte.
-**Reste** : insert/point ( point séparé ) ; fields ( point séparé ).
+insert/point et fields sont faits (points `insert-point`, `fields-param`).
+**Reste** : matrice complète (`query-matrix`) et URI des RPC (`operation-uri`).
 
 **Fait (2026-12-28).** Matrice méthode × query (§4.8.5/§4.8.6) extraite en
 `rc_router_edit_query_allowed` (exportée, `router.h`) : insert/point
@@ -349,6 +357,10 @@ metas conservées). L’ancre multi-clés `[k='v'][k2='v2']` est acceptée
 par `ly_path_check_predicate` (boucle do-while sur `[`) — format
 vérifié dans `build-ext/src/libyang/src/path.c`.
 
+**Amélioration proposée (2026-12-31) :** la relecture avant apply laisse une
+fenêtre de concurrence. Sonder `sr_lock` sur le module (running) autour de la
+lecture et de l’application ; verrou indisponible → erreur `lock-denied`.
+
 ### location-header — En-tête Location sur création
 **Status:** done
 **Complexity:** simple
@@ -445,12 +457,13 @@ mémoire :
 de la cible (navigation `rc_encode_find_target` — frères de même
 schéma via `lyd_first_sibling` ; prédicat de dernier segment = 1
 instance) ; `rc_router_flux_read_pose` refuse 400 `invalid-value` en
-XML quand le compte est 2, avant élagage `fields`. JSON inchangé
+XML quand le compte est d’au moins 2 (à vérifier dans le code), avant élagage
+`fields`. JSON inchangé
 (tableau). Tests `multi_instance_count_*` dans
 `test/test_encode_tree.c`.
 
 ### leaf-default-get — Défaut leaf/leaf-list sur GET
-**Status:** done
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
@@ -479,6 +492,13 @@ un leaf/leaf-list (`rc_encode_find_target`), quel que soit le mode
 demandé (basic-mode `explicit` = `LYD_PRINT_WD_EXPLICIT` = 0x00) ;
 conteneurs/listes et cibles absentes gardent le mode demandé.
 Portée `/data`/`/ds/...:operational` (RFC 8527 §3.2.1) inchangée.
+
+**À vérifier (2026-12-31) :** le constat ci-dessus indique que les nœuds par
+défaut sont absents de l’arbre lu. Un flag d’impression `WD` ne crée pas un nœud
+absent : le MUST de §3.5.4 n’est donc pas démontré. À faire : sonder le GET d’un
+leaf non instancié avec défaut ; s’il manque, ajouter les nœuds implicites
+(libyang `lyd_new_implicit_*`) avant impression, sans matérialiser les autres
+défauts contre le basic-mode.
 
 ### operations-listing — Opérations identifiées dans /operations
 **Status:** done
@@ -514,7 +534,7 @@ vides sont opaques (`lyd_new_opaq`, valeur JSON `[null]`, §3.3.2).
 `{root}/operations/<module:rpc>` reste du point `operation-uri`.
 
 ### entity-tag-datastore — Entity-tag du datastore
-**Status:** done
+**Status:** in_progress
 **Complexity:** complex
 **Export:** non
 
@@ -532,12 +552,22 @@ l’une ou l’autre représentation). Le compteur ne change que sur les écritu
 running (édition réussie — `rc_router_edit_pose_success`) ; les lectures
 non-configuration ne le touchent pas.
 
-**Portée** : RFC 8040 §3.4.1.2 — « possible that other protocols can cause the
-entity-tag to be updated. Such mechanisms are out of scope for this document. »
-L’abonnement module-change pour voir les écritures d’autres clients sysrepo
-reste donc hors périmètre RFC ; il sera câblé avec le groupe de notifications
-(notification-profile) si le propriétaire le demande. NACM : l’ETag datastore
-n’est pas filtré par utilisateur (§12).
+**Portée (corrigée le 2026-12-31)** : RFC 8040 §3.4.1 — tout changement de
+configuration met à jour l’horodatage et l’entity-tag du datastore. La mention
+« out of scope » vise les mécanismes par lesquels d’autres protocoles les mettent
+à jour ; elle ne dispense pas de le faire. NACM : l’ETag datastore n’est pas
+filtré par utilisateur (§12).
+
+**Reste à faire :**
+
+- s’abonner aux changements de running (`sr_module_change_subscribe`,
+  `SR_SUBSCR_NO_THREAD`, sans interblocage avec notre `sr_apply_changes`) ;
+- renvoyer une erreur si le datastore est verrouillé par une source externe
+  (§3.4.1) ;
+- servir sur `/data` le tag de running : la sonde montre `operational-…` alors
+  que `If-Match` attend `running-…` (vérifier l’URL sondée) ;
+- si le compteur est en mémoire, ajouter un identifiant de démarrage pour qu’un
+  ancien tag ne redevienne pas valide.
 
 **Sondes live (serveur h2c réel, keyring jetable)** : GET JSON →
 `etag: "operational-1-j"` ; GET XML → `etag: "operational-1-x"` ; GET If-None-Match
@@ -553,6 +583,7 @@ n’est pas filtré par utilisateur (§12).
 | 2026-12-18 | Audit | entity-tag-datastore (RFC 8040 §3.4.1.2/§9.1) : comment calculer l'ETag par représentation (XML/JSON distincts) et ne le faire changer que pour les données de configuration ? | (Agent 2026-12-27) ETag distinct par encodage (RFC 8040 §3.4.1.2, §3.5.2) : compteur de génération de running suffixé `-j`/`-x`. Le compteur ne change que sur la configuration et doit voir les écritures des autres clients sysrepo (abonnement module-change, à sonder : risque d'interblocage avec notre propre `sr_apply_changes`). NACM : l'ETag datastore n'est pas filtré par utilisateur (§12). |
 | 2026-12-29 | Implémentation | Le tag d'édition doit-il être accepté pour les deux représentations ou seulement celle du corps ? | Les deux : le client peut avoir lu l'une ou l'autre représentation (GET Accept) ; le tag de running est le même compteur. La lecture compare strictement à la représentation servie. |
 | 2026-12-29 | Implémentation | L'abonnement module-change pour voir les écritures des autres clients sysrepo est-il requis ? | Non pour ce point : RFC 8040 §3.4.1.2 — ces mécanismes sont hors périmètre du document. À réévaluer avec le groupe de notifications si le propriétaire le demande. |
+| 2026-12-31 | Agent | Correction de la réponse précédente sur les écritures externes. | L’abonnement est requis : tout changement de configuration doit mettre à jour l’ETag (RFC 8040 §3.4.1). |
 
 ### too-big-413 — too-big → 413
 **Status:** done
@@ -747,8 +778,7 @@ et `notification-profile`.
 | 2026-12-18 | Audit | monitoring (RFC 8040 §9/§9.2) : faut-il servir restconf-state/streams — optionnel si aucun stream — et quelle capability replay faut-il annoncer pour start-time/stop-time ? | (Agent 2026-12-27) `streams` est optionnel sans stream (RFC 8040 §9.2), mais le servir dès que le stream NETCONF existe (§6.3.1, SHOULD). Annoncer `urn:ietf:params:restconf:capability:replay:1.0` seulement si le replay est supporté (§9.1.1). |
 
 ### notifications — Notifications
-**Status:** blocked
-**Complexity:** ambiguous
+**Status:** open
 **Complexity:** complex
 **Export:** non
 
@@ -763,8 +793,9 @@ l’ambiguïté de l’Appendix B.1.3 documentée dans `monitoring-capabilities`
 **Distinct :** le module `ietf-restconf-subscribed-notifications@2019-11-17`
 appartient au binding RESTCONF RFC 8650 (RPC POST + URI de subscription +
 GET/SSE, §§3–3.4). Les profils RESTCONF complets sont retenus : abonnements
-configurés RFC 8639 (feature `configured`) et YANG-Push RFC 8641 via
-`notification-profile` et `yang-push-profile`. RFC 8640 est hors périmètre car
+dynamiques (RFC 8650) et YANG-Push RFC 8641 via `notification-profile` et
+`yang-push-profile`. Les abonnements configurés sont une extension hors
+conformité RESTCONF : RFC 8650 ne couvre que les dynamiques. RFC 8640 est hors périmètre car
 aucun endpoint NETCONF co-localisé n’est retenu. Le modèle vise un thread si
 possible avec oper push ; un thread sysrepo supplémentaire à la souscription est
 autorisé si RPC/change/oper get l’exige, sans dépasser deux threads sans nouvelle
@@ -773,7 +804,48 @@ Mesurer les threads avec les souscriptions réelles ; `SR_SUBSCR_NO_THREAD` sur
 un callback `oper get` peut bloquer `sr_get_data()` synchrone jusqu’au timeout,
 voir `thread-model`.
 
-**Bloqué / ambigu (2026-12-31) — constat :** implémenter le SSE complet
+**Réponse (2026-12-31, agent) — source et profil :** notifications YANG publiées
+(`sr_notif_subscribe`), pas les diffs `sr_module_change_subscribe`, qui ne sont
+pas des notifications RFC 5277. Le serveur relaie ce que les clients sysrepo
+émettent ; s’abonner aux seuls modules définissant des notifications. Démarrer
+par le stream `NETCONF` en SSE.
+
+**À faire, dans l’ordre :**
+
+1. `http` (nghttp2) : réponse longue par data provider,
+   `NGHTTP2_ERR_DEFERRED` puis `nghttp2_session_resume_data`, callback
+   `on_stream_close`, file bornée par abonné avec une politique pour les clients
+   lents.
+2. `http` : exempter les flux SSE du sweep idle de 30 s et revoir la deadline
+   d’écriture de 5 s ; dimensionner les limites de 16 streams et 64 connexions
+   (le proxy concentre les clients).
+3. Boucle `poll` : `SR_SUBSCR_NO_THREAD`, `sr_get_event_pipe`,
+   `sr_subscription_process_events`.
+4. URL externe configurable pour `location` (celle du proxy ; les exemples de
+   §6.2 sont absolus).
+5. `restconf-state/streams` + stream `NETCONF` XML (§6.3.1) ; un événement SSE
+   par `<notification>` avec `eventTime` (§6.4) ; ni `event` ni `id` ; NACM
+   appliqué par abonné.
+6. Replay (`start-time`, `stop-time`, capability `replay`) et `filter` XPath.
+7. Abonnements dynamiques (RFC 8639 + 8650) : RPC `establish`, `modify`,
+   `delete`, `kill`, URI SSE par abonnement, 409 sur un second GET,
+   `subscription-modified`, erreurs de RFC 8650 §3.3.
+8. YANG-Push (RFC 8641) : `periodic`, puis `on-change` et `resync`.
+
+**Limites avec h2c derrière un proxy :**
+
+| Sujet | Constat | Décision proposée |
+|---|---|---|
+| SSE | Le proxy peut tamponner ou couper un flux inactif | Désactiver le tampon, régler les timeouts, envoyer des commentaires SSE périodiques |
+| Heartbeat TLS (RFC 8650) | TLS se termine au proxy | Le proxy doit fermer le flux amont quand il perd le client ; fin d’abonnement sur `on_stream_close`. Équivalence à valider selon le proxy, sinon écart documenté |
+| QoS `weighting` / `dependency` (RFC 8650 §4) | La priorité HTTP/2 n’est pas transmise de bout en bout | Ne pas annoncer la feature `qos` (facultative) |
+| DSCP | La connexion vers l’abonné appartient au proxy | Ne pas annoncer la feature `dscp` (facultative) |
+| Abonnements configurés | Transport HTTPS encore en brouillon (`draft-ietf-netconf-https-notif`) | Hors cible de conformité RESTCONF |
+
+Avant de revendiquer la conformité, établir une checklist section par section de
+RFC 8639 et RFC 8641 : elles n’ont pas été relues en détail pour cette réponse.
+
+**Constat historique (2026-12-31, avant la réponse ci-dessus) :** implémenter le SSE complet
 en une passe est hors de portée fiable : (1) la couche `http` ne sait
 envoyer qu’une seule réponse complète synchronisée — `rc_submit_response`
 copie tout le corps, aucune DATA chunked, aucun `on_stream_close` ni
@@ -815,9 +887,10 @@ profil de démarrage (A/B) changent toute l’architecture du point.
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | notifications (RFC 8040 §6 + RFC 5277 §4) : quel profil retenir — SSE seul, dynamiques, configurés, YANG-Push — et comment annoncer retry/event/id/Last-Event-ID ? | (Agent 2026-12-27) Profils déjà actés le 2026-12-18 (tous RESTCONF). Ordre proposé : SSE NETCONF, dynamiques (RFC 8650), YANG-Push (RFC 8641), configurés (RFC 8639 §2.5). Aucune annonce pour `retry` (MAY), `event`/`id` (SHOULD NOT) ; `Last-Event-ID` seulement si `id` est envoyé (RFC 8040 §6.4). |
-| 2026-12-31 | Agent | notifications : source des notifications (diffs `sr_module_change_subscribe` vs notifications publiées `sr_notif_subscribe`) et profil SSE de démarrage (stream NETCONF minimal vs SSE seulement pour abonnements RFC 8650) ? | **En attente** — point passé en `blocked`/`ambiguous` ; voir bloc `export` du point. L’asynchrone (`SR_SUBSCR_NO_THREAD` + event pipe dans la boucle `poll`) est prioritaire dans les deux cas. |
+| 2026-12-31 | Agent | notifications : source des notifications (diffs `sr_module_change_subscribe` vs notifications publiées `sr_notif_subscribe`) et profil SSE de démarrage (stream NETCONF minimal vs SSE seulement pour abonnements RFC 8650) ? | (Agent 2026-12-31) `sr_notif_subscribe` ; profil A (stream `NETCONF` en SSE), sans `sr_module_change_subscribe` comme source. Voir la réponse du point ; le bloc `export` est conservé pour l’historique. |
 ## Q&A
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-17 | Propriétaire | Écarts MUST : content, Accept-Patch/plain patch, ETag datastore, insert/point, Location+statut PUT, /ds/ ressources, depth max, /operations — que faire ? | **Réponse historique à réactualiser :** certains éléments sont câblés, mais l’audit 2026-12-18 montre que insert/point, /operations, Location, ETag, les requêtes API et le routage RPC ne sont pas tous terminés. Voir `rfc8040-audit` ; ne pas utiliser cette réponse comme preuve de conformité. |
+| 2026-12-31 | Agent | Mise à jour de la réponse du 2026-12-17. | D’après les points ci-dessus : content, Accept-Patch/plain patch, insert/point, Location, statut PUT, depth et la liste `/operations` sont déclarés faits. Restent l’ETag datastore, les défauts sur GET, `operation-uri` et `query-matrix`. |
