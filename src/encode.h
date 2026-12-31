@@ -15,6 +15,7 @@
 #define RESTCONF_ENCODE_H
 
 #include <stddef.h>
+#include <time.h>
 
 typedef enum {
 	RC_ENCODE_JSON = 0,
@@ -141,10 +142,32 @@ int rc_encode_capabilities(const void *ctx, const char * const *uris,
 	size_t count, void **tree_out);
 
 /* §9.1/§9.2 — monitoring tree: restconf-state with capabilities and the
- * streams container (empty while no stream is supported). Same ownership
- * and return contract as rc_encode_capabilities(). */
+ * streams container. When location is non-NULL, the NETCONF stream (§6.3.1)
+ * is announced with an xml access entry pointing at it; NULL keeps the
+ * streams container empty. Same ownership and return contract as
+ * rc_encode_capabilities(). */
 int rc_encode_monitoring_tree(const void *ctx, const char * const *uris,
-	size_t count, void **tree_out);
+	size_t count, const char *location, void **tree_out);
+
+/* §6.2/§9.2 — restconf-state with only the streams container, announcing
+ * the NETCONF stream (xml access at location). location is required.
+ * Same ownership and return contract as rc_encode_capabilities(). */
+int rc_encode_streams_tree(const void *ctx, const char *location,
+	void **tree_out);
+
+/* §6.4 — frame one published notification as a Server-Sent Event: the
+ * libyang-printed XML content wrapped in a <notification> envelope
+ * carrying <eventTime> (RFC 3339, UTC), one `data:` line per content
+ * line, terminated by a blank line. XML only (the NETCONF stream's
+ * encoding); no event/id fields (§6.4 SHOULD NOT). Returns a malloc'd
+ * string — caller frees. */
+int rc_encode_sse_event(const void *tree, const struct timespec *ts,
+	char **out);
+
+/* Duplicate an opaque libyang tree (lyd_dup_single, no parent). The copy
+ * is owned by the caller — free with rc_encode_tree_free(). Returns 0
+ * on success with *tree_out, -1 on failure (*tree_out = NULL). */
+int rc_encode_tree_dup(const void *tree, void **tree_out);
 
 /* Build + print the conceptual API resource (RFC 8040 §3.3, Appendix B.1.1):
  * {ietf-restconf:restconf: {data: {}, operations: {}, yang-library-version:

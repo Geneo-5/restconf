@@ -54,6 +54,20 @@ typedef struct {
 	size_t body_len;
 } rc_http_request_t;
 
+/* Long-lived (SSE) response provider. next() fills *buf (malloc'd;
+ * http takes ownership and frees it after flush) and *len, returns 1
+ * when a chunk is ready, 0 when nothing is available yet (the stream
+ * defers), -1 when the stream is finished (EOF). next() must be
+ * side-effect-free when it returns 0. on_close (optional) runs once
+ * when the stream closes for any reason; http frees user after it.
+ * The provider itself is router-malloc'd; http owns it after submit. */
+typedef struct rc_http_stream {
+	void *user;
+
+	int (*next)(void *user, unsigned char **buf, size_t *len);
+	void (*on_close)(void *user);
+} rc_http_stream_t;
+
 typedef struct {
 	int status;        /* e.g. 200, 404, 501 */
 	size_t header_count;
@@ -62,6 +76,9 @@ typedef struct {
 	                        submit time and frees it after flush; router
 	                        must not free */
 	size_t body_len;
+	rc_http_stream_t *stream; /* long-lived response (SSE); mutually
+	                             exclusive with body — http owns it after
+	                             submit and frees it on stream close */
 } rc_http_response_t;
 
 typedef int (*rc_http_handler_t)(const rc_http_request_t *req,
@@ -70,6 +87,11 @@ typedef int (*rc_http_handler_t)(const rc_http_request_t *req,
 typedef struct {
 	rc_http_bind_t bind;
 	size_t max_body;   /* request body bound; 0 → RC_HTTP_MAX_BODY */
+
+	/* Optional per-iteration hook (user = handler user): lets the
+	 * router drain async events (sysrepo subscriptions) and feed
+	 * open streams before they are resumed. NULL = no hook. */
+	void (*pump)(void *user);
 } rc_http_config_t;
 
 /* Parse a bind spec: "tcp:host:port" | "unix:/path" | "host:port" (→ TCP).

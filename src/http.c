@@ -71,6 +71,13 @@ typedef struct {
 	size_t body_cap;
 	unsigned char *resp_copy; /* submit-time copy — http-owned */
 	rc_mem_body_t mem_body;  /* lives across submit → flush */
+	/* long-lived (SSE) state — set when resp->stream is submitted */
+	int streaming;
+	rc_http_stream_t *provider; /* http-owned after submit */
+	unsigned char *chunk;    /* prefetched chunk — http-owned */
+	size_t chunk_len;
+	size_t chunk_off;
+	int eof;                 /* provider signalled end of stream */
 } rc_stream_t;
 
 /* Connection — fd + nghttp2 session + the stream pool. No assembly here. */
@@ -218,13 +225,22 @@ rc_stream_alloc(rc_conn_t *c, int32_t id)
 	return NULL;
 }
 
-/* Release the slot completely — heap + assembly + submit artifacts. */
+/* Release the slot completely — heap + assembly + submit artifacts.
+ * A live SSE provider is closed (on_close) then freed. */
 static void
 rc_stream_release(rc_stream_t *s)
 {
+	if (s->provider) {
+		if (s->provider->on_close) {
+			s->provider->on_close(s->provider->user);
+		}
+		free(s->provider->user);
+		free(s->provider);
+	}
 	free(s->headers);
 	free(s->body);
 	free(s->resp_copy);
+	free(s->chunk);
 	memset(s, 0, sizeof(*s));
 }
 
@@ -451,6 +467,75 @@ rc_mem_read(nghttp2_session *session, int32_t stream_id, uint8_t *buf,
 	return ( nghttp2_ssize )n;
 }
 
+static void
+rc_stream_serve_chunk(rc_stream_t *s, uint8_t *buf, size_t length,
+	uint32_t *data_flags, size_t *n_out)
+{
+	size_t remaining = s->chunk_len - s->chunk_off;
+	size_t n = (length < remaining) ? length : remaining;
+
+	memcpy(buf, s->chunk + s->chunk_off, n);
+	s->chunk_off += n;
+	*data_flags = (s->chunk_off >= s->chunk_len && s->eof) ?
+	        NGHTTP2_DATA_FLAG_EOF : NGHTTP2_DATA_FLAG_NONE;
+	*n_out = n;
+}
+
+/* SSE read callback: serve the prefetched chunk; when nothing is
+ * ready, pull once — defer if still empty (resumed by the pump), EOF
+ * when the provider signals the end. */
+static nghttp2_ssize
+rc_stream_read(nghttp2_session *session, int32_t stream_id, uint8_t *buf,
+	size_t length, uint32_t *data_flags, nghttp2_data_source *source,
+	void *user_data)
+{
+	rc_stream_t *s = ( rc_stream_t * )source->ptr;
+	size_t n = 0;
+
+	( void )session;
+	( void )stream_id;
+	( void )user_data;
+	if (s->chunk_off < s->chunk_len) {
+		rc_stream_serve_chunk(s, buf, length, data_flags, &n);
+		return ( nghttp2_ssize )n;
+	}
+	if (!s->provider || !s->provider->next) {
+		*data_flags = NGHTTP2_DATA_FLAG_EOF;
+		return 0;
+	}
+	switch (s->provider->next(s->provider->user, &s->chunk,
+		    &s->chunk_len)) {
+	case 1:
+		if (s->chunk_len == 0) {
+			return NGHTTP2_ERR_DEFERRED;
+		}
+		s->chunk_off = 0;
+		rc_stream_serve_chunk(s, buf, length, data_flags, &n);
+		return ( nghttp2_ssize )n;
+	case -1:
+		s->eof = 1;
+		*data_flags = NGHTTP2_DATA_FLAG_EOF;
+		return 0;
+	default:
+		return NGHTTP2_ERR_DEFERRED;
+	}
+}
+
+static int
+rc_on_stream_close(nghttp2_session *session, int32_t stream_id,
+	uint32_t app_error_code, void *user_data)
+{
+	rc_conn_t *c = ( rc_conn_t * )user_data;
+	rc_stream_t *s = rc_stream_find(c, stream_id);
+
+	( void )session;
+	( void )app_error_code;
+	if (s && s->streaming) {
+		rc_stream_release(s);
+	}
+	return 0;
+}
+
 static int
 rc_has_content_length(const rc_http_response_t *resp)
 {
@@ -498,6 +583,30 @@ rc_build_nva(const rc_http_response_t *resp, nghttp2_nv *nva, size_t max,
 }
 
 static void
+rc_submit_stream_response(rc_conn_t *c, rc_stream_t *s,
+	const rc_http_response_t *resp)
+{
+	nghttp2_nv nva[RC_HTTP_MAX_RESP_HEADERS + 2];
+	char status_buf[16];
+	size_t nv;
+	nghttp2_data_provider2 prd;
+
+	/* long-lived response: no content-length (unknown length); the
+	 * provider pulls chunks as they arrive, deferring when empty */
+	nv = rc_build_nva(resp, nva, sizeof(nva) / sizeof(nva[0]), status_buf,
+		    sizeof(status_buf));
+	s->streaming = 1;
+	s->provider = resp->stream; /* http owns it now */
+	s->chunk = NULL;
+	s->chunk_len = 0;
+	s->chunk_off = 0;
+	s->eof = 0;
+	prd.source.ptr = s;
+	prd.read_callback = rc_stream_read;
+	nghttp2_submit_response2(c->session, s->stream_id, nva, nv, &prd);
+}
+
+static void
 rc_submit_response(rc_conn_t *c, rc_stream_t *s, const rc_http_response_t *resp)
 {
 	nghttp2_nv nva[RC_HTTP_MAX_RESP_HEADERS + 2];
@@ -505,6 +614,11 @@ rc_submit_response(rc_conn_t *c, rc_stream_t *s, const rc_http_response_t *resp)
 	char cl_buf[24];
 	size_t nv;
 	nghttp2_data_provider2 prd;
+
+	if (resp->stream) {
+		rc_submit_stream_response(c, s, resp);
+		return;
+	}
 
 	/* copy the router body — submit copies the provider, flush dereferences
 	   it */
@@ -646,6 +760,12 @@ rc_dispatch_handler(rc_conn_t *c, rc_stream_t *s, const rc_http_request_t *req)
 		rc_send_uniforme(c, s, 500);
 		return;
 	}
+	if (resp.stream && (resp.body || (resp.body_len > 0))) {
+		/* stream and body are mutually exclusive */
+		free(resp.body);
+		rc_send_uniforme(c, s, 500);
+		return;
+	}
 	if (resp.body && (resp.body_len > c->max_body)) {
 		/* §7 — too-big réponse → 400 (uniforme ; pas de fuite
 		   d'interne) */
@@ -657,6 +777,10 @@ rc_dispatch_handler(rc_conn_t *c, rc_stream_t *s, const rc_http_request_t *req)
 	rc_submit_response(c, s, &resp);
 	free(resp.body);  /* submit copied it synchronously — router's buffer is
 	                     ours now */
+	if (s->streaming) {
+		/* keep the slot open: closed via on_stream_close, not here */
+		s->ready = 0;
+	}
 }
 
 static void
@@ -705,7 +829,8 @@ rc_conn_dispatch_ready(rc_conn_t *c)
 	}
 	rc_flush(c);
 	for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
-		if (c->streams[i].in_use && c->streams[i].ready) {
+		if (c->streams[i].in_use && c->streams[i].ready &&
+		        !c->streams[i].streaming) {
 			rc_stream_release(&c->streams[i]);
 		}
 	}
@@ -811,6 +936,8 @@ rc_conn_setup_session(rc_conn_t *c)
 		rc_on_data_chunk);
 	nghttp2_session_callbacks_set_on_frame_recv_callback(cbs,
 		rc_on_frame_recv);
+	nghttp2_session_callbacks_set_on_stream_close_callback(cbs,
+		rc_on_stream_close);
 	nghttp2_session_callbacks_set_error_callback(cbs, rc_on_error);
 	nghttp2_session_callbacks_set_send_callback2(cbs, rc_dummy_send);
 	if (nghttp2_session_server_new(&c->session, cbs, c) != 0) {
@@ -1046,6 +1173,78 @@ rc_serve_iteration(rc_conn_t *conns, struct pollfd *pfds, size_t npfds,
 	}
 }
 
+static int
+rc_conn_has_streaming(rc_conn_t *c)
+{
+	size_t i;
+
+	for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+		if (c->streams[i].in_use && c->streams[i].streaming) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Prefetch one chunk for one SSE stream; resume if data/EOF arrived.
+ * Returns 1 when the connection should be flushed. */
+static int
+rc_pump_one_stream(rc_conn_t *c, rc_stream_t *s)
+{
+	int r;
+
+	if (!s->in_use || !s->streaming || !s->provider ||
+	        !s->provider->next || (s->chunk_off < s->chunk_len) ||
+	        s->eof) {
+		return 0;
+	}
+	free(s->chunk);
+	s->chunk = NULL;
+	s->chunk_len = 0;
+	s->chunk_off = 0;
+	r = s->provider->next(s->provider->user, &s->chunk, &s->chunk_len);
+	if (r == 1) {
+		s->chunk_off = 0;
+		( void )nghttp2_session_resume_data(c->session, s->stream_id);
+		return 1;
+	}
+	if (r < 0) {
+		s->eof = 1;
+		( void )nghttp2_session_resume_data(c->session, s->stream_id);
+		return 1;
+	}
+	return 0;
+}
+
+/* Prefetch one chunk per open SSE stream and resume deferred ones.
+ * The write deadline (rc_write) still bounds each flush attempt; a
+ * stuck client tears the connection down, and the router's bounded
+ * queue closes a stream cleanly before that. */
+static void
+rc_pump_streams(rc_conn_t *conns, size_t max)
+{
+	size_t ci;
+	size_t i;
+
+	for (ci = 0; ci < max; ci++) {
+		rc_conn_t *c = &conns[ci];
+		int changed = 0;
+
+		if ((c->fd < 0) || !c->session) {
+			continue;
+		}
+		for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+			if (rc_pump_one_stream(c, &c->streams[i])) {
+				changed = 1;
+			}
+		}
+		if (changed) {
+			clock_gettime(CLOCK_MONOTONIC, &c->last_activity);
+			( void )rc_flush(c);
+		}
+	}
+}
+
 static void
 rc_sweep_idle(rc_conn_t *conns, size_t max)
 {
@@ -1058,6 +1257,9 @@ rc_sweep_idle(rc_conn_t *conns, size_t max)
 
 		if (conns[i].fd < 0) {
 			continue;
+		}
+		if (rc_conn_has_streaming(&conns[i])) {
+			continue; /* SSE streams outlive the idle sweep */
 		}
 		elapsed = (now.tv_sec - conns[i].last_activity.tv_sec);
 		if (elapsed >= RC_HTTP_IDLE_TIMEOUT_S) {
@@ -1079,6 +1281,35 @@ rc_serve_setup(const rc_http_config_t *cfg, size_t *max_body_out)
 		return rc_listen_unix(cfg->bind.sock_path);
 	}
 	return rc_listen_tcp(&cfg->bind);
+}
+
+/* One poll round: sweep idle connections, wait, then feed async
+ * subscriptions, resume SSE streams and serve socket activity. */
+static void
+rc_serve_once(rc_conn_t *conns, int listen_fd, size_t max_body,
+	const rc_http_config_t *cfg, rc_http_handler_t handler, void *user)
+{
+	struct pollfd pfds[RC_HTTP_MAX_CONNS + 1];
+	size_t npfds;
+	int r;
+
+	npfds = rc_build_pfds(conns, pfds, listen_fd);
+	rc_sweep_idle(conns, RC_HTTP_MAX_CONNS);
+
+	r = poll(pfds, npfds, RC_HTTP_POLL_MS);
+	if (r < 0) {
+		return; /* EINTR / transient — keep serving */
+	}
+
+	/* async feed first: drain subscriptions into stream queues,
+	 * then resume deferred SSE streams */
+	if (cfg->pump) {
+		cfg->pump(user);
+	}
+	rc_pump_streams(conns, RC_HTTP_MAX_CONNS);
+
+	rc_serve_iteration(conns, pfds, npfds, listen_fd, max_body,
+		handler, user);
 }
 
 int
@@ -1107,22 +1338,6 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	}
 
 	for ( ;; ) {
-		struct pollfd pfds[RC_HTTP_MAX_CONNS + 1];
-		size_t npfds;
-		int r;
-
-		npfds = rc_build_pfds(conns, pfds, listen_fd);
-		rc_sweep_idle(conns, RC_HTTP_MAX_CONNS);
-
-		r = poll(pfds, npfds, RC_HTTP_POLL_MS);
-		if ((r < 0) && (errno == EINTR)) {
-			continue;
-		}
-		if (r < 0) {
-			continue; /* transient — keep serving */
-		}
-
-		rc_serve_iteration(conns, pfds, npfds, listen_fd, max_body,
-			handler, user);
+		rc_serve_once(conns, listen_fd, max_body, cfg, handler, user);
 	}
 }

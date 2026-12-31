@@ -1172,17 +1172,50 @@ rc_encode_capabilities(const void *ctx, const char * const *uris, size_t count,
 	return 0;
 }
 
-/* §9.1/§9.2 — monitoring tree: restconf-state with capabilities AND an
- * (empty while no stream is supported) streams container, so the whole
- * restconf-state node is always served. Same ownership/return contract as
- * rc_encode_capabilities(). */
+/* §6.3.1/§9.2 — announce the NETCONF stream under an existing streams
+ * container: stream { name = "NETCONF", access { encoding = "xml",
+ * location } }. replay-support is omitted (default false — no replay
+ * yet). Returns 0 on success, -1 on failure. */
+static int
+rc_encode_streams_add_netconf(struct lyd_node *streams,
+	const char *location)
+{
+	struct lyd_node *stream = NULL;
+	struct lyd_node *access = NULL;
+	LY_ERR ret;
+
+	ret = lyd_new_list(streams, NULL, "stream", 0, &stream, "NETCONF",
+		    NULL);
+	if (ret != LY_SUCCESS) {
+		return -1;
+	}
+	if (lyd_new_term(stream, NULL, "name", "NETCONF", 0, NULL) !=
+	        LY_SUCCESS) {
+		return -1;
+	}
+	ret = lyd_new_list(stream, NULL, "access", 0, &access, "xml", NULL);
+	if (ret != LY_SUCCESS) {
+		return -1;
+	}
+	if (lyd_new_term(access, NULL, "location", location, 0, NULL) !=
+	        LY_SUCCESS) {
+		return -1;
+	}
+	return 0;
+}
+
+/* §9.1/§9.2 — monitoring tree: restconf-state with capabilities AND the
+ * streams container (with the NETCONF stream when location is given),
+ * so the whole restconf-state node is always served. Same
+ * ownership/return contract as rc_encode_capabilities(). */
 int
 rc_encode_monitoring_tree(const void *ctx, const char * const *uris,
-	size_t count, void **tree_out)
+	size_t count, const char *location, void **tree_out)
 {
 	const struct ly_ctx *ly_ctx = ( const struct ly_ctx * )ctx;
 	void *caps_tree = NULL;
 	struct lyd_node *root;
+	struct lyd_node *streams = NULL;
 
 	if (!ly_ctx || !tree_out || (!uris && (count > 0))) {
 		return -1;
@@ -1191,12 +1224,214 @@ rc_encode_monitoring_tree(const void *ctx, const char * const *uris,
 		return -1;
 	}
 	root = ( struct lyd_node * )caps_tree;
-	if (lyd_new_inner(root, NULL, "streams", 0, NULL) != LY_SUCCESS) {
+	if (lyd_new_inner(root, NULL, "streams", 0, &streams) != LY_SUCCESS) {
+		rc_encode_tree_free(caps_tree);
+		return -1;
+	}
+	if (location && (rc_encode_streams_add_netconf(streams, location) !=
+	        0)) {
 		rc_encode_tree_free(caps_tree);
 		return -1;
 	}
 	*tree_out = root;
 	return 0;
+}
+
+int
+rc_encode_tree_dup(const void *tree, void **tree_out)
+{
+	struct lyd_node *dup = NULL;
+
+	if (!tree || !tree_out) {
+		return -1;
+	}
+	if (lyd_dup_single(( const struct lyd_node * )tree, NULL, 0, &dup) !=
+	        LY_SUCCESS) {
+		*tree_out = NULL;
+		return -1;
+	}
+	*tree_out = dup;
+	return 0;
+}
+
+/* §6.2/§9.2 — streams-only monitoring tree (GET /data/restconf-state/streams).
+ */
+int
+rc_encode_streams_tree(const void *ctx, const char *location, void **tree_out)
+{
+	struct lyd_node *root = NULL;
+	struct lyd_node *streams = NULL;
+	LY_ERR ret;
+
+	if (!ctx || !location || !tree_out) {
+		return -1;
+	}
+	ret = lyd_new_path(NULL, ( const struct ly_ctx * )ctx,
+		    "/ietf-restconf-monitoring:restconf-state", NULL, 0, &root);
+	if (ret != LY_SUCCESS) {
+		return -1;
+	}
+	if ((lyd_new_inner(root, NULL, "streams", 0, &streams) != LY_SUCCESS) ||
+	        (rc_encode_streams_add_netconf(streams, location) != 0)) {
+		lyd_free_tree(root);
+		return -1;
+	}
+	*tree_out = root;
+	return 0;
+}
+
+/* RFC 3339 UTC timestamp (second precision) from a timespec. */
+static void
+rc_encode_event_time(const struct timespec *ts, char *buf, size_t cap)
+{
+	struct tm tmv;
+
+	if (!ts || (gmtime_r(&ts->tv_sec, &tmv) == NULL)) {
+		snprintf(buf, cap, "1970-01-01T00:00:00Z");
+		return;
+	}
+	strftime(buf, cap, "%Y-%m-%dT%H:%M:%SZ", &tmv);
+}
+
+/* Growing buffer for SSE framing. */
+typedef struct {
+	char *buf;
+	size_t cap;
+	size_t len;
+} rc_sse_buf_t;
+
+static int
+rc_sse_buf_grow(rc_sse_buf_t *b, size_t need)
+{
+	while ((b->len + need + 1) > b->cap) {
+		size_t nc = b->cap * 2;
+		char *nr = realloc(b->buf, nc);
+
+		if (!nr) {
+			return -1;
+		}
+		b->buf = nr;
+		b->cap = nc;
+	}
+	return 0;
+}
+
+static int
+rc_sse_buf_str(rc_sse_buf_t *b, const char *str)
+{
+	size_t n = strlen(str);
+
+	if (rc_sse_buf_grow(b, n) != 0) {
+		return -1;
+	}
+	memcpy(b->buf + b->len, str, n);
+	b->len += n;
+	b->buf[b->len] = '\0';
+	return 0;
+}
+
+/* One content line as an SSE `data:` line (empty lines skipped). */
+static int
+rc_sse_buf_line(rc_sse_buf_t *b, const char *line, size_t linelen)
+{
+	if (linelen == 0) {
+		return 0;
+	}
+	if (rc_sse_buf_str(b, "data: ") != 0) {
+		return -1;
+	}
+	if (rc_sse_buf_grow(b, linelen + 1) != 0) {
+		return -1;
+	}
+	memcpy(b->buf + b->len, line, linelen);
+	b->len += linelen;
+	b->buf[b->len++] = '\n';
+	b->buf[b->len] = '\0';
+	return 0;
+}
+
+static int
+rc_sse_frame_body(rc_sse_buf_t *b, const char *body)
+{
+	const char *p;
+
+	for (p = body; *p; ) {
+		const char *nl = strchr(p, '\n');
+		size_t linelen = nl ? ( size_t )(nl - p) : strlen(p);
+
+		if (rc_sse_buf_line(b, p, linelen) != 0) {
+			return -1;
+		}
+		if (!nl) {
+			break;
+		}
+		p = nl + 1;
+	}
+	return 0;
+}
+
+static int
+rc_sse_frame_header(rc_sse_buf_t *b, const char *event_time)
+{
+	if (rc_sse_buf_str(b,
+		    "data: <notification xmlns=\"urn:ietf:params:xml:ns:netconf:base:1.0\">\n")
+	        !=
+	        0) {
+		return -1;
+	}
+	if (rc_sse_buf_str(b, "data:   <eventTime>") != 0) {
+		return -1;
+	}
+	if (rc_sse_buf_str(b, event_time) != 0) {
+		return -1;
+	}
+	return rc_sse_buf_str(b, "</eventTime>\n");
+}
+
+/* §6.4 — frame one notification as a Server-Sent Event. The content is
+ * libyang-printed (rc_encode_print, XML); only the SSE framing and the
+ * <notification>/<eventTime> envelope are assembled here. */
+int
+rc_encode_sse_event(const void *tree, const struct timespec *ts, char **out)
+{
+	char *body = NULL;
+	char event_time[32];
+	rc_sse_buf_t b = {NULL, 1024, 0};
+	int rc = -1;
+
+	if (!tree || !out) {
+		return -1;
+	}
+	if (rc_encode_print(tree, RC_ENCODE_XML, 0, &body) != 0) {
+		return -1;
+	}
+	rc_encode_event_time(ts, event_time, sizeof(event_time));
+	b.buf = malloc(b.cap);
+	if (!b.buf) {
+		goto done;
+	}
+	b.buf[0] = '\0';
+	if (rc_sse_frame_header(&b, event_time) != 0) {
+		goto done;
+	}
+	if (rc_sse_frame_body(&b, body) != 0) {
+		goto done;
+	}
+	if (rc_sse_buf_str(&b, "data: </notification>\n") != 0) {
+		goto done;
+	}
+	if (rc_sse_buf_str(&b, "\n") != 0) {
+		goto done;
+	}
+	*out = b.buf;
+	rc = 0;
+done:
+	free(body);
+	if (rc != 0) {
+		free(b.buf);
+		*out = NULL;
+	}
+	return rc;
 }
 
 int

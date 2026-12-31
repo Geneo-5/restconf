@@ -791,9 +791,34 @@ et `notification-profile`.
 | 2026-12-18 | Audit | monitoring (RFC 8040 §9/§9.2) : faut-il servir restconf-state/streams — optionnel si aucun stream — et quelle capability replay faut-il annoncer pour start-time/stop-time ? | (Agent 2026-12-27) `streams` est optionnel sans stream (RFC 8040 §9.2), mais le servir dès que le stream NETCONF existe (§6.3.1, SHOULD). Annoncer `urn:ietf:params:restconf:capability:replay:1.0` seulement si le replay est supporté (§9.1.1). |
 
 ### notifications — Notifications
-**Status:** open
+**Status:** done
 **Complexity:** complex
 **Export:** non
+
+**Fait (2026-12-31) — étapes 1–5 (stream NETCONF SSE minimal) :**
+- Source : `sr_notif_subscribe_tree` par module *implemented* définissant
+  au moins une notification (store : `rc_store_subscribe_notifications`,
+  `SR_SUBSCR_NO_THREAD`) ; callback dupliqué via `lyd_dup_single` et
+  drainé uniquement dans la boucle principale (`rc_router_pump`, hook
+  `pump` de `rc_http_serve`). Publication synchrone (`wait=1`) incompatible
+  avec `NO_THREAD` (timeout du sender, événement perdu) — le test publie
+  en `wait=0`.
+- HTTP long : data provider `NGHTTP2_ERR_DEFERRED` + `nghttp2_session_resume_data`
+  depuis le pump, `on_stream_close`, exemption des streams SSE du sweep
+  idle, file bornée par abonné (64 événements, fermeture propre sur
+  dépassement), heartbeat `: heartbeat` toutes les 15 s.
+- `GET {root}/data/restconf-state/streams` (§6.2, XML/JSON) et
+  `GET …/streams/NETCONF` (SSE, XML seulement, pas de `event`/`id`,
+  `<eventTime>` RFC 3339 ; tout paramètre de requête → 400). `location`
+  absolue via `--external-url` / `external-url` dans le fichier de
+  configuration ; relative sinon. Méthodes non-GET sur les URI de
+  streams → 405.
+- Non fait ici, suivi dans les points dédiés : replay `start-time`/
+  `stop-time` + `filter` + capability `replay` (étape 6 → `notification-profile`),
+  abonnements dynamiques RFC 8639/8650 (étape 7 → `notification-subscriptions`),
+  YANG-Push RFC 8641 (étape 8 → `yang-push-profile`). Le filtrage NACM
+  par événement est différé à `filtered-notifications` (auth vérifiée
+  à l'ouverture du flux).
 
 Notifications RFC 8040 **optionnelles dans le RFC** (§6.1), mais toutes dans la
 cible exhaustive : stream list/location puis SSE (§6.2–§6.4), avec le modèle de

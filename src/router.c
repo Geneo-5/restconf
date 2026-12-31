@@ -47,8 +47,27 @@
 
 /* rc_flux_t is defined in router.h (exported for the §3.2.2 unit test). */
 
+#define RC_SSE_MAX_SUBS 16    /* open NETCONF streams (stream pool bound) */
+#define RC_SSE_QUEUE_CAP 64   /* bounded per-subscriber backlog */
+#define RC_SSE_HEARTBEAT_S 15 /* idle comment interval (§6.4 keepalive) */
+
+typedef struct {
+	void *tree; /* owned data tree (encode-layer handle) */
+	struct timespec ts;
+} rc_sse_event_t;
+
+typedef struct rc_sse_sub {
+	rc_router_t *router;
+	rc_sse_event_t queue[RC_SSE_QUEUE_CAP];
+	size_t head;  /* index of the oldest queued event */
+	size_t count;
+	int dropped;  /* queue overflow — close cleanly */
+	struct timespec last_sent; /* last chunk emitted (heartbeat clock) */
+} rc_sse_sub_t;
+
 struct rc_router {
 	char root[RC_HTTP_PATH_MAX];
+	char external_url[RC_HTTP_PATH_MAX]; /* "" = none → relative location */
 	rc_store_t *store;
 	rc_store_session_t *nacm_session; /* global RUNNING — NACM init only */
 	rc_nacm_sub_t *nacm_sub;        /* opaque, never dereferenced */
@@ -58,6 +77,9 @@ struct rc_router {
 	                                       initialisee
 	                                   au demarrage du service (§3.4.1.1) */
 	rc_store_sub_t *change_sub;    /* RUNNING module-change, no thread */
+	rc_store_notif_sub_t *notif_sub; /* published notifications, no thread
+	                                  */
+	rc_sse_sub_t *sse_subs[RC_SSE_MAX_SUBS];
 	time_t last_modified[5];       /* timestamp par datastore (§3.4.1.1) */
 };
 
@@ -84,37 +106,6 @@ rc_router_capability_uris(size_t *count)
 		*count = sizeof(uris) / sizeof(uris[0]);
 	}
 	return uris;
-}
-
-/* Push the monitoring announcement (capabilities + empty streams, RFC
- * 8040 §9.1/§9.2) into operational at startup (owner conseil).
- * Log-and-continue — a failure must not prevent the server from serving. */
-static void
-rc_router_push_capabilities(rc_router_t *r)
-{
-	const char * const *uris;
-	size_t count = 0;
-	const void *ctx;
-	void *tree = NULL;
-
-	uris = rc_router_capability_uris(&count);
-	ctx = rc_store_acquire_context(r->store);
-	if (!ctx) {
-		fprintf(stderr,
-			"restconf: capabilities push: no context — skipped\n");
-		return;
-	}
-	if (rc_encode_monitoring_tree(ctx, uris, count, &tree) != 0) {
-		fprintf(stderr,
-			"restconf: capabilities push: build failed — skipped\n");
-		rc_store_release_context(r->store);
-		return;
-	}
-	rc_store_release_context(r->store);
-	if (rc_store_push_oper(r->store, tree) != 0) {
-		fprintf(stderr,
-			"restconf: capabilities push: apply failed — skipped\n");
-	}
 }
 
 /* Monotone clock in nanoseconds — entity-tag version source. Strictly
@@ -184,6 +175,211 @@ rc_router_subscribe_changes(rc_router_t *r)
 	}
 }
 
+/* ------------------------------------------------------------------ */
+/* NETCONF stream (RFC 8040 §6) — published notifications via SSE      */
+/* ------------------------------------------------------------------ */
+
+/* Absolute SSE entry point for the NETCONF stream: external URL when
+ * configured (the proxy's public base, §6.2), else the relative
+ * {root}/data/... path. */
+static int
+rc_router_cat(char *buf, size_t cap, const char *piece)
+{
+	size_t used = strlen(buf);
+	size_t n = strlen(piece);
+
+	if (used + n >= cap) {
+		return -1;
+	}
+	memcpy(buf + used, piece, n + 1);
+	return 0;
+}
+
+static void
+rc_router_stream_location(rc_router_t *r, char *buf, size_t cap)
+{
+	buf[0] = '\0';
+	if (r->external_url[0]) {
+		( void )rc_router_cat(buf, cap, r->external_url);
+	}
+	( void )rc_router_cat(buf, cap, r->root);
+	( void )rc_router_cat(buf, cap, "/data/restconf-state/streams/NETCONF");
+}
+
+static void
+rc_router_sse_sub_free(rc_sse_sub_t *sub)
+{
+	size_t i;
+
+	if (!sub) {
+		return;
+	}
+	for (i = 0; i < sub->count; i++) {
+		rc_encode_tree_free(sub->queue[(sub->head + i) %
+			RC_SSE_QUEUE_CAP].tree);
+	}
+	free(sub);
+}
+
+/* http pump hook: drain the no-thread notification subscription in
+ * the main loop, then fan events out to every open subscriber. */
+static void
+rc_router_notif_fanout(rc_router_t *r, void *tree,
+	const struct timespec *ts)
+{
+	int first = 1;
+	size_t i;
+
+	if (!tree) {
+		return;
+	}
+	for (i = 0; i < RC_SSE_MAX_SUBS; i++) {
+		rc_sse_sub_t *sub = r->sse_subs[i];
+
+		if (!sub) {
+			continue;
+		}
+		if (sub->count >= RC_SSE_QUEUE_CAP) {
+			sub->dropped = 1;
+			continue;
+		}
+		if (first) {
+			sub->queue[(sub->head + sub->count) %
+			        RC_SSE_QUEUE_CAP].tree = tree;
+			first = 0;
+		} else {
+			void *copy = NULL;
+
+			if (rc_encode_tree_dup(tree, &copy) != 0) {
+				sub->dropped = 1;
+				continue;
+			}
+			sub->queue[(sub->head + sub->count) %
+			        RC_SSE_QUEUE_CAP].tree = copy;
+		}
+		sub->queue[(sub->head + sub->count) %
+		        RC_SSE_QUEUE_CAP].ts = *ts;
+		sub->count++;
+	}
+	if (first) {
+		rc_encode_tree_free(tree); /* no subscriber took it */
+	}
+}
+
+static void
+rc_router_notif_cb(void *priv, void *tree, const struct timespec *ts)
+{
+	rc_router_notif_fanout(priv, tree, ts);
+}
+
+static void
+rc_router_subscribe_notifications(rc_router_t *r)
+{
+	if (rc_store_subscribe_notifications(r->store, rc_router_notif_cb, r,
+		    &r->notif_sub) != 0) {
+		fprintf(stderr,
+			"restconf: notification subscription failed — NETCONF "
+			"stream stays empty\n");
+		r->notif_sub = NULL;
+	}
+}
+
+/* Drain pending notification events (main loop only, via http pump). */
+void
+rc_router_pump(void *user)
+{
+	rc_router_t *r = ( rc_router_t * )user;
+
+	if (r && r->notif_sub) {
+		( void )rc_store_process_notif_events(r->notif_sub);
+	}
+}
+
+static int
+rc_router_sse_next(void *user, unsigned char **buf, size_t *len)
+{
+	rc_sse_sub_t *sub = ( rc_sse_sub_t * )user;
+	struct timespec now;
+	char *chunk = NULL;
+
+	if (!sub || sub->dropped) {
+		return -1;
+	}
+	if (sub->count > 0) {
+		rc_sse_event_t *ev =
+		        &sub->queue[sub->head];
+		void *tree = ev->tree;
+		struct timespec ts = ev->ts;
+
+		sub->head = (sub->head + 1) % RC_SSE_QUEUE_CAP;
+		sub->count--;
+		if (rc_encode_sse_event(tree, &ts, &chunk) != 0) {
+			rc_encode_tree_free(tree);
+			return 0; /* drop the bad event, keep the stream */
+		}
+		rc_encode_tree_free(tree);
+		*buf = ( unsigned char * )chunk;
+		*len = strlen(chunk);
+		clock_gettime(CLOCK_MONOTONIC, &sub->last_sent);
+		return 1;
+	}
+	/* idle: heartbeat comment so proxies do not reap the stream */
+	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+		return 0;
+	}
+	if ((now.tv_sec - sub->last_sent.tv_sec) < RC_SSE_HEARTBEAT_S) {
+		return 0;
+	}
+	chunk = strdup(": heartbeat\n\n");
+	if (!chunk) {
+		return 0;
+	}
+	*buf = ( unsigned char * )chunk;
+	*len = strlen(chunk);
+	sub->last_sent = now;
+	return 1;
+}
+
+static void
+rc_router_sse_on_close(void *user)
+{
+	rc_sse_sub_t *sub = ( rc_sse_sub_t * )user;
+	size_t i;
+
+	if (!sub || !sub->router) {
+		rc_router_sse_sub_free(sub);
+		return;
+	}
+	for (i = 0; i < RC_SSE_MAX_SUBS; i++) {
+		if (sub->router->sse_subs[i] == sub) {
+			sub->router->sse_subs[i] = NULL;
+		}
+	}
+	rc_router_sse_sub_free(sub);
+}
+
+static rc_sse_sub_t *
+rc_router_sse_sub_alloc(rc_router_t *r)
+{
+	size_t i;
+	rc_sse_sub_t *sub;
+
+	for (i = 0; i < RC_SSE_MAX_SUBS; i++) {
+		if (!r->sse_subs[i]) {
+			sub = calloc(1, sizeof(*sub));
+			if (!sub) {
+				return NULL;
+			}
+			sub->router = r;
+			clock_gettime(CLOCK_MONOTONIC, &sub->last_sent);
+			r->sse_subs[i] = sub;
+			return sub;
+		}
+	}
+	return NULL; /* registry full — the stream pool bound already
+	                      refuses, but never over-allocate */
+}
+
 rc_router_t *
 rc_router_new(const char *root)
 {
@@ -226,17 +422,71 @@ rc_router_new(const char *root)
 	}
 	rc_router_init_datastores(r);
 	rc_router_subscribe_changes(r);
-	rc_router_push_capabilities(r);
+	rc_router_subscribe_notifications(r);
 	return r;
+}
+
+/* Configure the external (proxy-visible) URL used for absolute
+ * `location` values (§6.2), then push the monitoring announcement
+ * (capabilities + NETCONF stream) into operational. NULL keeps
+ * locations relative. Trailing slashes are stripped. */
+void
+rc_router_configure(rc_router_t *r, const char *external_url)
+{
+	const char * const *uris;
+	size_t count = 0;
+	const void *ctx;
+	void *tree = NULL;
+	char location[RC_HTTP_PATH_MAX];
+
+	if (!r) {
+		return;
+	}
+	r->external_url[0] = '\0';
+	if (external_url) {
+		snprintf(r->external_url, sizeof(r->external_url), "%s",
+			external_url);
+		while ((strlen(r->external_url) > 1) &&
+		        (r->external_url[strlen(r->external_url) - 1] == '/')) {
+			r->external_url[strlen(r->external_url) - 1] = '\0';
+		}
+	}
+	uris = rc_router_capability_uris(&count);
+	ctx = rc_store_acquire_context(r->store);
+	if (!ctx) {
+		fprintf(stderr,
+			"restconf: capabilities push: no context — skipped\n");
+		return;
+	}
+	rc_router_stream_location(r, location, sizeof(location));
+	if (rc_encode_monitoring_tree(ctx, uris, count, location, &tree) !=
+	        0) {
+		fprintf(stderr,
+			"restconf: capabilities push: build failed — skipped\n");
+		rc_store_release_context(r->store);
+		return;
+	}
+	rc_store_release_context(r->store);
+	if (rc_store_push_oper(r->store, tree) != 0) {
+		fprintf(stderr,
+			"restconf: capabilities push: apply failed — skipped\n");
+	}
 }
 
 void
 rc_router_free(rc_router_t *r)
 {
+	size_t i;
+
 	if (!r) {
 		return;
 	}
+	for (i = 0; i < RC_SSE_MAX_SUBS; i++) {
+		rc_router_sse_sub_free(r->sse_subs[i]);
+		r->sse_subs[i] = NULL;
+	}
 	rc_store_sub_free(r->change_sub);
+	rc_store_notif_sub_free(r->notif_sub);
 	rc_nacm_destroy();
 	rc_store_session_stop(r->nacm_session);
 	rc_store_disconnect(r->store);
@@ -3363,6 +3613,144 @@ rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 /* dispatch                                                            */
 /* ------------------------------------------------------------------ */
 
+/* §6.2/§9.2 — GET/HEAD {root}/data/restconf-state/streams: the stream
+ * list (NETCONF only). Same JSON/XML selection as other reads. */
+static void
+rc_router_streams_resource(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, int is_head)
+{
+	rc_identity_t id;
+	const void *ctx;
+	void *tree = NULL;
+	char *out = NULL;
+	size_t out_len;
+	rc_encode_format_t fmt;
+	char location[RC_HTTP_PATH_MAX];
+
+	if (rc_router_auth_only(r, req, &id, resp) != 0) {
+		return;
+	}
+	rc_identity_free(&id); /* static metadata — identity not needed */
+	if (rc_encode_select_output(rc_router_find_header(req, "accept"),
+		    &fmt) != 0) {
+		rc_router_error(r, req, resp, 406, "invalid-value", is_head);
+		return;
+	}
+	ctx = rc_store_acquire_context(r->store);
+	if (!ctx) {
+		rc_router_error(r, req, resp, 500, NULL, is_head);
+		return;
+	}
+	rc_router_stream_location(r, location, sizeof(location));
+	if (rc_encode_streams_tree(ctx, location, &tree) != 0) {
+		rc_store_release_context(r->store);
+		rc_router_error(r, req, resp, 500, NULL, is_head);
+		return;
+	}
+	rc_store_release_context(r->store);
+	if (rc_encode_print(tree, fmt, 0, &out) != 0) {
+		rc_encode_tree_free(tree);
+		rc_router_error(r, req, resp, 500, NULL, is_head);
+		return;
+	}
+	rc_encode_tree_free(tree);
+	out_len = strlen(out);
+	resp->status = 200;
+	( void )rc_router_add_header(resp, "content-type",
+		rc_encode_media_type(fmt));
+	if (is_head) {
+		char cl[24];
+
+		snprintf(cl, sizeof(cl), "%zu", out_len);
+		( void )rc_router_add_header(resp, "content-length", cl);
+		free(out);
+	} else {
+		resp->body = ( unsigned char * )out;
+		resp->body_len = out_len;
+	}
+}
+
+/* Query + Accept gate for the NETCONF stream: no query parameters
+ * yet (start-time / stop-time / filter belong to the replay step);
+ * XML only when Accept is present. Returns 0 when usable, -1 with
+ * resp already set (400/406). */
+static int
+rc_router_sse_validate(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp)
+{
+	char query[256];
+	char path[1];
+	const char *accept = rc_router_find_header(req, "accept");
+	rc_encode_format_t fmt;
+
+	rc_router_split_path(req->path, path, sizeof(path), query,
+		sizeof(query));
+	if (query[0] != '\0') {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	if (accept &&
+	        ((rc_encode_select_output(accept, &fmt) != 0) ||
+	        (fmt != RC_ENCODE_XML))) {
+		rc_router_error(r, req, resp, 406, "invalid-value", 0);
+		return -1;
+	}
+	return 0;
+}
+
+/* §6.3.1/§6.4 — GET {root}/data/restconf-state/streams/NETCONF: open
+ * the SSE stream. XML only; no query parameters yet (start-time /
+ * stop-time / filter belong to the replay step). The http layer
+ * drives the provider; auth is checked here, per-event NACM
+ * filtering is deferred to filtered-notifications. */
+static void
+rc_router_sse_open(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp)
+{
+	rc_identity_t id;
+	rc_sse_sub_t *sub;
+	rc_http_stream_t *provider;
+
+	if (strcmp(req->method, "HEAD") == 0) {
+		rc_router_error(r, req, resp, 405, "operation-not-supported",
+			1);
+		return;
+	}
+	if (rc_router_auth_only(r, req, &id, resp) != 0) {
+		return;
+	}
+	rc_identity_free(&id);
+	if (rc_router_sse_validate(r, req, resp) != 0) {
+		return;
+	}
+	sub = rc_router_sse_sub_alloc(r);
+	if (!sub) {
+		rc_router_error(r, req, resp, 503, "operation-failed", 0);
+		return;
+	}
+	provider = malloc(sizeof(*provider));
+	if (!provider) {
+		size_t i;
+
+		for (i = 0; i < RC_SSE_MAX_SUBS; i++) {
+			if (r->sse_subs[i] == sub) {
+				r->sse_subs[i] = NULL;
+			}
+		}
+		rc_router_sse_sub_free(sub);
+		rc_router_error(r, req, resp, 500, NULL, 0);
+		return;
+	}
+	provider->user = sub;
+	provider->next = rc_router_sse_next;
+	provider->on_close = rc_router_sse_on_close;
+	resp->status = 200;
+	( void )rc_router_add_header(resp, "content-type",
+		"text/event-stream");
+	( void )rc_router_add_header(resp, "cache-control", "no-cache");
+	resp->stream = provider;
+}
+
 /* GET/HEAD : discovery racine ou flux lecture. */
 static void
 rc_router_get_dispatch(rc_router_t *r, const rc_http_request_t *req,
@@ -3375,9 +3763,47 @@ rc_router_get_dispatch(rc_router_t *r, const rc_http_request_t *req,
 	} else if ((strncmp(path, r->root, strlen(r->root)) == 0) &&
 	        (strcmp(path + strlen(r->root), "/operations") == 0)) {
 		rc_router_operations_resource(r, req, resp, is_head);
+	} else if ((strncmp(path, r->root, strlen(r->root)) == 0) &&
+	        (strcmp(path + strlen(r->root),
+			    "/data/restconf-state/streams") == 0)) {
+		rc_router_streams_resource(r, req, resp, is_head);
+	} else if ((strncmp(path, r->root, strlen(r->root)) == 0) &&
+	        (strcmp(path + strlen(r->root),
+			    "/data/restconf-state/streams/NETCONF") == 0)) {
+		rc_router_sse_open(r, req, resp);
 	} else {
 		rc_router_flux_get(r, req, resp, is_head);
 	}
+}
+
+static int
+rc_router_is_stream_path(rc_router_t *r, const char *path)
+{
+	const char *tail;
+
+	if (strncmp(path, r->root, strlen(r->root)) != 0) {
+		return 0;
+	}
+	tail = path + strlen(r->root);
+	return (strcmp(tail, "/data/restconf-state/streams") == 0) ||
+	       (strcmp(tail, "/data/restconf-state/streams/NETCONF") == 0);
+}
+
+/* Mutation methods (POST/PUT/PATCH/DELETE) — else uniforme 501. */
+static void
+rc_router_mutation_dispatch(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp)
+{
+	if ((strcmp(req->method, "POST") == 0) || (strcmp(req->method,
+		    "PUT") == 0) ||
+	        (strcmp(req->method, "PATCH") == 0) || (strcmp(req->method,
+			    "DELETE") == 0)) {
+		rc_router_mutation(r, req, resp,
+			strcmp(req->method, "DELETE") == 0);
+		return;
+	}
+	rc_router_error(r, req, resp, 501, NULL, 0);  /* uniforme — autres
+	                                                 méthodes */
 }
 
 /* Dispatch par méthode — chaque branche pose son statut. */
@@ -3399,16 +3825,12 @@ rc_router_route(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_get_dispatch(r, req, resp, path);
 		return;
 	}
-	if ((strcmp(req->method, "POST") == 0) || (strcmp(req->method,
-		    "PUT") == 0) ||
-	        (strcmp(req->method, "PATCH") == 0) || (strcmp(req->method,
-			    "DELETE") == 0)) {
-		rc_router_mutation(r, req, resp,
-			strcmp(req->method, "DELETE") == 0);
+	if (rc_router_is_stream_path(r, path)) {
+		rc_router_error(r, req, resp, 405, "operation-not-supported",
+			0);
 		return;
 	}
-	rc_router_error(r, req, resp, 501, NULL, 0);  /* uniforme — autres
-	                                                 méthodes */
+	rc_router_mutation_dispatch(r, req, resp);
 }
 
 int

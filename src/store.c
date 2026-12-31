@@ -1101,6 +1101,147 @@ rc_store_sub_free(rc_store_sub_t *sub)
 	free(sub);
 }
 
+/* ------------------------------------------------------------------ */
+/* Notification subscription (no thread)                               */
+/* ------------------------------------------------------------------ */
+
+struct rc_store_notif_sub {
+	sr_session_ctx_t *session; /* retained session */
+	sr_subscription_ctx_t *subscription;
+	rc_store_notif_cb cb;
+	void *priv;
+};
+
+static void
+rc_store_notif_tree_cb(sr_session_ctx_t *session, uint32_t sub_id,
+	const sr_ev_notif_type_t notif_type, const struct lyd_node *notif,
+	struct timespec *timestamp, void *private_data)
+{
+	rc_store_notif_sub_t *sub = private_data;
+	struct lyd_node *dup = NULL;
+
+	( void )session;
+	( void )sub_id;
+	if ((notif_type != SR_EV_NOTIF_REALTIME) || !notif || !sub ||
+	        !sub->cb) {
+		return;
+	}
+	/* the callback tree is owned by sysrepo and valid only here:
+	 * duplicate it so the consumer can encode it later (main loop) */
+	if (lyd_dup_single(notif, NULL, 0, &dup) != LY_SUCCESS) {
+		return;
+	}
+	sub->cb(sub->priv, dup, timestamp);
+}
+
+static int
+rc_store_subscribe_one_notif_module(rc_store_notif_sub_t *sub,
+	const char *module_name)
+{
+	return sr_notif_subscribe_tree(sub->session, module_name, NULL, NULL,
+		    NULL, rc_store_notif_tree_cb, sub, SR_SUBSCR_NO_THREAD,
+		    &sub->subscription);
+}
+
+static int
+rc_store_node_has_notif(const struct lysc_node *node)
+{
+	for ( ; node; node = node->next) {
+		if (node->flags & LYS_NOTIF) {
+			return 1;
+		}
+		if (rc_store_node_has_notif(lysc_node_child(node))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int
+rc_store_subscribe_notif_modules(rc_store_t *store,
+	rc_store_notif_sub_t *sub)
+{
+	const struct ly_ctx *ctx;
+	struct lys_module *mod;
+	uint32_t idx = 0;
+	int subscribed = 0;
+
+	ctx = rc_store_acquire_context(store);
+	if (!ctx) {
+		return 0;
+	}
+	while ((mod = ly_ctx_get_module_iter(ctx, &idx)) != NULL) {
+		if (mod->implemented && mod->compiled &&
+		        ((mod->compiled->notifs != NULL) ||
+		        rc_store_node_has_notif(mod->compiled->data)) &&
+		        (rc_store_subscribe_one_notif_module(sub,
+				    mod->name) == SR_ERR_OK)) {
+			subscribed++;
+		}
+	}
+	rc_store_release_context(store);
+	return subscribed;
+}
+
+int
+rc_store_subscribe_notifications(rc_store_t *store, rc_store_notif_cb cb,
+	void *priv, rc_store_notif_sub_t **out)
+{
+	rc_store_notif_sub_t *sub;
+	sr_session_ctx_t *raw = NULL;
+	int ret;
+
+	if (!store || !cb || !out) {
+		return -1;
+	}
+	ret = sr_session_start(store->conn, SR_DS_RUNNING, &raw);
+	if (ret != SR_ERR_OK) {
+		return ret;
+	}
+	sub = calloc(1, sizeof(*sub));
+	if (!sub) {
+		sr_session_stop(raw);
+		return -1;
+	}
+	sub->session = raw;
+	sub->cb = cb;
+	sub->priv = priv;
+	if (rc_store_subscribe_notif_modules(store, sub) == 0) {
+		sr_session_stop(raw);
+		free(sub);
+		return SR_ERR_INTERNAL;
+	}
+	*out = sub;
+	return 0;
+}
+
+int
+rc_store_process_notif_events(rc_store_notif_sub_t *sub)
+{
+	struct timespec wake_up_in;
+
+	if (!sub || !sub->subscription) {
+		return -1;
+	}
+	return sr_subscription_process_events(sub->subscription, NULL,
+		    &wake_up_in);
+}
+
+void
+rc_store_notif_sub_free(rc_store_notif_sub_t *sub)
+{
+	if (!sub) {
+		return;
+	}
+	if (sub->subscription) {
+		sr_unsubscribe(sub->subscription);
+	}
+	if (sub->session) {
+		sr_session_stop(sub->session);
+	}
+	free(sub);
+}
+
 int
 rc_store_running_locked(rc_store_t *store)
 {

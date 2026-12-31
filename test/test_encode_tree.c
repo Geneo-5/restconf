@@ -742,7 +742,7 @@ Test(EncodeTree, monitoring_tree_has_empty_streams)
 	cr_assert_not_null(ly_ctx_load_module(ctx, "ietf-restconf-monitoring",
 		    NULL, NULL), "monitoring module loaded");
 	cr_assert_eq(rc_encode_monitoring_tree(ctx, uris,
-		    sizeof(uris) / sizeof(uris[0]), &tree), 0, "built");
+		    sizeof(uris) / sizeof(uris[0]), NULL, &tree), 0, "built");
 	cr_assert_not_null(tree, "tree set");
 	cr_assert_eq(rc_encode_print_api(tree, RC_ENCODE_JSON, &out), 0,
 		"printed");
@@ -752,16 +752,30 @@ Test(EncodeTree, monitoring_tree_has_empty_streams)
 	cr_assert_not_null(strstr(out, "\"streams\""),
 		"streams container present (§9.2)");
 	cr_assert_null(strstr(out, "\"stream\""),
-		"no stream entry while no stream is supported");
+		"no stream entry without a location");
 	free(out);
 	rc_encode_tree_free(tree);
 	tree = NULL;
 
-	cr_assert_eq(rc_encode_monitoring_tree(NULL, uris, 1, &tree), -1,
-		"NULL ctx rejected");
-	cr_assert_eq(rc_encode_monitoring_tree(ctx, NULL, 1, &tree), -1,
+	cr_assert_eq(rc_encode_monitoring_tree(ctx, uris, 1,
+		    "https://h/restconf/data/restconf-state/streams/NETCONF",
+		    &tree), 0, "built with location");
+	cr_assert_not_null(tree, "tree set");
+	cr_assert_eq(rc_encode_print_api(tree, RC_ENCODE_JSON, &out), 0,
+		"printed");
+	cr_assert_not_null(strstr(out, "\"NETCONF\""),
+		"NETCONF stream announced (§6.3.1)");
+	cr_assert_not_null(strstr(out, "\"location\""),
+		"stream access location present (§6.2)");
+	free(out);
+	rc_encode_tree_free(tree);
+	tree = NULL;
+
+	cr_assert_eq(rc_encode_monitoring_tree(NULL, uris, 1, NULL, &tree),
+		-1, "NULL ctx rejected");
+	cr_assert_eq(rc_encode_monitoring_tree(ctx, NULL, 1, NULL, &tree), -1,
 		"NULL uris with count rejected");
-	cr_assert_eq(rc_encode_monitoring_tree(ctx, uris, 1, NULL), -1,
+	cr_assert_eq(rc_encode_monitoring_tree(ctx, uris, 1, NULL, NULL), -1,
 		"NULL out rejected");
 	et_teardown(ctx, dir, yang);
 }

@@ -14,6 +14,7 @@
 #define RESTCONF_STORE_H
 
 #include <stdint.h>
+#include <time.h>
 
 /* sysrepo datastores, mirrored as an independent enum (never leak
    sr_datastore_t). */
@@ -171,6 +172,34 @@ void rc_store_sub_free(rc_store_sub_t *sub);
  * are mapped to 409 lock-denied by the router. Returns 1 locked, 0 free,
  * -1 on error. */
 int rc_store_running_locked(rc_store_t *store);
+
+/* Callback invoked (from rc_store_process_notif_events, main loop only)
+ * once per published YANG notification (RFC 5277). tree is a duplicated
+ * data tree (struct lyd_node *) owned by the callback: free it with
+ * rc_encode_tree_free(). ts is the generation timestamp. priv is the
+ * pointer passed to rc_store_subscribe_notifications(). */
+typedef void (*rc_store_notif_cb)(void *priv, void *tree,
+	const struct timespec *ts);
+
+/* Opaque handle of a notification subscription (no-thread). */
+typedef struct rc_store_notif_sub rc_store_notif_sub_t;
+
+/* Subscribe to the published notifications of every implemented module
+ * that defines at least one notification (sr_notif_subscribe_tree,
+ * SR_SUBSCR_NO_THREAD): callbacks are queued and delivered only when
+ * the caller drains with rc_store_process_notif_events() — never from
+ * a sysrepo thread. Returns 0 on success, a sysrepo error code
+ * otherwise (non-fatal for the router: it keeps serving, only the
+ * NETCONF stream stays empty). */
+int rc_store_subscribe_notifications(rc_store_t *store,
+	rc_store_notif_cb cb, void *priv, rc_store_notif_sub_t **out);
+
+/* Drain pending notification events (sr_subscription_process_events,
+ * non-blocking). Returns 0 on success, a sysrepo error code otherwise. */
+int rc_store_process_notif_events(rc_store_notif_sub_t *sub);
+
+/* Unsubscribe and free the subscription (NULL-safe). */
+void rc_store_notif_sub_free(rc_store_notif_sub_t *sub);
 
 /* Acquire the process libyang context shared with sysrepo — cast to
  * const struct ly_ctx * in the encode layer. Release with

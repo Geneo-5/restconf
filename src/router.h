@@ -93,6 +93,16 @@ int rc_router_parse_mutation_query(const char *query, char *insert_out,
 int rc_router_edit_query_allowed(const char *method, const char *query,
 	char *insert_out, size_t insert_cap, char *point_out, size_t point_cap);
 
+/* Configure the external (proxy-visible) URL for absolute `location`
+ * values (RFC 8040 §6.2), then push the monitoring announcement
+ * (capabilities + NETCONF stream) into operational. NULL keeps
+ * locations relative. Call once after rc_router_new(), before serving. */
+void rc_router_configure(rc_router_t *r, const char *external_url);
+
+/* Drain the no-thread notification subscription (main loop only —
+ * wired as the http pump hook). Safe to call with no subscription. */
+void rc_router_pump(void *user);
+
 /* Destroys NACM, stops the global session, disconnects the store. */
 void rc_router_free(rc_router_t *r);
 
