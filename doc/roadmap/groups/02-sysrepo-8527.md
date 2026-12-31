@@ -140,7 +140,7 @@ par cette décision de périmètre.
 | 2026-12-18 | Audit | datastores-8527 (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running MAY, candidate/startup/factory-default — et comment traiter intended (absent de sysrepo) ? | (Agent 2026-12-27) Périmètre acté le 2026-12-18 : operational (MUST, RFC 8527 §3.1), running, candidate, startup, factory-default (RFC 8808 §3, lecture seule : 405 `operation-not-supported`, RFC 8527 §3.2). `intended` : non implémenté, donc 404, consigné comme résidu backend. |
 
 ### with-defaults-operational — with-defaults sur operational
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -157,6 +157,28 @@ lecture et la capability operational est poussée. **Audit :** ne pas dire
 « applique identiquement » : la sémantique operational est spécifique
 (RFC 8527 §3.2.1). Le rendu 200 avec données opérationnelles réelles n’est pas
 vérifié ; le point reste `in_progress`.
+
+**Implémenté :** le rendu 200 avec données opérationnelles réelles est
+vérifié (`test/test_with_defaults_operational.c`, 1 test, push
+`rc_store_push_oper` de `ietf-restconf-monitoring:streams` — feuille
+`replay-support` `config false`, défaut `false` — lu via
+`/ds/ietf-datastores:operational`). Découverte : le printer libyang ne
+synthétise pas les défauts implicites absents de l'arbre (il ne
+renvoie que les nœuds `LYD_DEFAULT`), et sysrepo ne les matérialise
+pas — `report-all`/`report-all-tagged` sur un conteneur ne renvoyait
+donc rien. Correctif : `rc_encode_materialize_defaults()` (nouveau,
+`lyd_new_implicit_tree`) appelé depuis `rc_router_flux_read` quand
+les flags effectifs sont `WD_ALL`/`WD_ALL_TAG`
+(`rc_encode_wd_is_report_all`, prédicat encode pour garder les
+constantes libyang hors routeur) ; `materialize_leaf_default`
+inchangé pour les cibles feuille. Vérifié : sans paramètre /
+`explicit` / `trim` masquent le défaut implicite ; `report-all`
+renvoie `replay-support: false` sans annotation ; `report-all-tagged`
+renvoie l'annotation `ietf-netconf-with-defaults:default: true` ;
+`explicit` garde une valeur explicite égale au défaut, `trim` la
+supprime ; `with-defaults=bogus` → 400 `invalid-value`. Gates :
+build OK, ctest 161 tests, complexity 0 warning, format-check PASS,
+gcc16-analyze OK.
 
 
 **Q&A**

@@ -2071,12 +2071,22 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 	/* RFC 8040 §3.5.4: an absent leaf/leaf-list target with a YANG
 	 * default is materialized first, so default_wd_flags below sees
 	 * it and forces report-all (basic-mode ignored). */
-	( void )rc_encode_materialize_leaf_default(( void * )tree, yang_path);
-	( void )rc_router_flux_read_pose(r, req, resp, data, tree, yang_path,
-		fmt, is_head,
-		rc_encode_default_wd_flags(wd_flags,
-		rc_encode_find_target(tree, yang_path)),
-		ds, etag_ver, fields);
+	{
+		unsigned int eff_wd = rc_encode_default_wd_flags(wd_flags,
+			    rc_encode_find_target(tree, yang_path));
+
+		( void )rc_encode_materialize_leaf_default(( void * )tree,
+			yang_path);
+		/* report-all / report-all-tagged (incl. leaf-target forcing):
+		 * materialize implicit defaults under the whole subtree
+		 * (RFC 8527 §3.2.1) — the printer only shows LYD_DEFAULT
+		 * nodes already present in the tree. */
+		if (rc_encode_wd_is_report_all(eff_wd)) {
+			( void )rc_encode_materialize_defaults(( void * )tree);
+		}
+		( void )rc_router_flux_read_pose(r, req, resp, data, tree,
+			yang_path, fmt, is_head, eff_wd, ds, etag_ver, fields);
+	}
 
 }
 

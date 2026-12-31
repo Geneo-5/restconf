@@ -586,6 +586,25 @@ rc_encode_materialize_leaf_default(void *tree, const char *xpath)
 	return 1;
 }
 
+int
+rc_encode_wd_is_report_all(unsigned int wd_flags)
+{
+	return (wd_flags & (LYD_PRINT_WD_ALL | LYD_PRINT_WD_ALL_TAG)) != 0;
+}
+
+int
+rc_encode_materialize_defaults(void *tree)
+{
+	if (!tree) {
+		return -1;
+	}
+	if (lyd_new_implicit_tree(( struct lyd_node * )tree, 0, NULL) !=
+	        LY_SUCCESS) {
+		return -1;
+	}
+	return 0;
+}
+
 /* Last segment of @p xpath, written to @p out (cap includes NUL). */
 static int
 rc_encode_last_segment(const char *xpath, char *out, size_t cap)

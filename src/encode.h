@@ -64,6 +64,22 @@ unsigned int rc_encode_default_wd_flags(unsigned int wd_flags,
  * to add, or @p tree / @p xpath is NULL or unresolvable. */
 int rc_encode_materialize_leaf_default(void *tree, const char *xpath);
 
+/* RFC 8527 §3.2.1 / RFC 8040 §4.8.9 — report-all / report-all-tagged
+ * must return every implicit default under the fetched subtree. The
+ * libyang printer only prints default nodes already present in the
+ * tree (LYD_DEFAULT), and sysrepo does not materialize them, so add
+ * them via lyd_new_implicit_tree(). Call only when the effective
+ * print flags include LYD_PRINT_WD_ALL or LYD_PRINT_WD_ALL_TAG
+ * (other basic modes must not see implicit defaults). Returns 0 on
+ * success, -1 when @p tree is NULL or materialization fails. */
+int rc_encode_materialize_defaults(void *tree);
+
+/* True when @p wd_flags is LYD_PRINT_WD_ALL or LYD_PRINT_WD_ALL_TAG
+ * (report-all / report-all-tagged) — the only modes that must see
+ * implicit defaults materialized. Keeps the libyang constants out of
+ * callers. */
+int rc_encode_wd_is_report_all(unsigned int wd_flags);
+
 /* Parse a bounded body into an opaque libyang tree bound to the given opaque
  * ly_ctx (cast to const struct ly_ctx * here). Caller frees with
  * rc_encode_tree_free(). Returns 0 on success, -1 on failure. */
