@@ -123,6 +123,11 @@ int rc_store_push_oper(rc_store_t *store, const void *tree);
 int rc_store_uri_to_xpath(rc_store_t *store, const char *uri_path, char *out,
 	size_t cap);
 
+/* Percent-decode a §4.8.6 point value and require it to be a path starting
+ * with '/' (and at least 2 bytes). out is NUL-terminated with cap. Returns
+ * 0 on success, -1 on any failure (bad escapes, capacity, not a path). */
+int rc_store_uri_point(const char *raw, char *out, size_t cap);
+
 /* Access the tree of a data handle — cast to struct lyd_node * in the encode
  * layer. NULL if the handle is NULL. */
 const void *rc_store_data_tree(rc_store_data_t *data);

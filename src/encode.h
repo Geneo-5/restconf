@@ -148,4 +148,80 @@ int rc_encode_fields_validate(const char *expr);
 int rc_encode_prune_fields(const void *tree, const char *expr,
 	void **pruned_out);
 
+/* §4.8.5/§4.8.6 — ordered-by-user node kind (mirrors sysrepo's node types).
+ * RC_USERORD_NONE = not user-ordered; RC_USERORD_LIST = ordered-by-user list
+ * (with keys); RC_USERORD_LEAFLIST = ordered-by-user leaf-list (configuration,
+ * with keys); RC_USERORD_DUP_INST = duplicate-instance list/leaf-list (no
+ * keys — positional). */
+#define RC_USERORD_NONE    0
+#define RC_USERORD_LIST    1
+#define RC_USERORD_LEAFLIST 2
+#define RC_USERORD_DUP_INST 3
+
+/* Return the ordered-by-user kind of the node (0 = not user-ordered).
+ * node is an opaque libyang node (cast to struct lyd_node * here). */
+int rc_encode_userord_kind(const void *node);
+
+/* Build the anchor predicate string for an ordered-by-user node, mirroring
+ * sysrepo's predicate builder: duplicate-instance → decimal position, leaf-
+ * list → raw value, list → "[key='v'][key2='v2']" for each key in schema
+ * order (single quotes, switching to double quotes if the value contains a
+ * single quote). out is NUL-terminated with cap. Returns 0 on success, -1 on
+ * failure. node is an opaque libyang node. */
+int rc_encode_userord_anchor(const void *node, char *out, size_t cap);
+
+/* Find an instance node in @p tree matching @p xpath (full descent like
+ * rc_encode_find_target, plus predicate matching on EVERY segment — the
+ * predicate groups are parsed with the same rules as
+ * rc_encode_patch_compatible). Returns the borrowed node or NULL. */
+const void *rc_encode_find_instance(const void *tree, const char *xpath);
+
+/* Stage the yang:insert meta (and, for before/after, the anchor meta of the
+ * chosen kind) on @p node. @p insert must be "first", "last", "before" or
+ * "after" (empty string = no meta). @p anchor is the predicate string from
+ * rc_encode_userord_anchor (NULL = no anchor — only valid for first/last).
+ * Returns 0 on success, -1 on failure. */
+int rc_encode_stage_insert(void *node, const char *insert, const char *anchor);
+
+/* Find the direct child of @p parent_tree whose schema (name + module)
+ * matches @p last_segment, with predicate matching on the segment's
+ * predicate suffix (e.g. "plugin[.='sonde-a']"). Returns the borrowed node
+ * or NULL. parent_tree is an opaque libyang node. */
+const void *rc_encode_find_child_instance(const void *parent_tree,
+	const char *last_segment);
+
+/* Find the instance in the top-level sibling chain rooted at @p tree
+ * (first node of the chain) whose schema (name + module) matches @p
+ * last_segment, with predicate matching on the segment's predicate suffix.
+ * Returns the borrowed node or NULL. tree is an opaque libyang node. */
+const void *rc_encode_find_top_instance(const void *tree,
+	const char *last_segment);
+
+/* Probe the predecessor of the instance identified by @p last_segment
+ * within @p parent_tree (a container or list — direct child walk — or a
+ * top-level chain — sibling walk). On success fills @p anchor_out with the
+ * anchor predicate string of the predecessor (empty if the target is first)
+ * and *first_out with 1 if the target is the first instance, 0 otherwise.
+ * Returns 0 on success, -1 if the target is absent. anchor_out is
+ * NUL-terminated with cap. */
+int rc_encode_probe_predecessor(const void *parent_tree,
+	const char *last_segment, char *anchor_out, size_t cap,
+	int *first_out);
+
+/* True if @p node has a data parent (nested under a container/list) — false
+ * for a top-level node. node is an opaque libyang node. */
+int rc_encode_is_nested(const void *node);
+
+/* Re-root a parsed body tree under the parent path (absolute xpath, e.g.
+ * "/sysrepo-plugind:sysrepo-plugind/plugin-order/plugin[.='sonde-a']") for
+ * sr_edit_batch — required when the body root is nested (its data parent is
+ * not NULL). The parent chain is created fresh; the body root is inserted
+ * under the parent node. ctx is the opaque libyang context. On success fills
+ * *tree_out with a NEW tree (top-level node) — caller frees with
+ * rc_encode_tree_free(). For a non-nested body, *tree_out is the unchanged
+ * body root. Returns 0 on success, -1 on failure (*tree_out = NULL). */
+int rc_encode_re_root(const void *ctx, const char *parent_xpath,
+	void *body_root,
+	void **tree_out);
+
 #endif

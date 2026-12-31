@@ -1585,3 +1585,491 @@ rc_encode_prune_fields(const void *tree, const char *expr,
 	*pruned_out = first;
 	return 0;
 }
+
+/* §4.8.5/§4.8.6 — ordered-by-user node helpers. */
+
+/* Build the anchor predicate for a duplicate-instance list/leaf-list (its
+ * position, decimal). Returns 0 on success, -1 on failure. */
+static int
+rc_encode_anchor_dup_inst(const struct lyd_node *n, char *out, size_t cap)
+{
+	uint32_t pos = lyd_list_pos(n);
+	int len;
+
+	if (pos == 0) {
+		return -1;
+	}
+	len = snprintf(out, cap, "%u", pos);
+	return (len < 0 || ( size_t )len >= cap) ? -1 : 0;
+}
+
+/* Build the anchor predicate for an ordered-by-user leaf-list (raw value). */
+static int
+rc_encode_anchor_leaf_list(const struct lyd_node *n, char *out, size_t cap)
+{
+	const char *v = lyd_get_value(n);
+	int len;
+
+	if (!v) {
+		return -1;
+	}
+	len = snprintf(out, cap, "%s", v);
+	return (len < 0 || ( size_t )len >= cap) ? -1 : 0;
+}
+
+/* Build the anchor predicate for an ordered-by-user list ("[k='v']" per key,
+ * schema order — mirrors sysrepo's predicate builder). */
+static int
+rc_encode_anchor_list(const struct lyd_node *n, char *out, size_t cap)
+{
+	size_t off = 0;
+	const struct lyd_node *child;
+
+	out[0] = '\0';
+	for (child = lyd_child(( struct lyd_node * )n);
+	        child;
+	        child = child->next) {
+		const char *value;
+		const char *key_name;
+		char quot;
+		int needed;
+		int written;
+
+		if (!child->schema || !(child->schema->flags & LYS_KEY)) {
+			continue;
+		}
+		value = lyd_get_value(child);
+		if (!value) {
+			return -1;
+		}
+		key_name = child->schema->name;
+		quot = strchr(value, '\'') ? '"' : '\'';
+		needed = snprintf(NULL, 0, "[%s=%c%s%c]", key_name, quot, value,
+			    quot);
+		if ((needed < 0) || (( size_t )needed >= cap - off)) {
+			return -1;
+		}
+		written = snprintf(out + off, cap - off, "[%s=%c%s%c]",
+			    key_name, quot, value, quot);
+		if (written < 0) {
+			return -1;
+		}
+		off += ( size_t )written;
+	}
+	if (off == 0) {
+		return -1;
+	}
+	return 0;
+}
+
+int
+rc_encode_userord_kind(const void *node)
+{
+	const struct lyd_node *n = ( const struct lyd_node * )node;
+	const struct lysc_node *schema;
+
+	if (!n || !n->schema) {
+		return RC_USERORD_NONE;
+	}
+	schema = n->schema;
+	if (!lysc_is_userordered(schema)) {
+		return RC_USERORD_NONE;
+	}
+	if (lysc_is_dup_inst_list(schema)) {
+		return RC_USERORD_DUP_INST;
+	}
+	if (schema->nodetype == LYS_LIST) {
+		return RC_USERORD_LIST;
+	}
+	return RC_USERORD_LEAFLIST;
+}
+
+int
+rc_encode_userord_anchor(const void *node, char *out, size_t cap)
+{
+	const struct lyd_node *n = ( const struct lyd_node * )node;
+	int kind;
+
+	if (!n || !n->schema || !out || (cap == 0)) {
+		return -1;
+	}
+	kind = rc_encode_userord_kind(node);
+	if (kind == RC_USERORD_NONE) {
+		return -1;
+	}
+	if (kind == RC_USERORD_DUP_INST) {
+		return rc_encode_anchor_dup_inst(n, out, cap);
+	}
+	if (kind == RC_USERORD_LEAFLIST) {
+		return rc_encode_anchor_leaf_list(n, out, cap);
+	}
+	return rc_encode_anchor_list(n, out, cap);
+}
+
+/* Split one segment at @p (ending at @p seg_end) into module/name and the
+ * raw predicate suffix ("[...]", or ""). Returns 0 on success, -1 on
+ * failure. */
+static int
+rc_encode_split_segment_full(const char *p, const char *seg_end,
+	char *module, size_t module_cap, char *name, size_t name_cap,
+	char *preds, size_t preds_cap)
+{
+	size_t seg_len = ( size_t )(seg_end - p);
+	const char *bracket;
+
+	if ((seg_len == 0) || (seg_len > 1024)) {
+		return -1;
+	}
+	if (rc_encode_split_segment(p, seg_len, module, module_cap,
+		    name, name_cap) != 0) {
+		return -1;
+	}
+	bracket = memchr(p, '[', seg_len);
+	if (!bracket) {
+		preds[0] = '\0';
+		return 0;
+	}
+	{
+		size_t plen = ( size_t )(seg_end - bracket);
+
+		if (plen >= preds_cap) {
+			return -1;
+		}
+		memcpy(preds, bracket, plen);
+		preds[plen] = '\0';
+	}
+	return 0;
+}
+
+/* List predicate match: every URI predicate pair must appear in the body
+ * (subset semantics — the URI may carry fewer keys than the body). Returns
+ * 1 if the child matches, 0 if not, -1 on error. */
+static int
+rc_encode_pred_list_match(const struct lyd_node *child,
+	char groups[][RC_ENCODE_PRED_MAX], size_t group_count)
+{
+	struct rc_encode_pair body[RC_ENCODE_PAIR_MAX];
+	struct rc_encode_pair uri[RC_ENCODE_PAIR_MAX];
+	size_t body_count = 0;
+	size_t uri_count = 0;
+	size_t i;
+
+	if (rc_encode_patch_collect_body(child, body, RC_ENCODE_PAIR_MAX,
+		    &body_count) != 0) {
+		return -1;
+	}
+	if (rc_encode_patch_collect_uri(groups, group_count, uri,
+		    RC_ENCODE_PAIR_MAX, &uri_count) != 0) {
+		return -1;
+	}
+	for (i = 0; i < uri_count; i++) {
+		size_t j;
+		int found = 0;
+
+		for (j = 0; j < body_count; j++) {
+			if ((strcmp(uri[i].key, body[j].key) == 0) &&
+			        (strcmp(uri[i].value, body[j].value) == 0)) {
+				found = 1;
+				break;
+			}
+		}
+		if (!found) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+/* Predicate match against a child node. @p preds is the raw "[...]" suffix
+ * of the segment (or ""). Returns 1 if the child matches, 0 if not, -1 on
+ * error. */
+static int
+rc_encode_pred_match(const struct lyd_node *child, const char *preds)
+{
+	char groups[RC_ENCODE_PAIR_MAX][RC_ENCODE_PRED_MAX];
+	size_t group_count = 0;
+
+	if (!preds || !preds[0]) {
+		return 1;
+	}
+	if (rc_encode_xpath_target_preds(preds, groups, RC_ENCODE_PAIR_MAX,
+		    &group_count) != 0) {
+		return -1;
+	}
+	if (group_count == 0) {
+		return 1;
+	}
+	if (child->schema->nodetype & LYS_LEAFLIST) {
+		return rc_encode_patch_leaf_list(child, groups, group_count);
+	}
+	if (child->schema->nodetype & LYS_LIST) {
+		return rc_encode_pred_list_match(child, groups, group_count);
+	}
+	return 0;
+}
+
+/* Descend from @p current along the remaining xpath segments (@p p points
+ * at the first segment). Each level filters children by the segment's
+ * schema and predicate suffix. Returns the leaf matching the last segment,
+ * or NULL. */
+static const struct lyd_node *
+rc_encode_descend_filtered(const struct lyd_node *current, const char *p)
+{
+	const char *slash = strchr(p, '/');
+	const char *seg_end = slash ? slash : p + strlen(p);
+	char module[64], name[128], preds[2300];
+	const struct lyd_node *child;
+
+	if (rc_encode_split_segment_full(p, seg_end, module, sizeof(module),
+		    name, sizeof(name), preds, sizeof(preds)) != 0) {
+		return NULL;
+	}
+	for (child = lyd_child(( struct lyd_node * )current);
+	        child;
+	        child = child->next) {
+		const struct lyd_node *found;
+
+		if (!rc_encode_schema_matches(child, module, name)) {
+			continue;
+		}
+		if (rc_encode_pred_match(child, preds) != 1) {
+			continue;
+		}
+		if (!slash) {
+			return child;
+		}
+		found = rc_encode_descend_filtered(child, slash + 1);
+		if (found) {
+			return found;
+		}
+	}
+	return NULL;
+}
+
+const void *
+rc_encode_find_instance(const void *tree, const char *xpath)
+{
+	const struct lyd_node *current = ( const struct lyd_node * )tree;
+	const char *p;
+	const char *slash;
+	const char *seg_end;
+	char module[64], name[128], preds[2300];
+
+	if (!current || !xpath || !current->schema) {
+		return NULL;
+	}
+	p = xpath;
+	while (*p == '/') {
+		p++;
+	}
+	slash = strchr(p, '/');
+	seg_end = slash ? slash : p + strlen(p);
+	if (rc_encode_split_segment_full(p, seg_end, module, sizeof(module),
+		    name, sizeof(name), preds, sizeof(preds)) != 0) {
+		return NULL;
+	}
+	if (!rc_encode_schema_matches(current, module, name)) {
+		return NULL;
+	}
+	if (rc_encode_pred_match(current, preds) != 1) {
+		return NULL;
+	}
+	if (!slash) {
+		return current;
+	}
+	return rc_encode_descend_filtered(current, slash + 1);
+}
+
+/* Set the meta @p name to @p val on @p n, reusing an existing meta of the
+ * same name. Returns 0 on success, -1 on failure. */
+static int
+rc_encode_set_meta(struct lyd_node *n, const char *name, const char *val)
+{
+	struct lyd_meta *meta = lyd_find_meta(n->meta, NULL, name);
+
+	if (meta) {
+		return lyd_change_meta(meta, val) ? -1 : 0;
+	}
+	return lyd_new_meta(NULL, n, NULL, name, val, 0, NULL) ? -1 : 0;
+}
+
+static int
+rc_encode_insert_is_first_last(const char *insert)
+{
+	return (strcmp(insert, "first") == 0) ||
+	       (strcmp(insert, "last") == 0);
+}
+
+static int
+rc_encode_insert_is_before_after(const char *insert)
+{
+	return (strcmp(insert, "before") == 0) ||
+	       (strcmp(insert, "after") == 0);
+}
+
+static const char *
+rc_encode_anchor_meta_name(int kind)
+{
+	if (kind == RC_USERORD_DUP_INST) {
+		return "yang:position";
+	}
+	if (kind == RC_USERORD_LIST) {
+		return "yang:key";
+	}
+	return "yang:value";
+}
+
+static int
+rc_encode_stage_insert_inner(struct lyd_node *n, const char *insert,
+	const char *anchor)
+{
+	int kind = rc_encode_userord_kind(n);
+
+	if (kind == RC_USERORD_NONE) {
+		return -1;
+	}
+	if (rc_encode_insert_is_first_last(insert)) {
+		return rc_encode_set_meta(n, "yang:insert", insert);
+	}
+	if (!rc_encode_insert_is_before_after(insert)) {
+		return -1;
+	}
+	if (!anchor || !anchor[0]) {
+		return -1;
+	}
+	if (rc_encode_set_meta(n, "yang:insert", insert) != 0) {
+		return -1;
+	}
+	return rc_encode_set_meta(n, rc_encode_anchor_meta_name(kind), anchor);
+}
+
+int
+rc_encode_stage_insert(void *node, const char *insert, const char *anchor)
+{
+	struct lyd_node *n = ( struct lyd_node * )node;
+
+	if (!n || !n->schema || !insert) {
+		return -1;
+	}
+	if (insert[0] == '\0') {
+		return 0;
+	}
+	return rc_encode_stage_insert_inner(n, insert, anchor);
+}
+
+const void *
+rc_encode_find_child_instance(const void *parent_tree,
+	const char *last_segment)
+{
+	const struct lyd_node *parent = ( const struct lyd_node * )parent_tree;
+
+	if (!parent || !last_segment || !last_segment[0]) {
+		return NULL;
+	}
+	return rc_encode_descend_filtered(parent, last_segment);
+}
+
+const void *
+rc_encode_find_top_instance(const void *tree, const char *last_segment)
+{
+	const struct lyd_node *tree_n = ( const struct lyd_node * )tree;
+	const struct lyd_node *current = tree_n;
+	char module[64], name[128], preds[2300];
+	const char *seg_end;
+
+	if (!tree_n || !last_segment || !last_segment[0]) {
+		return NULL;
+	}
+	seg_end = last_segment + strlen(last_segment);
+	if (rc_encode_split_segment_full(last_segment, seg_end, module,
+		    sizeof(module), name, sizeof(name), preds,
+		    sizeof(preds)) != 0) {
+		return NULL;
+	}
+	do {
+		if (rc_encode_schema_matches(current, module, name) &&
+		        (rc_encode_pred_match(current, preds) == 1)) {
+			return current;
+		}
+		current = current->next;
+	} while (current && (current != tree_n));
+	return NULL;
+}
+
+int
+rc_encode_probe_predecessor(const void *parent_tree,
+	const char *last_segment, char *anchor_out, size_t cap,
+	int *first_out)
+{
+	const struct lyd_node *parent = ( const struct lyd_node * )parent_tree;
+	const struct lyd_node *target;
+
+	if (!parent || !last_segment || !anchor_out || (cap == 0)) {
+		return -1;
+	}
+	if (rc_encode_is_nested(parent)) {
+		target = rc_encode_find_child_instance(parent, last_segment);
+	} else {
+		target = rc_encode_find_top_instance(parent, last_segment);
+	}
+	if (!target) {
+		return -1;
+	}
+	if (target == lyd_first_sibling(( struct lyd_node * )target)) {
+		if (first_out) {
+			*first_out = 1;
+		}
+		anchor_out[0] = '\0';
+		return 0;
+	}
+	if (first_out) {
+		*first_out = 0;
+	}
+	return rc_encode_userord_anchor(target->prev, anchor_out, cap);
+}
+
+int
+rc_encode_is_nested(const void *node)
+{
+	const struct lyd_node *n = ( const struct lyd_node * )node;
+
+	if (!n || !n->schema) {
+		return 0;
+	}
+	return lysc_data_parent(n->schema) ? 1 : 0;
+}
+
+int
+rc_encode_re_root(const void *ctx, const char *parent_xpath, void *body_root,
+	void **tree_out)
+{
+	struct lyd_node *body = ( struct lyd_node * )body_root;
+	struct lyd_node *new_parent = NULL;
+	struct lyd_node *parent_node = NULL;
+
+	if (!body || !parent_xpath || !tree_out) {
+		return -1;
+	}
+	*tree_out = NULL;
+	if (!rc_encode_is_nested(body)) {
+		*tree_out = body;
+		return 0;
+	}
+	if (lyd_new_path2(NULL, ( const struct ly_ctx * )ctx, parent_xpath,
+		    NULL,
+		    0, 0, 0, &new_parent, &parent_node)) {
+		return -1;
+	}
+	if (!new_parent || !parent_node) {
+		return -1;
+	}
+	if (lyd_insert_child(parent_node, body)) {
+		/* free the freshly built parent chain */
+		if (new_parent) {
+			lyd_free_siblings(new_parent);
+		}
+		return -1;
+	}
+	*tree_out = new_parent;
+	return 0;
+}

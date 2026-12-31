@@ -27,6 +27,17 @@ typedef struct rc_router rc_router_t;
  * session, netopeer pattern). Returns NULL on failure. */
 rc_router_t *rc_router_new(const char *root);
 
+/* Parse the §4.8.5/§4.8.6 mutation query string (insert & point). Fills
+ * *insert_out ("first", "last", "before", "after" or "" if absent) and
+ * *point_out (percent-decoded URI path, "" if absent) — both NUL-terminated
+ * with cap. The point is decoded and required to start with '/' (via the
+ * store layer). Unknown keys, duplicate keys, empty values, invalid insert
+ * values and invalid points all return -1. The cross-field rules (before/
+ * after require point; point without before/after is rejected) are enforced
+ * by the caller. Returns 0 on success, -1 on failure. */
+int rc_router_parse_mutation_query(const char *query, char *insert_out,
+	size_t insert_cap, char *point_out, size_t point_cap);
+
 /* Destroys NACM, stops the global session, disconnects the store. */
 void rc_router_free(rc_router_t *r);
 

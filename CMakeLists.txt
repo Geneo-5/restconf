@@ -191,7 +191,7 @@ if(RESTCONF_TESTS)
     if(CRITERION_FOUND)
         enable_testing()
         file(GLOB RESTCONF_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/test/*.c)
-        add_executable(restconf-test ${RESTCONF_TEST_SOURCES} src/encode.c src/http.c src/auth.c src/nacm.c src/store.c)
+        add_executable(restconf-test ${RESTCONF_TEST_SOURCES} src/encode.c src/http.c src/auth.c src/nacm.c src/store.c src/router.c)
         target_include_directories(restconf-test PRIVATE src ${JSONC_INCLUDE_DIRS})
         target_compile_definitions(restconf-test PRIVATE
             RESTCONF_VERSION="${PROJECT_VERSION}"

@@ -923,6 +923,28 @@ rc_uri_walk_segments(const struct ly_ctx *ctx, const char *uri_path,
 }
 
 int
+rc_store_uri_point(const char *raw, char *out, size_t cap)
+{
+	size_t len;
+	size_t out_len = 0;
+
+	if (!raw || !out || (cap == 0)) {
+		return -1;
+	}
+	len = strlen(raw);
+	if ((len == 0) || (len >= 2048)) {
+		return -1;
+	}
+	if (rc_uri_decode(raw, len, out, cap, &out_len) != 0) {
+		return -1;
+	}
+	if ((out_len < 2) || (out[0] != '/')) {
+		return -1;
+	}
+	return 0;
+}
+
+int
 rc_store_uri_to_xpath(rc_store_t *store, const char *uri_path, char *out,
 	size_t cap)
 {

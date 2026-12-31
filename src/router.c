@@ -195,6 +195,98 @@ rc_router_find_header(const rc_http_request_t *req, const char *name)
 	return NULL;
 }
 
+/* §4.8.5/§4.8.6 — parse the mutation query string. Split on '&'; each
+ * segment is key=value (first '=' splits). Keys: "insert" and "point".
+ * insert ∈ first|last|before|after; point is percent-decoded and required
+ * to start with '/' (via rc_store_uri_point). Unknown keys, duplicate
+ * keys, empty values, invalid insert values and invalid points → -1.
+ * Cross-field rules (before/after require point; point without
+ * before/after) are enforced by the caller. */
+int
+rc_router_parse_mutation_query(const char *query, char *insert_out,
+	size_t insert_cap, char *point_out, size_t point_cap)
+{
+	size_t qlen;
+	size_t pos = 0;
+	int insert_seen = 0;
+	int point_seen = 0;
+
+	if (!insert_out || (insert_cap == 0) || !point_out || (point_cap == 0)) {
+		return -1;
+	}
+	insert_out[0] = '\0';
+	point_out[0] = '\0';
+	if (!query || !query[0]) {
+		return 0;
+	}
+	qlen = strlen(query);
+	if (qlen >= 2048) {
+		return -1;
+	}
+	while (pos < qlen) {
+		const char *amp = ( const char * )memchr(query + pos, '&',
+			    qlen - pos);
+		const char *seg_end = amp ? amp : query + qlen;
+		const char *eq;
+		size_t klen;
+		size_t vlen;
+
+		if (seg_end - (query + pos) == 0) {
+			return -1;
+		}
+		eq = ( const char * )memchr(query + pos, '=',
+			    ( size_t )(seg_end - (query + pos)));
+		if (!eq) {
+			return -1;
+		}
+		klen = ( size_t )(eq - (query + pos));
+		vlen = ( size_t )(seg_end - eq - 1);
+		if (klen == 0) {
+			return -1;
+		}
+		if ((klen == 6) && (memcmp(query + pos, "insert", 6) == 0)) {
+			char val[16];
+
+			if (insert_seen || (vlen == 0) || (vlen >= sizeof(val))) {
+				return -1;
+			}
+			memcpy(val, eq + 1, vlen);
+			val[vlen] = '\0';
+			if ((strcmp(val, "first") != 0) &&
+			        (strcmp(val, "last") != 0) &&
+			        (strcmp(val, "before") != 0) &&
+			        (strcmp(val, "after") != 0)) {
+				return -1;
+			}
+			if (strlen(val) >= insert_cap) {
+				return -1;
+			}
+			strcpy(insert_out, val);
+			insert_seen = 1;
+		} else if ((klen == 5) && (memcmp(query + pos, "point", 5) == 0)) {
+			char raw[2048];
+
+			if (point_seen || (vlen == 0) || (vlen >= sizeof(raw))) {
+				return -1;
+			}
+			memcpy(raw, eq + 1, vlen);
+			raw[vlen] = '\0';
+			if (rc_store_uri_point(raw, point_out, point_cap) != 0) {
+				return -1;
+			}
+			point_seen = 1;
+		} else {
+			return -1;
+		}
+		if (amp) {
+			pos = ( size_t )(amp - query) + 1;
+		} else {
+			break;
+		}
+	}
+	return 0;
+}
+
 /* Split "/a/b?x=1" into path "/a/b" and query "x=1" (query may be empty). */
 static void
 rc_router_split_path(const char *raw, char *path, size_t path_cap, char *query,
