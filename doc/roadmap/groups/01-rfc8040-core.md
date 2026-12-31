@@ -463,7 +463,7 @@ XML quand le compte est d’au moins 2 (à vérifier dans le code), avant élaga
 `test/test_encode_tree.c`.
 
 ### leaf-default-get — Défaut leaf/leaf-list sur GET
-**Status:** in_progress
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -493,12 +493,17 @@ demandé (basic-mode `explicit` = `LYD_PRINT_WD_EXPLICIT` = 0x00) ;
 conteneurs/listes et cibles absentes gardent le mode demandé.
 Portée `/data`/`/ds/...:operational` (RFC 8527 §3.2.1) inchangée.
 
-**À vérifier (2026-12-31) :** le constat ci-dessus indique que les nœuds par
-défaut sont absents de l’arbre lu. Un flag d’impression `WD` ne crée pas un nœud
-absent : le MUST de §3.5.4 n’est donc pas démontré. À faire : sonder le GET d’un
-leaf non instancié avec défaut ; s’il manque, ajouter les nœuds implicites
-(libyang `lyd_new_implicit_*`) avant impression, sans matérialiser les autres
-défauts contre le basic-mode.
+**Fait (2026-12-31) :** sondé et corrigé. `lyd_new_implicit_tree` sur l’arbre
+lu matérialise les défauts absents (vérifié : leaf, leaf-list et chaîne
+d’ancêtres non-presence) ; un flag `WD` seul ne suffit pas. Nouvelle fonction
+exportée `rc_encode_materialize_leaf_default` (encode) : navigation schématique
+`rc_encode_find_target_schema` (réutilise le lecteur de segments), garde sur la
+présence d’un défaut (`lysc_node_leaf.dflt.str` / `lysc_node_leaflist.dflts`),
+appelée dans `rc_router_flux_read` avant `rc_encode_default_wd_flags` qui
+force alors `LYD_PRINT_WD_ALL`. Les cibles conteneur/liste et les leaves sans
+défaut ne sont jamais matérialisés (basic-mode préservé). 6 tests unitaires
+`EncodeDefaults` (module `test-encode-defaults`, YANG 1.1 requis pour
+`default` sur leaf-list).
 
 ### operations-listing — Opérations identifiées dans /operations
 **Status:** done

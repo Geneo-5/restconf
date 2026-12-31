@@ -1746,6 +1746,10 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 			NULL);
 		return;
 	}
+	/* RFC 8040 §3.5.4: an absent leaf/leaf-list target with a YANG
+	 * default is materialized first, so default_wd_flags below sees
+	 * it and forces report-all (basic-mode ignored). */
+	( void )rc_encode_materialize_leaf_default(( void * )tree, yang_path);
 	( void )rc_router_flux_read_pose(r, req, resp, data, tree, yang_path,
 		fmt, is_head,
 		rc_encode_default_wd_flags(wd_flags,

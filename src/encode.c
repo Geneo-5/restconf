@@ -467,6 +467,125 @@ rc_encode_find_target(const void *tree, const char *xpath)
 	return rc_encode_find_target_descent(current, advance);
 }
 
+/* Schema child matching module / name (empty module = any), or NULL. */
+static const struct lysc_node *
+rc_encode_schema_find_child(const struct lysc_node *parent,
+	const char *module, const char *name)
+{
+	const struct lysc_node *child;
+
+	for (child = lysc_node_child(parent); child; child = child->next) {
+		if (strcmp(child->name, name) != 0) {
+			continue;
+		}
+		if (module[0] &&
+		        ((!child->module) ||
+		        (strcmp(child->module->name, module) != 0))) {
+			continue;
+		}
+		return child;
+	}
+	return NULL;
+}
+
+/* True if @p schema matches the module / name segment. */
+static int
+rc_encode_schema_matches_segment(const struct lysc_node *schema,
+	const char *module, const char *name)
+{
+	if (strcmp(schema->name, name) != 0) {
+		return 0;
+	}
+	if (module[0] && ((!schema->module) ||
+	        (strcmp(schema->module->name, module) != 0))) {
+		return 0;
+	}
+	return 1;
+}
+
+/* Resolve the schema node named by @p xpath, descending from @p tree's
+ * schema. Returns NULL when any segment does not resolve. */
+static const struct lysc_node *
+rc_encode_find_target_schema(const struct lyd_node *tree, const char *xpath)
+{
+	const struct lysc_node *schema = tree->schema;
+	const char *p;
+	char module[64];
+	char name[128];
+	const char *advance;
+	int last;
+	int step;
+
+	if (!tree->schema || !xpath) {
+		return NULL;
+	}
+	p = xpath;
+	while (*p == '/') {
+		p++;
+	}
+	step = rc_encode_read_segment(p, module, sizeof(module), name,
+		    sizeof(name), &advance, &last);
+	if ((step != 0) ||
+	        (!rc_encode_schema_matches_segment(schema, module, name))) {
+		return NULL;
+	}
+	while (!last) {
+		p = advance;
+		step = rc_encode_read_segment(p, module, sizeof(module), name,
+			    sizeof(name), &advance, &last);
+		if (step != 0) {
+			return NULL;
+		}
+		schema = rc_encode_schema_find_child(schema, module, name);
+		if (!schema) {
+			return NULL;
+		}
+	}
+	return schema;
+}
+
+/* True when @p schema is a leaf/leaf-list carrying a YANG default. */
+static int
+rc_encode_schema_has_default(const struct lysc_node *schema)
+{
+	if (schema->nodetype & LYS_LEAF) {
+		return (( const struct lysc_node_leaf * )schema)->dflt.str !=
+		       NULL;
+	}
+	if (schema->nodetype & LYS_LEAFLIST) {
+		return (( const struct lysc_node_leaflist * )schema)->dflts !=
+		       NULL;
+	}
+	return 0;
+}
+
+int
+rc_encode_materialize_leaf_default(void *tree, const char *xpath)
+{
+	const struct lysc_node *schema;
+
+	if (!tree || !xpath) {
+		return 0;
+	}
+	schema = rc_encode_find_target_schema(( const struct lyd_node * )tree,
+		    xpath);
+	if (!schema || !rc_encode_schema_has_default(schema)) {
+		return 0;
+	}
+	if (rc_encode_find_target(tree, xpath)) {
+		return 0; /* already instantiated */
+	}
+	/* Add the missing implicit nodes (default leaves/leaf-lists and
+	 * their non-presence ancestors) to the fetched subtree. The router
+	 * then prints with LYD_PRINT_WD_ALL, so a requested basic-mode
+	 * cannot hide the default; container targets never reach here. */
+	if (lyd_new_implicit_tree(( struct lyd_node * )tree, 0, NULL) !=
+	        LY_SUCCESS) {
+		return 0;
+	}
+	return 1;
+}
+
 /* Last segment of @p xpath, written to @p out (cap includes NUL). */
 static int
 rc_encode_last_segment(const char *xpath, char *out, size_t cap)

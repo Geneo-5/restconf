@@ -54,6 +54,15 @@ int rc_encode_wd_flag(const char *rfc_value, unsigned int *flag);
 unsigned int rc_encode_default_wd_flags(unsigned int wd_flags,
 	const void *target);
 
+/* RFC 8040 §3.5.4 — a leaf/leaf-list target absent from @p tree but
+ * carrying a YANG default must be returned (basic-mode ignored). When
+ * @p xpath targets such a leaf/leaf-list, materialize the implicit
+ * default nodes into @p tree (the router then forces LYD_PRINT_WD_ALL
+ * via rc_encode_default_wd_flags) and return 1. Returns 0 when the
+ * target is not a leaf/leaf-list, is already present, has no default
+ * to add, or @p tree / @p xpath is NULL or unresolvable. */
+int rc_encode_materialize_leaf_default(void *tree, const char *xpath);
+
 /* Parse a bounded body into an opaque libyang tree bound to the given opaque
  * ly_ctx (cast to const struct ly_ctx * here). Caller frees with
  * rc_encode_tree_free(). Returns 0 on success, -1 on failure. */
