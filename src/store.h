@@ -139,6 +139,39 @@ void rc_store_data_free(rc_store_data_t *data);
  * (cast to sr_session_ctx_t * there). NULL-safe. Never escapes further. */
 const void *rc_store_session_raw(rc_store_session_t *session);
 
+/* Callback invoked (from rc_store_process_change_events, main loop only)
+ * once per applied change batch on RUNNING. priv is the pointer passed to
+ * rc_store_subscribe_running_changes(). */
+typedef void (*rc_store_change_cb)(void *priv);
+
+/* Opaque handle of a RUNNING module-change subscription (no-thread). */
+typedef struct rc_store_sub rc_store_sub_t;
+
+/* Subscribe to RUNNING changes of every implemented module, passive and
+ * done-only (SR_SUBSCR_NO_THREAD | SR_SUBSCR_PASSIVE | SR_SUBSCR_DONE_ONLY):
+ * callbacks fire only after a batch is applied and never block the writer
+ * (no sysrepo worker thread). The callback is delivered only when the
+ * caller drains the subscription with rc_store_process_change_events() —
+ * never from a sysrepo thread. Returns 0 on success, a sysrepo error code
+ * otherwise (non-fatal for the router: it keeps serving, only the ETag
+ * freshness for external writes is lost). */
+int rc_store_subscribe_running_changes(rc_store_t *store,
+	rc_store_change_cb cb, void *priv, rc_store_sub_t **out);
+
+/* Drain pending RUNNING change events (sr_subscription_process_events,
+ * non-blocking). Returns 0 on success, a sysrepo error code otherwise. */
+int rc_store_process_change_events(rc_store_sub_t *sub);
+
+/* Unsubscribe and free the subscription (NULL-safe). */
+void rc_store_sub_free(rc_store_sub_t *sub);
+
+/* Whether the whole RUNNING datastore is locked (sr_get_lock, module_name
+ * NULL — true only when all modules are locked by the same session).
+ * Module-level locks surface as SR_ERR_LOCKED from sr_apply_changes and
+ * are mapped to 409 lock-denied by the router. Returns 1 locked, 0 free,
+ * -1 on error. */
+int rc_store_running_locked(rc_store_t *store);
+
 /* Acquire the process libyang context shared with sysrepo — cast to
  * const struct ly_ctx * in the encode layer. Release with
  * rc_store_release_context(). NULL on failure. */

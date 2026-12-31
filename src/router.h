@@ -18,7 +18,9 @@
 #ifndef RESTCONF_ROUTER_H
 #define RESTCONF_ROUTER_H
 
+#include "encode.h"
 #include "http.h"
+#include "store.h"
 
 typedef struct rc_router rc_router_t;
 
@@ -59,6 +61,14 @@ rc_router_t *rc_router_new(const char *root);
 /* RFC 8040 §9.1 — capability URIs this server implements (static,
  * ownership stays with the caller). Sets *count when non-NULL. */
 const char * const *rc_router_capability_uris(size_t *count);
+
+/* §3.4.1.2 — datastore entity-tag: "\"<ds>-<version>-<j|x>\"".
+ * version is the CLOCK_MONOTONIC nanosecond timestamp of the last
+ * configuration change of the datastore, seeded at service start (a
+ * previous run's tag can never match again); the suffix distinguishes
+ * representations. */
+void rc_router_ds_etag(rc_store_ds_t ds, uint64_t version,
+	rc_encode_format_t fmt, char *buf, size_t cap);
 
 /* Map a sysrepo error code (sr_error_t) to status + error-tag (RFC 8040
  * §7 table). Returns the status; *tag_out is a static string or NULL for

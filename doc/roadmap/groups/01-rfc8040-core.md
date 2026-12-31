@@ -539,7 +539,7 @@ vides sont opaques (`lyd_new_opaq`, valeur JSON `[null]`, §3.3.2).
 `{root}/operations/<module:rpc>` reste du point `operation-uri`.
 
 ### entity-tag-datastore — Entity-tag du datastore
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -549,37 +549,45 @@ que pour les données de configuration et **chaque représentation (XML/JSON)
 requiert un ETag différent**. Co-located NETCONF → running. §9.1 : capabilities
 SHOULD maintenir entity-tag.
 
-**Implémenté (2026-12-29)** : `rc_router_ds_etag` construit le tag
-`"<ds>-<seq>-<j|x>"` (JSON → `-j`, XML → `-x`). Lectures : `rc_router_pose_etag_ds`
-pose le tag de la représentation servie (`rc_router_pose_read`). Éditions :
-`rc_router_edit_preconditions` accepte soit tag (le client peut avoir lu
-l’une ou l’autre représentation). Le compteur ne change que sur les écritures
-running (édition réussie — `rc_router_edit_pose_success`) ; les lectures
-non-configuration ne le touchent pas.
+**Fait (2026-12-31)** :
 
-**Portée (corrigée le 2026-12-31)** : RFC 8040 §3.4.1 — tout changement de
-configuration met à jour l’horodatage et l’entity-tag du datastore. La mention
-« out of scope » vise les mécanismes par lesquels d’autres protocoles les mettent
-à jour ; elle ne dispense pas de le faire. NACM : l’ETag datastore n’est pas
-filtré par utilisateur (§12).
+- **Version = horloge monotone** (propriétaire) : `rc_router_ds_etag` construit
+  le tag `"<ds>-<version>-<j|x>"` où `version` est un timestamp
+  `CLOCK_MONOTONIC` en ns du dernier changement de configuration, initialisé au
+  démarrage du service (`rc_router_init_datastores`). Plus d’horodatage de
+  démarrage séparé : un ancien tag ne redevient pas valide après restart (le
+  domaine de version est la durée de vie du processus). `rc_router_etag_bump`
+  garantit une monotonie stricte (au moins +1 ns, même à deux changements dans
+  le même tick) et rafraîchit `last_modified` (wall clock).
+- **Écritures externes** : couche store — `rc_store_subscribe_running_changes`
+  (une souscription par module *implemented* de `ly_ctx_get_module_iter`,
+  `SR_SUBSCR_NO_THREAD | SR_SUBSCR_PASSIVE | SR_SUBSCR_DONE_ONLY` : passive =
+  aucune entrée en operational, done-only = aucun veto, no-thread = aucun
+  worker sysrepo, pas d’interblocage avec notre `sr_apply_changes` — le
+  callback ne fire qu’à l’application). Dérivé dans `rc_router_handle` (boucle
+  principale, avant chaque requête) via `rc_store_process_change_events` ;
+  le callback `rc_router_etag_bump_cb` bump la version de running. Échec de
+  souscription non fatal (log, les propres éditions bumpent toujours).
+  `rc_store_sub_free` dans `rc_router_free`.
+- **Verrou externe** : `rc_store_running_locked` (`sr_get_lock`, `module_name`
+  NULL — vrai seulement si tous les modules sont verrouillés par la même
+  session) → `rc_router_edit_refuse_locked` : 409 `lock-denied` avant
+  préconditions. Les verrous par module remontent en `SR_ERR_LOCKED` de
+  `sr_apply_changes`, déjà mappés 409 `lock-denied` par
+  `rc_router_edit_status` (errors-atomicity).
+- **`/data` vs running** : vérifié — `rc_router_flux_ds` mappe `/data` (et
+  `/ds/...:operational`) sur **operational**, ce qui est correct (RFC 8527 :
+  `/data` = vue opérationnelle ; `If-Match` running ne s’applique qu’aux
+  éditions, qui visent running). Les deux datastores portent leur propre
+  version. Aucun changement.
 
-**Reste à faire :**
-
-- s’abonner aux changements de running (`sr_module_change_subscribe`,
-  `SR_SUBSCR_NO_THREAD`, sans interblocage avec notre `sr_apply_changes`) ;
-- renvoyer une erreur si le datastore est verrouillé par une source externe
-  (§3.4.1) ;
-- servir sur `/data` le tag de running : la sonde montre `operational-…` alors
-  que `If-Match` attend `running-…` (vérifier l’URL sondée) ;
-- si le compteur est en mémoire, ajouter un identifiant de démarrage pour qu’un
-  ancien tag ne redevienne pas valide.
-
-**Sondes live (serveur h2c réel, keyring jetable)** : GET JSON →
-`etag: "operational-1-j"` ; GET XML → `etag: "operational-1-x"` ; GET If-None-Match
-`"operational-1-j"` → 304 ; If-None-Match `"operational-1-x"` (JSON servi) → 200
-(tag de l’autre représentation — pas de match) ; POST If-Match `"running-1-x"`
-(corps JSON) → préconditions passent (400 corps vide, pas 412) ; If-Match
-`"running-99-j"` → 412.
+**Tests** : `test/test_etag.c` (6) — format JSON/XML distinct, changement de
+version, autres datastores, troncature sûre, intégration (connect réel,
+`running_locked == 0`, souscription de tous les modules, drain sans événement
+spontané). Gates : build, ctest, complexity (0 warning), format-check,
+gcc16-analyze verts. Les sondes live ETag JSON/XML/304/412 datées du
+2026-12-29 restent valables (seul le format du tag change :
+`"<ds>-<ns>-<j|x>"` au lieu de `"<ds>-<seq>-<j|x>"`).
 
 **Q&A**
 

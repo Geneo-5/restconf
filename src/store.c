@@ -968,3 +968,150 @@ rc_store_uri_to_xpath(rc_store_t *store, const char *uri_path, char *out,
 	rc_store_release_context(store);
 	return ret;
 }
+
+/* ------------------------------------------------------------------ */
+/* RUNNING module-change subscription (no thread)                      */
+/* ------------------------------------------------------------------ */
+
+struct rc_store_sub {
+	sr_session_ctx_t *session; /* retained RUNNING session */
+	sr_subscription_ctx_t *subscription;
+	rc_store_change_cb cb;
+	void *priv;
+};
+
+static int
+rc_store_change_done_cb(sr_session_ctx_t *session, uint32_t sub_id,
+	const char *module_name, const char *xpath, sr_event_t event,
+	uint32_t operation_id, void *private_data)
+{
+	rc_store_sub_t *sub = private_data;
+
+	( void )session;
+	( void )sub_id;
+	( void )module_name;
+	( void )xpath;
+	( void )operation_id;
+	if ((event == SR_EV_DONE) && sub && sub->cb) {
+		sub->cb(sub->priv);
+	}
+	return SR_ERR_OK;
+}
+
+static int
+rc_store_subscribe_one_module(rc_store_sub_t *sub, const char *module_name)
+{
+	return sr_module_change_subscribe(sub->session, module_name, NULL,
+		    rc_store_change_done_cb, sub, 0,
+		    SR_SUBSCR_NO_THREAD | SR_SUBSCR_PASSIVE |
+		    SR_SUBSCR_DONE_ONLY,
+		    &sub->subscription);
+}
+
+static rc_store_sub_t *
+rc_store_sub_alloc(sr_session_ctx_t *raw, rc_store_change_cb cb, void *priv)
+{
+	rc_store_sub_t *sub = calloc(1, sizeof(*sub));
+
+	if (!sub) {
+		return NULL;
+	}
+	sub->session = raw;
+	sub->cb = cb;
+	sub->priv = priv;
+	return sub;
+}
+
+static int
+rc_store_subscribe_all_modules(rc_store_t *store, rc_store_sub_t *sub)
+{
+	const struct ly_ctx *ctx;
+	struct lys_module *mod;
+	uint32_t idx = 0;
+	int subscribed = 0;
+
+	ctx = rc_store_acquire_context(store);
+	if (!ctx) {
+		return 0;
+	}
+	while ((mod = ly_ctx_get_module_iter(ctx, &idx)) != NULL) {
+		if (mod->implemented &&
+		        (rc_store_subscribe_one_module(sub, mod->name) ==
+		        SR_ERR_OK)) {
+			subscribed++;
+		}
+	}
+	rc_store_release_context(store);
+	return subscribed;
+}
+
+int
+rc_store_subscribe_running_changes(rc_store_t *store, rc_store_change_cb cb,
+	void *priv, rc_store_sub_t **out)
+{
+	rc_store_sub_t *sub;
+	sr_session_ctx_t *raw = NULL;
+	int ret;
+
+	if (!store || !cb || !out) {
+		return -1;
+	}
+	ret = sr_session_start(store->conn, SR_DS_RUNNING, &raw);
+	if (ret != SR_ERR_OK) {
+		return ret;
+	}
+	sub = rc_store_sub_alloc(raw, cb, priv);
+	if (!sub) {
+		sr_session_stop(raw);
+		return -1;
+	}
+	if (rc_store_subscribe_all_modules(store, sub) == 0) {
+		sr_session_stop(raw);
+		free(sub);
+		return SR_ERR_INTERNAL;
+	}
+	*out = sub;
+	return 0;
+}
+
+int
+rc_store_process_change_events(rc_store_sub_t *sub)
+{
+	struct timespec wake_up_in;
+
+	if (!sub || !sub->subscription) {
+		return -1;
+	}
+	return sr_subscription_process_events(sub->subscription, NULL,
+		    &wake_up_in);
+}
+
+void
+rc_store_sub_free(rc_store_sub_t *sub)
+{
+	if (!sub) {
+		return;
+	}
+	if (sub->subscription) {
+		sr_unsubscribe(sub->subscription);
+	}
+	if (sub->session) {
+		sr_session_stop(sub->session);
+	}
+	free(sub);
+}
+
+int
+rc_store_running_locked(rc_store_t *store)
+{
+	int is_locked = 0;
+
+	if (!store) {
+		return -1;
+	}
+	if (sr_get_lock(store->conn, SR_DS_RUNNING, NULL, &is_locked, NULL,
+		    NULL) != SR_ERR_OK) {
+		return -1;
+	}
+	return is_locked ? 1 : 0;
+}

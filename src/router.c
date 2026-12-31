@@ -52,8 +52,12 @@ struct rc_router {
 	rc_store_t *store;
 	rc_store_session_t *nacm_session; /* global RUNNING — NACM init only */
 	rc_nacm_sub_t *nacm_sub;        /* opaque, never dereferenced */
-	uint64_t etag_seq[5];           /* entity-tag compteur par datastore
-	                                   (§3.4) */
+	uint64_t etag_ver[5];          /* entity-tag version par datastore :
+	                                   horloge monotone (ns) du dernier
+	                                   changement de configuration,
+	                                       initialisee
+	                                   au demarrage du service (§3.4.1.1) */
+	rc_store_sub_t *change_sub;    /* RUNNING module-change, no thread */
 	time_t last_modified[5];       /* timestamp par datastore (§3.4.1.1) */
 };
 
@@ -113,19 +117,70 @@ rc_router_push_capabilities(rc_router_t *r)
 	}
 }
 
-/* §3.4/§3.4.1.1 — seed the per-datastore entity-tag counters and
- * Last-Modified timestamps (running/operational start at 1; the rest at 0
- * and the current time). */
+/* Monotone clock in nanoseconds — entity-tag version source. Strictly
+ * increasing even when two changes land in the same tick (clamped above
+ * the previous value by the caller). */
+static uint64_t
+rc_router_monotonic_ns(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+		return ( uint64_t )time(NULL) * 1000000000ull;
+	}
+	return ( uint64_t )ts.tv_sec * 1000000000ull + ( uint64_t )ts.tv_nsec;
+}
+
+/* §3.4/§3.4.1.1 — seed the per-datastore entity-tag versions and
+ * Last-Modified timestamps: every datastore starts at the service start
+ * time (wall clock for Last-Modified, monotone clock for the tag version),
+ * so a tag issued before a restart can never match again — the version
+ * domain is the process lifetime itself. */
 static void
 rc_router_init_datastores(rc_router_t *r)
 {
 	time_t now = time(NULL);
+	uint64_t ver = rc_router_monotonic_ns();
 	int i;
 
-	r->etag_seq[RC_DS_RUNNING] = 1;
-	r->etag_seq[RC_DS_OPERATIONAL] = 1;
 	for (i = 0; i < 5; i++) {
+		r->etag_ver[i] = ver;
 		r->last_modified[i] = now;
+	}
+}
+
+/* Move a datastore's entity-tag version forward: strictly monotone, at
+ * least 1 ns past the previous version. */
+static void
+rc_router_etag_bump(rc_router_t *r, rc_store_ds_t ds)
+{
+	uint64_t ver = rc_router_monotonic_ns();
+
+	r->etag_ver[ds] = (ver <= r->etag_ver[ds]) ? r->etag_ver[ds] + 1 : ver;
+	r->last_modified[ds] = time(NULL);
+}
+
+/* RUNNING change callback (drained via rc_store_process_change_events in
+ * rc_router_handle, main loop only) : any applied batch — from another
+ * client, not our own edits, which already bump in edit_pose_success —
+ * produces a new entity-tag and Last-Modified (§3.4.1). */
+static void
+rc_router_etag_bump_cb(void *priv)
+{
+	rc_router_etag_bump(priv, RC_DS_RUNNING);
+}
+
+/* External RUNNING writes must move the ETag too (§3.4.1). Non-fatal if
+ * sysrepo refuses the subscription: own edits still bump. */
+static void
+rc_router_subscribe_changes(rc_router_t *r)
+{
+	if (rc_store_subscribe_running_changes(r->store,
+		    rc_router_etag_bump_cb, r, &r->change_sub) != 0) {
+		fprintf(stderr,
+			"restconf: running-change subscription failed — ETag "
+			"will track only own edits\n");
+		r->change_sub = NULL;
 	}
 }
 
@@ -170,6 +225,7 @@ rc_router_new(const char *root)
 		return NULL;
 	}
 	rc_router_init_datastores(r);
+	rc_router_subscribe_changes(r);
 	rc_router_push_capabilities(r);
 	return r;
 }
@@ -180,6 +236,7 @@ rc_router_free(rc_router_t *r)
 	if (!r) {
 		return;
 	}
+	rc_store_sub_free(r->change_sub);
 	rc_nacm_destroy();
 	rc_store_session_stop(r->nacm_session);
 	rc_store_disconnect(r->store);
@@ -925,23 +982,27 @@ rc_router_ds_name(rc_store_ds_t ds)
 	return "datastore";
 }
 
-/* §3.4.1.2 — tag du datastore pour une représentation. */
-static void
-rc_router_ds_etag(rc_store_ds_t ds, uint64_t seq, rc_encode_format_t fmt,
+/* §3.4.1.2 — tag du datastore pour une représentation : version = horloge
+ * monotone (ns) du dernier changement de configuration du datastore,
+ * initialisée au démarrage du service — un ancien tag ne redevient pas
+ * valide après restart. Chaque représentation porte un suffixe distinct.
+ * Exporté pour les tests. */
+void
+rc_router_ds_etag(rc_store_ds_t ds, uint64_t version, rc_encode_format_t fmt,
 	char *buf, size_t cap)
 {
-	snprintf(buf, cap, "\"%s-%llu-%s\"",
-		rc_router_ds_name(ds), ( unsigned long long )seq,
+	snprintf(buf, cap, "\"%s-%llu-%s\"", rc_router_ds_name(ds),
+		( unsigned long long )version,
 		(fmt == RC_ENCODE_XML) ? "x" : "j");
 }
 
 static void
 rc_router_pose_etag_ds(rc_http_response_t *resp, rc_store_ds_t ds,
-	uint64_t seq, rc_encode_format_t fmt)
+	uint64_t version, rc_encode_format_t fmt)
 {
 	char etag[64];
 
-	rc_router_ds_etag(ds, seq, fmt, etag, sizeof(etag));
+	rc_router_ds_etag(ds, version, fmt, etag, sizeof(etag));
 	( void )rc_router_add_header(resp, "etag", etag);
 }
 
@@ -1620,12 +1681,12 @@ rc_router_read_fail(rc_router_t *r, const rc_http_request_t *req,
 static void
 rc_router_pose_read(rc_http_response_t *resp, char *out,
 	size_t out_len, int is_head, rc_encode_format_t fmt,
-	rc_store_ds_t ds, uint64_t etag_seq, time_t modified)
+	rc_store_ds_t ds, uint64_t etag_ver, time_t modified)
 {
 	resp->status = 200;
 	( void )rc_router_add_header(resp, "content-type",
 		rc_encode_media_type(fmt));
-	rc_router_pose_etag_ds(resp, ds, etag_seq, fmt);
+	rc_router_pose_etag_ds(resp, ds, etag_ver, fmt);
 	rc_router_pose_last_modified(resp, modified);
 	if (is_head) {
 		char cl[24];
@@ -1674,7 +1735,7 @@ static int
 rc_router_flux_read_pose(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, rc_store_data_t *data, const void *tree,
 	const char *yang_path, rc_encode_format_t fmt, int is_head,
-	unsigned int wd_flags, rc_store_ds_t ds, uint64_t etag_seq,
+	unsigned int wd_flags, rc_store_ds_t ds, uint64_t etag_ver,
 	const char *fields)
 {
 	const void *print_tree;
@@ -1709,7 +1770,7 @@ rc_router_flux_read_pose(rc_router_t *r, const rc_http_request_t *req,
 		rc_encode_tree_free(pruned);
 	}
 	out_len = strlen(out);
-	rc_router_pose_read(resp, out, out_len, is_head, fmt, ds, etag_seq,
+	rc_router_pose_read(resp, out, out_len, is_head, fmt, ds, etag_ver,
 		r->last_modified[ds]);
 	rc_store_data_free(data);
 	rc_store_release_context(r->store);
@@ -1723,7 +1784,7 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 	rc_store_session_t *session,
 	const char *yang_path, rc_encode_format_t fmt, int is_head, int depth,
 	unsigned int wd_flags,
-	uint32_t oper_flags, rc_store_ds_t ds, uint64_t etag_seq,
+	uint32_t oper_flags, rc_store_ds_t ds, uint64_t etag_ver,
 	const char *fields, rc_http_response_t *resp)
 {
 	rc_store_data_t *data = NULL;
@@ -1754,7 +1815,7 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 		fmt, is_head,
 		rc_encode_default_wd_flags(wd_flags,
 		rc_encode_find_target(tree, yang_path)),
-		ds, etag_seq, fields);
+		ds, etag_ver, fields);
 
 }
 
@@ -1896,7 +1957,7 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 	}
 	rc_router_flux_read(r, req, session, xpath, fmt, is_head,
 		ropts.depth, wd_flags,
-		rc_router_read_oper_flags(&ropts), ds, r->etag_seq[ds],
+		rc_router_read_oper_flags(&ropts), ds, r->etag_ver[ds],
 		ropts.fields,
 		resp);
 	rc_router_flux_end(&id, session);
@@ -2013,8 +2074,7 @@ static void
 rc_router_edit_pose_success(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, const char *location, int put_create)
 {
-	r->etag_seq[RC_DS_RUNNING]++;
-	r->last_modified[RC_DS_RUNNING] = time(NULL);
+	rc_router_etag_bump(r, RC_DS_RUNNING);
 	if (strcmp(req->method, "POST") == 0) {
 		resp->status = 201;
 		/* §4.4.1 — Location MUST identifiant la ressource créée (§5.1,
@@ -2262,9 +2322,9 @@ rc_router_edit_preconditions(rc_router_t *r, const rc_http_request_t *req,
 
 	/* §3.4.1.2 — chaque représentation porte un tag distinct ; le client
 	   peut avoir lu l'une ou l'autre, donc les deux sont acceptés. */
-	rc_router_ds_etag(RC_DS_RUNNING, r->etag_seq[RC_DS_RUNNING],
+	rc_router_ds_etag(RC_DS_RUNNING, r->etag_ver[RC_DS_RUNNING],
 		RC_ENCODE_JSON, etag_j, sizeof(etag_j));
-	rc_router_ds_etag(RC_DS_RUNNING, r->etag_seq[RC_DS_RUNNING],
+	rc_router_ds_etag(RC_DS_RUNNING, r->etag_ver[RC_DS_RUNNING],
 		RC_ENCODE_XML, etag_x, sizeof(etag_x));
 	pre = rc_router_preconditions(req, req->method, etag_j,
 		    r->last_modified[RC_DS_RUNNING], 0);
@@ -2651,6 +2711,57 @@ rc_router_edit_stage_and_reroot(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
+/* §3.4.1 — running locked by another client: refuse the edit (409
+ * lock-denied). Module-level locks surface as SR_ERR_LOCKED from
+ * sr_apply_changes (mapped 409 lock-denied by rc_router_edit_status).
+ * Returns 0 to continue, -1 after answering and ending the flux. */
+static int
+rc_router_edit_refuse_locked(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_identity_t *id,
+	rc_store_session_t *session)
+{
+	if (rc_store_running_locked(r->store) != 1) {
+		return 0;
+	}
+	rc_router_error(r, req, resp, 409, "lock-denied", 0);
+	rc_router_flux_end(id, session);
+	return -1;
+}
+
+/* Prepare the edit tree (non-DELETE) and stage + reroot it. On failure the
+ * error response is already posed and the tree freed; returns 1 only when
+ * the edit is ready for rc_router_edit_apply(). */
+static int
+rc_router_edit_prepare_and_stage(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_session_t *session,
+	const char *yang_path, const char *raw_path, const char *insert,
+	const char *point, int is_delete, rc_encode_format_t *fmt, void **tree,
+	const char **defop, char *segment, size_t segment_cap, char *location,
+	size_t location_cap, const char **location_out, int *put_create)
+{
+	if (!is_delete &&
+	        (rc_router_edit_prepare_tree(r, req, resp, fmt, tree,
+			    defop) != 0)) {
+		return 0;
+	}
+	if (is_delete) {
+		*defop = NULL; /* pas d'arbre — sr_delete_item */
+		return 1;
+	}
+	if (rc_router_edit_preflight(r, req, resp, session, yang_path,
+		    raw_path, *tree, segment, segment_cap, location,
+		    location_cap, location_out, put_create) != 0) {
+		return 0;
+	}
+	if (rc_router_edit_stage_and_reroot(r, req, resp, session, yang_path,
+		    tree, insert, point, *put_create) != 0) {
+		rc_encode_tree_free(*tree);
+		*tree = NULL;
+		return 0;
+	}
+	return 1;
+}
+
 static void
 rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp,
@@ -2673,6 +2784,9 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 	if (rc_router_flux_begin(r, req, ds, &id, &session, resp) != 0) {
 		return;
 	}
+	if (rc_router_edit_refuse_locked(r, req, resp, &id, session) != 0) {
+		return;
+	}
 	/* §13.2.2 — préconditions AVANT toute application (§13.1.1/§13.1.4 :
 	   MUST NOT perform si false). ETag = tag courant du datastore (avant
 	   changement). */
@@ -2680,31 +2794,12 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_flux_end(&id, session);
 		return;
 	}
-	if (is_delete) {
-		defop = NULL; /* pas d'arbre — sr_delete_item */
-	} else {
-		if (rc_router_edit_prepare_tree(r, req, resp, &fmt, &tree,
-			    &defop) != 0) {
-			rc_router_flux_end(&id, session);
-			return;
-		}
-	}
-	if (!is_delete) {
-		if (rc_router_edit_preflight(r, req, resp, session,
-			    yang_path, raw_path, tree, segment,
-			    sizeof(segment), location,
-			    sizeof(location), &location_out,
-			    &put_create) != 0) {
-			rc_router_flux_end(&id, session);
-			return;
-		}
-		if (rc_router_edit_stage_and_reroot(r, req, resp, session,
-			    yang_path, &tree, insert, point,
-			    put_create) != 0) {
-			rc_encode_tree_free(tree);
-			rc_router_flux_end(&id, session);
-			return;
-		}
+	if (!rc_router_edit_prepare_and_stage(r, req, resp, session,
+		    yang_path, raw_path, insert, point, is_delete, &fmt, &tree,
+		    &defop, segment, sizeof(segment), location,
+		    sizeof(location), &location_out, &put_create)) {
+		rc_router_flux_end(&id, session);
+		return;
 	}
 	ret = rc_router_edit_apply(r, req, resp, session, yang_path, tree,
 		    defop, is_delete);
@@ -3327,6 +3422,13 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req,
 	}
 
 	memset(resp, 0, sizeof(*resp));
+	/* Drain external RUNNING changes before serving: ETags and
+	 * Last-Modified must be current for preconditions (§3.4.1). The
+	 * subscription is no-thread — this is the only place it is fed, in
+	 * the main loop, never inside sr_apply_changes. */
+	if (r->change_sub) {
+		( void )rc_store_process_change_events(r->change_sub);
+	}
 	rc_router_split_path(req->path, path, sizeof(path), NULL, 0);
 	rc_router_route(r, req, resp, path);
 	rc_router_finish(r, req, resp);
