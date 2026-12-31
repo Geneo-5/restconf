@@ -45,6 +45,15 @@ int rc_encode_print(const void *tree, rc_encode_format_t fmt,
  * explicit|trim|report-all|report-all-tagged. */
 int rc_encode_wd_flag(const char *rfc_value, unsigned int *flag);
 
+/* RFC 8040 §3.5.4 — leaf/leaf-list with a default MUST be returned even
+ * when not instantiated, ignoring basic-mode. When the target of a
+ * /data GET is a leaf or leaf-list, force LYD_PRINT_WD_ALL so the
+ * implicit default node is printed regardless of the requested
+ * with-defaults mode; other targets keep @p wd_flags. Returns the
+ * effective print flags. */
+unsigned int rc_encode_default_wd_flags(unsigned int wd_flags,
+	const void *target);
+
 /* Parse a bounded body into an opaque libyang tree bound to the given opaque
  * ly_ctx (cast to const struct ly_ctx * here). Caller frees with
  * rc_encode_tree_free(). Returns 0 on success, -1 on failure. */

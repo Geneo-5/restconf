@@ -1705,7 +1705,10 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 		return;
 	}
 	( void )rc_router_flux_read_pose(r, req, resp, data, tree, yang_path,
-		fmt, is_head, wd_flags, ds, etag_seq, fields);
+		fmt, is_head,
+		rc_encode_default_wd_flags(wd_flags,
+		rc_encode_find_target(tree, yang_path)),
+		ds, etag_seq, fields);
 
 }
 

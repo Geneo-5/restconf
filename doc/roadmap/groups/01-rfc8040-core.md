@@ -442,7 +442,7 @@ XML quand le compte est 2, avant élagage `fields`. JSON inchangé
 `test/test_encode_tree.c`.
 
 ### leaf-default-get — Défaut leaf/leaf-list sur GET
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -460,6 +460,17 @@ comportement sysrepo et le mapping avec `with-defaults-operational`.
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | leaf-default-get (RFC 8040 §3.5.4) : sysrepo renvoie-t-il les défauts YANG sur GET — faut-il les injecter côté serveur ou s'appuyer sur sysrepo ? Et comment traiter basic-mode sous /ds (RFC 8527 §3.2) ? | (Agent 2026-12-27) Sur `/data` : GET d'un leaf/leaf-list non instancié avec défaut → renvoyer la valeur en usage, en ignorant basic-mode (RFC 8040 §3.5.4). S'appuyer sur les nœuds par défaut de sysrepo/libyang, pas d'injection maison (à sonder). Sous `/ds/...:operational`, suivre RFC 8527 §3.2.1 (valeurs « in use »). |
+
+**Implémenté.** Constat (sources `build-ext/src`, pas `/tmp`) :
+`sr_get_data` ne matérialise pas les défauts (pas de `LYD_PRINT_WD_*` ;
+`sr_lyd_new_implicit_tree(..., LYD_IMPLICIT_NO_DEFAULTS)` pour
+l’opérationnel) ; libyang n’ajoute les nœuds implicites qu’à la
+validation — absents de l’arbre lu. `rc_encode_default_wd_flags`
+force `LYD_PRINT_WD_ALL` quand la cible de `rc_router_flux_read` est
+un leaf/leaf-list (`rc_encode_find_target`), quel que soit le mode
+demandé (basic-mode `explicit` = `LYD_PRINT_WD_EXPLICIT` = 0x00) ;
+conteneurs/listes et cibles absentes gardent le mode demandé.
+Portée `/data`/`/ds/...:operational` (RFC 8527 §3.2.1) inchangée.
 
 ### operations-listing — Opérations identifiées dans /operations
 **Status:** todo

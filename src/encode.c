@@ -196,6 +196,18 @@ rc_encode_print(const void *tree, rc_encode_format_t fmt, unsigned int wd_flags,
 	return 0;
 }
 
+unsigned int
+rc_encode_default_wd_flags(unsigned int wd_flags, const void *target)
+{
+	const struct lyd_node *n = ( const struct lyd_node * )target;
+
+	if (n && n->schema &&
+	        ((n->schema->nodetype & (LYS_LEAF | LYS_LEAFLIST)) != 0)) {
+		return LYD_PRINT_WD_ALL;
+	}
+	return wd_flags;
+}
+
 int
 rc_encode_wd_flag(const char *rfc_value, unsigned int *flag)
 {

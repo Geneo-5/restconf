@@ -548,3 +548,41 @@ Test(EncodeTree, multi_instance_count_nested_list)
 	lyd_free_tree(album);
 	et_teardown(ctx, dir, yang);
 }
+
+/* ------------------------------------------------------------------ */
+/* default_wd_flags (RFC 8040 §3.5.4)                                  */
+/* ------------------------------------------------------------------ */
+
+Test(EncodeTree, default_wd_flags_leaf_and_leaf_list)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	struct lyd_node *album = NULL, *tags = NULL;
+	const char *genre, *admin;
+
+	cr_assert_not_null(ctx, "setup");
+	album = et_build_album(ctx);
+	cr_assert_not_null(album, "album");
+	genre = rc_encode_find_target(album, "/test-encode-tree:album/genre");
+	cr_assert_not_null(genre, "genre leaf");
+	cr_assert_eq(rc_encode_default_wd_flags(LYD_PRINT_WD_EXPLICIT,
+		    genre), LYD_PRINT_WD_ALL,
+		"leaf target forces report-all");
+	cr_assert_eq(rc_encode_default_wd_flags(LYD_PRINT_WD_TRIM, genre),
+		LYD_PRINT_WD_ALL, "trim overridden for leaf");
+	admin = rc_encode_find_target(album, "/test-encode-tree:album/admin");
+	cr_assert_not_null(admin, "admin container");
+	cr_assert_eq(rc_encode_default_wd_flags(LYD_PRINT_WD_EXPLICIT,
+		    admin), LYD_PRINT_WD_EXPLICIT,
+		"container keeps requested mode");
+	tags = et_build_tags(ctx, "rock");
+	cr_assert_not_null(tags, "tags");
+	cr_assert_eq(rc_encode_default_wd_flags(0, tags), LYD_PRINT_WD_ALL,
+		"leaf-list target forces report-all");
+	cr_assert_eq(rc_encode_default_wd_flags(LYD_PRINT_WD_EXPLICIT,
+		    NULL), LYD_PRINT_WD_EXPLICIT,
+		"absent target keeps requested mode");
+	lyd_free_tree(album);
+	lyd_free_siblings(tags);
+	et_teardown(ctx, dir, yang);
+}
