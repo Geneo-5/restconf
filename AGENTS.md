@@ -141,3 +141,7 @@ réponse consignée dans Q&A.
 ## Tests
 
 Stratégie (décision propriétaire, 2026-12-16) : **multiplier les stratégies** — unitaires (cmocka), intégration (serveur h2c réel contre le repo sysrepo de dev), e2e scripté en gate, fuzzing sur la sérialisation/désérialisation (libFuzzer via clang), sanitizers (`-DRESTCONF_SANITIZE=ON`) en gate. Voir le groupe tests dans `doc/roadmap/`. Ne pas prétendre à une couverture qui n'existe pas.
+
+## Fin de point de roadmap
+
+Une fois un point terminé, marqué `done` et commit/push avec tous les gates verts, **compacter le contexte** (`compact_context`) avant de passer au point suivant : le préfill et le décodage ralentissent avec un gros contexte. La compaction doit conserver : l'état git (branche, HEAD), les gates verts, la liste des points `done`/`blocked`/`in_progress`, et le prochain point à traiter.
