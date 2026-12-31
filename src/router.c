@@ -487,6 +487,9 @@ rc_router_free(rc_router_t *r)
 	}
 	rc_store_sub_free(r->change_sub);
 	rc_store_notif_sub_free(r->notif_sub);
+	/* Unsubscribe BEFORE destroy: sysrepo requires the NACM
+	 * subscription handle to be gone before sr_nacm_destroy(). */
+	rc_nacm_unsubscribe(r->nacm_sub);
 	rc_nacm_destroy();
 	rc_store_session_stop(r->nacm_session);
 	rc_store_disconnect(r->store);
@@ -3850,6 +3853,12 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req,
 	 * the main loop, never inside sr_apply_changes. */
 	if (r->change_sub) {
 		( void )rc_store_process_change_events(r->change_sub);
+	}
+	/* Drain NACM config changes before serving: checks below must
+	 * see fresh rules. No-thread subscription — fed here only, in
+	 * the main loop, like the change subscription above. */
+	if (r->nacm_sub) {
+		( void )rc_nacm_process_events(r->nacm_sub);
 	}
 	rc_router_split_path(req->path, path, sizeof(path), NULL, 0);
 	rc_router_route(r, req, resp, path);

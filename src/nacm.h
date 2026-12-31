@@ -49,10 +49,37 @@ rc_nacm_op_t rc_nacm_map_op(const char *method, rc_nacm_target_t target);
 
 /* Initialize NACM for the process (once, after store connects). session is
  * the global RUNNING session (netopeer pattern) — switched to RUNNING by
- * sysrepo internally. */
+ * sysrepo internally.
+ *
+ * Threading: sysrepo accepts ONLY SR_SUBSCR_NO_THREAD here (any other
+ * flag is rejected) and forwards it to both internal subscriptions
+ * (ietf-netconf-acm module-change + sysrepo-monitoring oper get), so no
+ * sysrepo worker thread is ever created. The config-change callback is
+ * therefore queued in the subscription's event pipe and runs only when
+ * the caller drains it with rc_nacm_process_events() in the main loop —
+ * undrained, NACM rule changes stay invisible until restart. The oper
+ * callback only reads in-memory counters, so it is safe to run inline
+ * when sr_get_data() asks for it. sr_nacm_glob_stats_subscribe() is
+ * deliberately NOT used: its oper callback performs a nested blocking
+ * sr_get_data(), which would stall the single-thread loop.
+ *
+ * Caveat of DONE_ONLY: an sr_apply_changes() issued by THIS process
+ * against ietf-netconf-acm waits for the callback ack that only
+ * rc_nacm_process_events() can produce, so it times out. NACM config
+ * writes must come from another process while the main loop drains
+ * (router does so at the top of every request). */
 int rc_nacm_init(rc_store_session_t *session, rc_nacm_sub_t **sub_out);
 
-/* Destroy NACM (after all subscriptions are gone). */
+/* Drain pending NACM subscription events (sr_subscription_process_events,
+ * non-blocking, main loop only). Returns 0 on success, -1 for NULL. */
+int rc_nacm_process_events(rc_nacm_sub_t *sub);
+
+/* Unsubscribe the NACM subscription (NULL-safe). MUST be called before
+ * rc_nacm_destroy() — sysrepo frees the NACM state on destroy and the
+ * subscription handle must already be gone. */
+void rc_nacm_unsubscribe(rc_nacm_sub_t *sub);
+
+/* Destroy NACM (after rc_nacm_unsubscribe). */
 void rc_nacm_destroy(void);
 
 /* Set the NACM user for a session (the verified JWT "sub"). NULL clears it. */

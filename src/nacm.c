@@ -62,6 +62,26 @@ rc_nacm_init(rc_store_session_t *session, rc_nacm_sub_t **sub_out)
 		    SR_SUBSCR_NO_THREAD, ( sr_subscription_ctx_t ** )sub_out);
 }
 
+int
+rc_nacm_process_events(rc_nacm_sub_t *sub)
+{
+	struct timespec wake_up_in;
+
+	if (!sub) {
+		return -1;
+	}
+	return sr_subscription_process_events(( sr_subscription_ctx_t * )sub,
+		    NULL, &wake_up_in);
+}
+
+void
+rc_nacm_unsubscribe(rc_nacm_sub_t *sub)
+{
+	if (sub) {
+		sr_unsubscribe(( sr_subscription_ctx_t * )sub);
+	}
+}
+
 void
 rc_nacm_destroy(void)
 {

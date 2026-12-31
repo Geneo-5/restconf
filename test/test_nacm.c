@@ -1,11 +1,20 @@
 /*
  * Unit tests — nacm layer pure mapping (RFC 8341 §3.2.3 RESTCONF→NETCONF).
- * No session, no sysrepo — rc_nacm_map_op is a pure function.
+ * Plus one integration test (real sysrepo dev repo): sr_nacm_init in
+ * SR_SUBSCR_NO_THREAD mode, config-change drain and the
+ * unsubscribe-before-destroy contract.
  */
 
 #include <criterion/criterion.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <sysrepo.h>
+#include <unistd.h>
 
 #include "nacm.h"
+#include "store.h"
 
 Test(Nacm, options_is_none)
 {
@@ -81,4 +90,117 @@ Test(Nacm, unknown_and_null_are_none)
 		RC_NACM_OP_NONE, "unknown method");
 	cr_assert_eq(rc_nacm_map_op(NULL, RC_NACM_TARGET_DATA), RC_NACM_OP_NONE,
 		"NULL method");
+}
+
+/* Integration (real sysrepo dev repo): NACM initialised with
+ * SR_SUBSCR_NO_THREAD must create its subscription without a worker
+ * thread, deliver config changes only via rc_nacm_process_events(),
+ * and accept unsubscribe before destroy. */
+Test(Nacm, init_no_thread_drain_unsubscribe)
+{
+	rc_store_t *store = NULL;
+	rc_store_session_t *nacm_sess = NULL;
+	rc_nacm_sub_t *sub = NULL;
+
+	if (rc_store_connect(&store) != 0) {
+		cr_skip("sysrepo unavailable");
+	}
+	if (rc_store_session_start(store, RC_DS_RUNNING, &nacm_sess) != 0) {
+		rc_store_disconnect(store);
+		cr_skip("session unavailable");
+	}
+	cr_assert_eq(rc_nacm_init(nacm_sess, &sub), SR_ERR_OK,
+		"nacm init (NO_THREAD)");
+	cr_assert_not_null(sub, "subscription handle");
+	cr_assert_eq(rc_nacm_process_events(NULL), -1, "NULL drain rejected");
+	cr_assert_eq(rc_nacm_process_events(sub), SR_ERR_OK,
+		"drain with no pending events");
+
+	/* A change to ietf-netconf-acm must be applied by a DIFFERENT
+	 * process: the subscription is DONE_ONLY, so sr_apply_changes()
+	 * waits for the callback ack, and with SR_SUBSCR_NO_THREAD only
+	 * rc_nacm_process_events() in this process can ack it. Editing
+	 * from this same thread would deadlock until SR_ERR_TIMEOUT.
+	 * Fork a writer; drain until it exits — the apply succeeding is
+	 * proof the drain delivered the change. */
+	{
+		pid_t pid = fork();
+
+		cr_assert(pid >= 0, "fork writer");
+		if (pid == 0) {
+			sr_conn_ctx_t *conn = NULL;
+			sr_session_ctx_t *sess = NULL;
+			int rc;
+
+			if (sr_connect(0, &conn) != 0) {
+				_exit(90);
+			}
+			if (sr_session_start(conn, SR_DS_RUNNING, &sess) != 0) {
+				_exit(91);
+			}
+			if (sr_set_item_str(sess,
+				    "/ietf-netconf-acm:nacm/enable-nacm",
+				    "false", NULL, SR_EDIT_DEFAULT) !=
+			        SR_ERR_OK) {
+				_exit(92);
+			}
+			rc = sr_apply_changes(sess, 0);
+			sr_session_stop(sess);
+			sr_disconnect(conn);
+			_exit((rc == SR_ERR_OK) ? 0 : 93);
+		}
+		{
+			int status = 0;
+			int drained = 0;
+
+			while (waitpid(pid, &status, WNOHANG) == 0) {
+				cr_assert_eq(rc_nacm_process_events(sub),
+					SR_ERR_OK,
+					"drain while writer applies");
+				drained++;
+			}
+			( void )rc_nacm_process_events(sub);
+			cr_assert(WIFEXITED(status) &&
+				(WEXITSTATUS(status) == 0),
+				"writer apply acked via drain");
+			cr_assert(drained > 0, "drain ran during apply");
+		}
+		/* Restore the default so the shared dev repo stays sane. */
+		pid = fork();
+		if (pid == 0) {
+			sr_conn_ctx_t *conn = NULL;
+			sr_session_ctx_t *sess = NULL;
+			int rc;
+
+			if (sr_connect(0, &conn) != 0) {
+				_exit(90);
+			}
+			if (sr_session_start(conn, SR_DS_RUNNING, &sess) != 0) {
+				_exit(91);
+			}
+			if (sr_set_item_str(sess,
+				    "/ietf-netconf-acm:nacm/enable-nacm",
+				    "true", NULL, SR_EDIT_DEFAULT) !=
+			        SR_ERR_OK) {
+				_exit(92);
+			}
+			rc = sr_apply_changes(sess, 0);
+			sr_session_stop(sess);
+			sr_disconnect(conn);
+			_exit((rc == SR_ERR_OK) ? 0 : 93);
+		}
+		if (pid > 0) {
+			int status = 0;
+
+			while (waitpid(pid, &status, WNOHANG) == 0) {
+				( void )rc_nacm_process_events(sub);
+			}
+			( void )rc_nacm_process_events(sub);
+		}
+	}
+	rc_nacm_unsubscribe(sub);
+	rc_nacm_unsubscribe(NULL); /* NULL-safe */
+	rc_nacm_destroy();
+	rc_store_session_stop(nacm_sess);
+	rc_store_disconnect(store);
 }
