@@ -161,7 +161,7 @@ vérifié ; le point reste `in_progress`.
 | 2026-12-18 | Audit | with-defaults-operational (RFC 8527 §3.2.1) : quelle sémantique operational retenir — report-all/trim/explicit/report-all-tagged — et faut-il annoncer la capability ? | (Agent 2026-12-27) RFC 8527 §3.2.1 : sans paramètre, `explicit`, `report-all`, `report-all-tagged` → valeurs « in use » (`tagged` ajoute l'attribut `default`, RFC 8040 §5.3) ; `trim` exclut les valeurs égales au défaut ; valeur non supportée → 400 `invalid-value`. Annoncer `with-operational-defaults:1.0` seulement après test des quatre valeurs. |
 
 ### with-origin — with-origin
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -176,8 +176,18 @@ s’applique pas à `/data` en soi : ne pas déduire qu’une identité dérivé
 l’omission hérite du parent, et l’origin doit être spécifiée pour les top-level
 configuration data nodes. `default` n’est utilisé que sans autre source et
 `unknown` est recommandé si la source ne peut pas être déterminée avec exactitude.
-**Audit :** le point reste `in_progress` ; vérifier le flag sysrepo, les annotations
-réelles et l’omission avant de le marquer done.
+**Implémenté (2026-12-27, HEAD `with-origin`) :** correction §3.2.2 —
+`with-origin` accepté uniquement sur le flux `RC_FLUX_DS_OPERATIONAL`
+(prédicat exporté `rc_router_with_origin_allowed()` dans `router.h`,
+testé `test_query.c:with_origin_only_operational_ds`) ; `/data` et les
+autres flux → 400 `invalid-value` (avant : `/data` accepté à tort).
+Vérification sur données push réelles (probe scratch, non commité, via
+`rc_store_push_oper` + `rc_store_get_data(..., RC_OPER_WITH_ORIGIN)` sur
+`ietf-interfaces:interfaces`/`oper-status`) : annotation top-level
+`"@":{"ietf-origin:origin":"ietf-origin:unknown"}`, enfants hérités
+(omis) ; sans flag : aucune annotation. `SR_OPER_WITH_ORIGIN` (0x10) =
+`RC_OPER_WITH_ORIGIN` déjà câblé. Gates : build OK, 129/129 tests,
+complexity 0 warning, format-check PASS.
 
 
 **Q&A**

@@ -22,6 +22,27 @@
 
 typedef struct rc_router rc_router_t;
 
+/* Flux detected from the URI path — drives the target datastore and the
+ * read/edit semantics. Exported so the with-origin §3.2.2 rule can be
+ * unit-tested. */
+typedef enum {
+	RC_FLUX_DATA = 0,      /* {root}/data[/...] — operational reads (RFC
+	                          8527) */
+	RC_FLUX_DS_OPERATIONAL, /* {root}/ds/ietf-datastores:operational[/...]
+	                         */
+	RC_FLUX_DS_RUNNING,    /* {root}/ds/ietf-datastores:running[/...] */
+	RC_FLUX_DS_INTENDED,   /* {root}/ds/ietf-datastores:intended[/...] —
+	                          deferred */
+	RC_FLUX_OTHER          /* outside the root — 404 */
+} rc_flux_t;
+
+/* RFC 8527 §3.2.2: with-origin is valid only on
+ * {+restconf}/ds/ietf-datastores:operational or a datastore whose identity
+ * derives from "operational". No such derived datastore is implemented yet,
+ * so only RC_FLUX_DS_OPERATIONAL qualifies — notably NOT RC_FLUX_DATA, the
+ * legacy RFC 8040 resource. Returns 1 if allowed, 0 otherwise. */
+int rc_router_with_origin_allowed(rc_flux_t flux);
+
 /* root = the RESTCONF root path, e.g. "/restconf" (no trailing slash, must
  * start with '/'). Connects the store and initializes NACM (global RUNNING
  * session, netopeer pattern). Returns NULL on failure. */

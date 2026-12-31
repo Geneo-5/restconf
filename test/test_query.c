@@ -326,3 +326,18 @@ Test(Query, edit_status_table)
 	cr_assert_eq(rc_router_edit_status(0, &tag), 500, "OK maps to 500");
 	cr_assert_null(tag, "OK has no tag");
 }
+
+/* RFC 8527 §3.2.2 — with-origin only on the operational /ds flux. */
+Test(Query, with_origin_only_operational_ds)
+{
+	cr_assert_eq(rc_router_with_origin_allowed(RC_FLUX_DS_OPERATIONAL), 1,
+		"operational /ds flux allowed");
+	cr_assert_eq(rc_router_with_origin_allowed(RC_FLUX_DATA), 0,
+		"/data legacy resource rejected (400 invalid-value)");
+	cr_assert_eq(rc_router_with_origin_allowed(RC_FLUX_DS_RUNNING), 0,
+		"running rejected");
+	cr_assert_eq(rc_router_with_origin_allowed(RC_FLUX_DS_INTENDED), 0,
+		"intended rejected");
+	cr_assert_eq(rc_router_with_origin_allowed(RC_FLUX_OTHER), 0,
+		"outside root rejected");
+}

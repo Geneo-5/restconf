@@ -45,18 +45,7 @@
 #include "router.h"
 #include "store.h"
 
-/* Flux détecté depuis le chemin URI — pilote le datastore cible et la
- * sémantique de lecture/édition. */
-typedef enum {
-	RC_FLUX_DATA = 0,      /* {root}/data[/...] — lectures operational (RFC
-	                          8527) */
-	RC_FLUX_DS_OPERATIONAL, /* {root}/ds/ietf-datastores:operational[/...]
-	                         */
-	RC_FLUX_DS_RUNNING,    /* {root}/ds/ietf-datastores:running[/...] */
-	RC_FLUX_DS_INTENDED,   /* {root}/ds/ietf-datastores:intended[/...] —
-	                          différé */
-	RC_FLUX_OTHER          /* hors racine — 404 */
-} rc_flux_t;
+/* rc_flux_t is defined in router.h (exported for the §3.2.2 unit test). */
 
 struct rc_router {
 	char root[RC_HTTP_PATH_MAX];
@@ -1738,6 +1727,15 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 
 }
 
+int
+rc_router_with_origin_allowed(rc_flux_t flux)
+{
+	/* RFC 8527 §3.2.2 — only operational (and datastores derived from the
+	 * "operational" identity, none implemented yet). RC_FLUX_DATA is the
+	 * legacy RFC 8040 resource, not a /ds datastore: reject. */
+	return flux == RC_FLUX_DS_OPERATIONAL;
+}
+
 /* Map a detected flux to its read datastore. Returns 0 on success with
  * *ds set, -1 for fluxes answered 404 (intended — différé ; OTHER — outside
  * the root). */
@@ -1775,7 +1773,7 @@ rc_router_read_oper_flags(const rc_router_read_opts_t *opts)
 }
 
 /* Validate the read query string: parse, map with-defaults, and enforce
- * RFC 8527 §3.2.2 (with-origin only on data / operational fluxes). Poses the
+ * RFC 8527 §3.2.2 (with-origin only on the operational /ds flux). Poses the
  * 400 error on failure. Returns 0 on success (ropts + wd_flags filled), -1
  *   otherwise. */
 static int
@@ -1796,8 +1794,7 @@ rc_router_flux_validate_query(rc_router_t *r, const rc_http_request_t *req,
 			return -1;
 		}
 	}
-	if (ropts->with_origin &&
-	        ((flux != RC_FLUX_DATA) && (flux != RC_FLUX_DS_OPERATIONAL))) {
+	if (ropts->with_origin && !rc_router_with_origin_allowed(flux)) {
 		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
 		return -1;
 	}
