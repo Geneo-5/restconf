@@ -26,6 +26,7 @@
 #include "http.h"
 #include "router.h"
 #include "store.h"
+#include "store_internal.h"
 
 static const unsigned char TEST_KEY[32] = {
 	0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,

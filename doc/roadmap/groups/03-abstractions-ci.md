@@ -11,7 +11,7 @@ d'une lib.
 ## Items
 
 ### couches — Couches d'abstraction
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -28,8 +28,13 @@ d'une lib.
  `encode` (sélection + print libyang), `nacm` (wrappers sur handles opaques
  store), `store` (connect/session/lecture + point de passage `rc_store_session_raw`
  pour la couche nacm), `router` (flux découverte/OPTIONS/auth/NACM/lecture
- câblé). Reste : vérification finale que aucun symbole externe n'apparaît hors
- de sa couche.
+ câblé). **Fini (2026-12-31)** : vérification finale — aucun symbole externe
+ hors de sa couche dans le code (seules des mentions en commentaires) ;
+ `rc_store_session_raw` déplacé de `store.h` vers `src/store_internal.h`
+ (seul `nacm.c` + tests l'incluent, `doc/abstractions.md` mis à jour) ;
+ gate de régression `scripts/layer-check.sh` + cible CMake `layer-check`
+ (job `static` de CI). `store` garde `ly_ctx_*`/`lyd_dup_single` pour la
+ résolution d'URI/copie de notifications ; l'encodage reste unique à `encode`.
 
 
 **Q&A**

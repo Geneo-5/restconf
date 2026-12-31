@@ -1,7 +1,8 @@
 # Couches d'abstraction & risque de dépendance (cadre EBIOS)
 
-Les couches sont présentes dans l’état relu, mais leurs frontières restent à
-auditer. Objectif : limiter le risque lié aux dépendances (nghttp2, libjwt,
+Les couches sont présentes et leurs frontières auditées (point `couches`,
+vérifié par `layer-check`). Objectif : limiter le risque lié aux dépendances
+(nghttp2, libjwt,
 sysrepo, libyang) en isolant chaque choix derrière une interface étroite, pour
 pouvoir remplacer une dépendance sans réécrire le serveur. Voir l’audit
 [rfc-audit.md](rfc-audit.md), point `doc-state`.
@@ -30,6 +31,7 @@ src/
 ├── encode.h / .c     arbre libyang ↔ JSON/XML (libyang uniquement — UN chemin)
 ├── nacm.h / .c       identité → utilisateur sysrepo, sr_nacm_* (sysrepo)
 ├── store.h / .c      cycle de vie sysrepo (connect/start/get/edit/rpc/disconnect)
+├── store_internal.h  passerelle interne store→nacm (handle brut, nacm.c seul)
 └── router.h / .c     dispatch méthode × URI → handler (logique métier, sans dépendance externe)
 ```
 
@@ -73,9 +75,17 @@ la résolution des utilisateurs/groupes et les contrôles restent à auditer
 (`nacm-enforcement`) : `edit-config` §3.2.5, RPC entrants/exécution §3.4.4,
 nœuds de données/actions §3.4.5, et les cinq contrôles globaux §3.3.4.
 `nacm` utilise `rc_store_session_raw()` comme passerelle interne vers le handle
-sysrepo opaque possédé par `store`. Seul `nacm.c` l'appelle actuellement ; le
-routeur inclut `store.h` mais n'appelle pas cette fonction. Cette passerelle
-reste à l'intérieur de la frontière `store`/`nacm`.
+sysrepo opaque possédé par `store`. La déclaration vit dans `src/store_internal.h`,
+hors de l'en-tête public `store.h` : seul `nacm.c` (et les tests unitaires) peut
+l'inclure — le routeur, `http`, `auth` et `encode` ne voient pas le handle
+sysrepo brut. La cible `layer-check` (`scripts/layer-check.sh`, en CI dans le
+job `static`) fait échouer le build si un symbole externe sort de sa couche ou
+si cette passerelle fuit. Vérification (point `couches`, 2026-12-31) : aucun
+`nghttp2_*`/`jwt_*`/`sr_*`/`sr_nacm_*` hors de sa couche dans le code — seules
+des mentions dans les commentaires. `store` utilise aussi `ly_ctx_*`/`lyd_dup_single`
+pour la résolution d'URI et la copie de notifications : l'encodage (print/parse)
+reste l'affaire unique d'`encode`, mais l'accès au schéma fait partie de la
+responsabilité sysrepo de `store`.
 
 ### store — sysrepo
 
@@ -88,8 +98,8 @@ contenu).
 Dispatch méthode × URI → handler, statuts, en-têtes et corps d'erreur. Le routeur
 appelle les interfaces `auth`, `nacm`, `store` et `encode` : il n'est pas une
 couche sans dépendances, mais il ne doit pas appeler directement `nghttp2_*`,
-`jwt_*`, `sr_*` ou `lyd_*`. La pureté de la logique métier et les frontières exactes
-restent à vérifier (`couches`).
+`jwt_*`, `sr_*` ou `lyd_*`. Vérifié par `layer-check` (point `couches`) : le
+routeur n'inclut aucun en-tête externe et n'appelle aucun symbole externe.
 
 ## Matrice risque → atténuation
 

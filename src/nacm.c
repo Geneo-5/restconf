@@ -12,6 +12,7 @@
 
 #include "nacm.h"
 #include "store.h"
+#include "store_internal.h"
 
 static rc_nacm_op_t
 rc_nacm_map_post(rc_nacm_target_t target)

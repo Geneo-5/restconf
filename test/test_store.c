@@ -20,6 +20,7 @@
 #include <sysrepo.h>
 
 #include "store.h"
+#include "store_internal.h"
 
 typedef struct {
 	int seen;

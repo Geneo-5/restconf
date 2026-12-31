@@ -17,6 +17,7 @@
 
 #include "encode.h"
 #include "store.h"
+#include "store_internal.h"
 
 static const char *YANG =
         "module test-sse {\n"

@@ -261,6 +261,13 @@ else()
     message(STATUS "lizard not found — 'complexity' target disabled (run scripts/bootstrap.sh)")
 endif()
 
+# Layer-boundary gate — no external symbol outside its layer in src/
+# (nghttp2_/jwt_/sr_*/libyang confined; rc_store_session_raw internal only).
+add_custom_target(layer-check
+    COMMAND ${CMAKE_SOURCE_DIR}/scripts/layer-check.sh ${CMAKE_SOURCE_DIR}/src
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Checking src/ layer boundaries")
+
 # Kernel-style formatting — added only when uncrustify is present.
 find_program(UNCRUSTIFY_PROGRAM uncrustify)
 if(UNCRUSTIFY_PROGRAM)

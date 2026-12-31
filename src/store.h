@@ -136,9 +136,8 @@ const void *rc_store_data_tree(rc_store_data_t *data);
 /* Release a data handle (tree, context lock, structure). NULL-safe. */
 void rc_store_data_free(rc_store_data_t *data);
 
-/* Opaque raw handle of a session — dereferenced ONLY by the nacm layer
- * (cast to sr_session_ctx_t * there). NULL-safe. Never escapes further. */
-const void *rc_store_session_raw(rc_store_session_t *session);
+/* rc_store_session_raw() is declared in store_internal.h — the internal
+ * store/nacm gateway, deliberately not visible through this public header. */
 
 /* Callback invoked (from rc_store_process_change_events, main loop only)
  * once per applied change batch on RUNNING. priv is the pointer passed to

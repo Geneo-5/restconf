@@ -135,6 +135,8 @@ jobs:
         run: cmake --build $BUILD_DIR --target clang-tidy
       - name: Complexity (CCN <= 10)
         run: cmake --build $BUILD_DIR --target complexity
+      - name: Layer boundaries
+        run: cmake --build $BUILD_DIR --target layer-check
 
   sanitize:
     name: Build (ASan/UBSan)
