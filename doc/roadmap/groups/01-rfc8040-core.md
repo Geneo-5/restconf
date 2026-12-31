@@ -164,7 +164,7 @@ politique actuelle toujours 204 ( pas de corps de réponse ) — consigné.
 | 2026-12-18 | Audit | plain-patch (RFC 8040 §4.6/§4.6.1) : statut succès 200 si corps sinon 204 — faut-il émettre un corps sur PATCH réussi ? Et faut-il corriger le couple 404 unknown-element / 405 operation-not-supported consignés comme interprétations ? | (Agent 2026-12-27) 204 sans corps est conforme (RFC 8040 §4.6). Cible absente : ne pas créer (§4.6), répondre 404 `invalid-value` comme GET (§4.3), remplacer `unknown-element`. Leaf-list : la valeur ne doit pas changer (§4.6.1) : même valeur → 204, autre valeur → 400 `invalid-value` (choix local). Liste : clés du corps = clés de l'URI, sinon 400 (§4.6.1). |
 
 ### methods-routing — Méthodes & routage
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -184,6 +184,14 @@ RFC 8040 §3.6/§4.4.2 (`/operations/<operation>`) ; voir `operation-uri` ;
 OPTIONS étendu ( `Allow: GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE` +
 **Accept-Patch annoncé** — yang-data+json|xml, point plain-patch ). Sonde verte.
 **Reste** : insert/point ( point séparé ) ; fields ( point séparé ).
+
+**Fait (2026-12-28).** Matrice méthode × query (§4.8.5/§4.8.6) extraite en
+`rc_router_edit_query_allowed` (exportée, `router.h`) : insert/point
+acceptés sur POST/PUT uniquement, toute query non vide sur PATCH/DELETE →
+-1 (400 `invalid-value` en amont), tout autre paramètre rejeté sur toutes
+les méthodes, règles croisées before/after ↔ point. `rc_router_mutation_data_query`
+l'appelle ; les écarts restants (URI RPC `/operations/` → `operation-uri`,
+matrice query complète → `query-matrix`) sont des points séparés.
 
 
 **Q&A**

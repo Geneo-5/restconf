@@ -361,6 +361,33 @@ rc_router_mutation_query_valid(const char *insert, const char *point)
 	return 1;
 }
 
+/* §4.8.5/§4.8.6 — method × query matrix for the data flux: insert/point
+ * are accepted only on POST and PUT (create / replace); a non-empty
+ * query on any other method (PATCH, DELETE) is invalid, and any other
+ * parameter is invalid on every method. Parses the query (filling
+ * insert_out / point_out) and enforces the cross-field rules. Returns
+ * 0 if the query is usable for @p method, -1 otherwise. */
+int
+rc_router_edit_query_allowed(const char *method, const char *query,
+	char *insert_out, size_t insert_cap, char *point_out, size_t point_cap)
+{
+	if (!method) {
+		return -1;
+	}
+	if (query && query[0] && (strcmp(method, "POST") != 0) &&
+	        (strcmp(method, "PUT") != 0)) {
+		return -1;
+	}
+	if (rc_router_parse_mutation_query(query, insert_out, insert_cap,
+		    point_out, point_cap) != 0) {
+		return -1;
+	}
+	if (!rc_router_mutation_query_valid(insert_out, point_out)) {
+		return -1;
+	}
+	return 0;
+}
+
 /* Split "/a/b?x=1" into path "/a/b" and query "x=1" (query may be empty). */
 static void
 rc_router_split_path(const char *raw, char *path, size_t path_cap, char *query,
@@ -2824,17 +2851,8 @@ rc_router_mutation_data_query(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, const char *query, char *insert,
 	size_t insert_cap, char *point, size_t point_cap)
 {
-	if ((query[0] != '\0') && (strcmp(req->method, "POST") != 0) &&
-	        (strcmp(req->method, "PUT") != 0)) {
-		rc_router_error(r, req, resp, 400, "invalid-value", 0);
-		return -1;
-	}
-	if (rc_router_parse_mutation_query(query, insert, insert_cap, point,
-		    point_cap) != 0) {
-		rc_router_error(r, req, resp, 400, "invalid-value", 0);
-		return -1;
-	}
-	if (!rc_router_mutation_query_valid(insert, point)) {
+	if (rc_router_edit_query_allowed(req->method, query, insert, insert_cap,
+		    point, point_cap) != 0) {
 		rc_router_error(r, req, resp, 400, "invalid-value", 0);
 		return -1;
 	}

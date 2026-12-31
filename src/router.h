@@ -75,6 +75,14 @@ int rc_router_api_parse_query(const char *query, char *fields, size_t cap,
 int rc_router_parse_mutation_query(const char *query, char *insert_out,
 	size_t insert_cap, char *point_out, size_t point_cap);
 
+/* §4.8.5/§4.8.6 — method × query matrix for the data flux: insert/point
+ * only on POST and PUT; a non-empty query on PATCH/DELETE and any
+ * other parameter on every method are invalid (router → 400
+ * invalid-value). Parses the query into insert_out / point_out and
+ * enforces the cross-field rules. Returns 0 if usable, -1 otherwise. */
+int rc_router_edit_query_allowed(const char *method, const char *query,
+	char *insert_out, size_t insert_cap, char *point_out, size_t point_cap);
+
 /* Destroys NACM, stops the global session, disconnects the store. */
 void rc_router_free(rc_router_t *r);
 

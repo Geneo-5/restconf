@@ -167,6 +167,79 @@ Test(Query, uri_point_rejects_no_slash)
 		"bare slash rejected");
 }
 
+/* §4.8.5/§4.8.6 — method × query matrix (methods-routing Q&A): insert
+ * and point are POST/PUT only; PATCH/DELETE reject any query and every
+ * method rejects any other parameter (400 invalid-value upstream). */
+
+Test(Query, edit_query_post_put_accept_insert_point)
+{
+	char insert[16], point[512];
+
+	cr_assert_eq(rc_router_edit_query_allowed("POST", "insert=first",
+		    insert, sizeof(insert), point, sizeof(point)), 0,
+		"POST insert=first accepted");
+	cr_assert_str_eq(insert, "first", "insert filled");
+	cr_assert_eq(rc_router_edit_query_allowed(
+		    "PUT",
+		    "insert=after&point=%2Ftest-userord%3Aparent%2Fnested-ll%5B.=%27v2%27%5D",
+		    insert, sizeof(insert), point, sizeof(point)), 0,
+		"PUT insert=after+point accepted");
+	cr_assert_str_eq(point, "/test-userord:parent/nested-ll[.='v2']",
+		"point decoded");
+	cr_assert_eq(rc_router_edit_query_allowed("POST", "", insert,
+		    sizeof(insert), point, sizeof(point)), 0,
+		"POST without query accepted");
+	cr_assert_eq(rc_router_edit_query_allowed("PUT", NULL, insert,
+		    sizeof(insert), point, sizeof(point)), 0,
+		"PUT NULL query accepted");
+}
+
+Test(Query, edit_query_patch_delete_reject_any_query)
+{
+	char insert[16], point[512];
+
+	cr_assert_eq(rc_router_edit_query_allowed("PATCH", "insert=first",
+		    insert, sizeof(insert), point, sizeof(point)), -1,
+		"PATCH insert rejected");
+	cr_assert_eq(rc_router_edit_query_allowed("PATCH", "depth=1", insert,
+		    sizeof(insert), point, sizeof(point)), -1,
+		"PATCH depth rejected");
+	cr_assert_eq(rc_router_edit_query_allowed("DELETE", "insert=last",
+		    insert, sizeof(insert), point, sizeof(point)), -1,
+		"DELETE insert rejected");
+	cr_assert_eq(rc_router_edit_query_allowed("DELETE", "x=1", insert,
+		    sizeof(insert), point, sizeof(point)), -1,
+		"DELETE unknown param rejected");
+	cr_assert_eq(rc_router_edit_query_allowed("PATCH", "", insert,
+		    sizeof(insert), point, sizeof(point)), 0,
+		"PATCH without query accepted");
+	cr_assert_eq(rc_router_edit_query_allowed("DELETE", "", insert,
+		    sizeof(insert), point, sizeof(point)), 0,
+		"DELETE without query accepted");
+}
+
+Test(Query, edit_query_rejects_unknown_and_cross_field)
+{
+	char insert[16], point[512];
+
+	cr_assert_eq(rc_router_edit_query_allowed("POST", "depth=1", insert,
+		    sizeof(insert), point, sizeof(point)), -1,
+		"POST depth rejected (read-only param)");
+	cr_assert_eq(rc_router_edit_query_allowed("PUT", "foo=bar", insert,
+		    sizeof(insert), point, sizeof(point)), -1,
+		"PUT unknown param rejected");
+	cr_assert_eq(rc_router_edit_query_allowed(
+		    "POST", "point=%2Ftest-userord%3Aparent", insert,
+		    sizeof(insert), point, sizeof(point)), -1,
+		"point without before/after rejected");
+	cr_assert_eq(rc_router_edit_query_allowed("PUT", "insert=before",
+		    insert, sizeof(insert), point, sizeof(point)), -1,
+		"before without point rejected");
+	cr_assert_eq(rc_router_edit_query_allowed(NULL, "", insert,
+		    sizeof(insert), point, sizeof(point)), -1,
+		"NULL method rejected");
+}
+
 /* §4.8.2/§4.8.3 — API / operations query: depth + fields only. */
 
 Test(Query, api_empty_query)
