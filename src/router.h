@@ -33,6 +33,11 @@ typedef enum {
 	RC_FLUX_DS_OPERATIONAL, /* {root}/ds/ietf-datastores:operational[/...]
 	                         */
 	RC_FLUX_DS_RUNNING,    /* {root}/ds/ietf-datastores:running[/...] */
+	RC_FLUX_DS_CANDIDATE,  /* {root}/ds/ietf-datastores:candidate[/...] */
+	RC_FLUX_DS_STARTUP,    /* {root}/ds/ietf-datastores:startup[/...] */
+	RC_FLUX_DS_FACTORY_DEFAULT, /*
+	                               {root}/ds/ietf-factory-default:factory-default[/...]
+	                               — read-only */
 	RC_FLUX_DS_INTENDED,   /* {root}/ds/ietf-datastores:intended[/...] —
 	                          deferred */
 	RC_FLUX_OTHER          /* outside the root — 404 */

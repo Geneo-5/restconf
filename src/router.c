@@ -1018,6 +1018,14 @@ rc_router_ds_match_ds(const char **rem_io, rc_flux_t *flux)
 	} specs[] = {
 		{"/ds/ietf-datastores:operational", RC_FLUX_DS_OPERATIONAL},
 		{"/ds/ietf-datastores:running", RC_FLUX_DS_RUNNING},
+		{"/ds/ietf-datastores:candidate", RC_FLUX_DS_CANDIDATE},
+		{"/ds/ietf-datastores:startup", RC_FLUX_DS_STARTUP},
+		/* RFC 8808 §4: identity factory-default derives from the
+		 * ietf-factory-default module, not ietf-datastores. */
+		{
+			"/ds/ietf-factory-default:factory-default",
+			RC_FLUX_DS_FACTORY_DEFAULT
+		},
 		{"/ds/ietf-datastores:intended", RC_FLUX_DS_INTENDED},
 	};
 	size_t i;
@@ -2082,8 +2090,8 @@ rc_router_with_origin_allowed(rc_flux_t flux)
 }
 
 /* Map a detected flux to its read datastore. Returns 0 on success with
- * *ds set, -1 for fluxes answered 404 (intended — différé ; OTHER — outside
- * the root). */
+ * *ds set, -1 for fluxes answered 404 (intended — not in the sysrepo
+ * enum, a backend gap ; OTHER — outside the root). */
 static int
 rc_router_flux_ds(rc_flux_t flux, rc_store_ds_t *ds)
 {
@@ -2095,8 +2103,39 @@ rc_router_flux_ds(rc_flux_t flux, rc_store_ds_t *ds)
 	case RC_FLUX_DS_RUNNING:
 		*ds = RC_DS_RUNNING;
 		return 0;
+	case RC_FLUX_DS_CANDIDATE:
+		*ds = RC_DS_CANDIDATE;
+		return 0;
+	case RC_FLUX_DS_STARTUP:
+		*ds = RC_DS_STARTUP;
+		return 0;
+	case RC_FLUX_DS_FACTORY_DEFAULT:
+		*ds = RC_DS_FACTORY_DEFAULT;
+		return 0;
 	default:
-		return -1; /* INTENDED (différé) / OTHER — 404 uniforme */
+		return -1; /* INTENDED (backend gap) / OTHER — 404 uniforme */
+	}
+}
+
+/* Map a detected flux to its write datastore. Returns 0 with *ds set
+ * for writable datastores (running, candidate, startup), -1 for
+ * read-only ones (operational — RFC 8527 §3.2 ; factory-default —
+ * RFC 8808 §3), which the mutation dispatch answers 405. */
+static int
+rc_router_flux_write_ds(rc_flux_t flux, rc_store_ds_t *ds)
+{
+	switch (flux) {
+	case RC_FLUX_DS_RUNNING:
+		*ds = RC_DS_RUNNING;
+		return 0;
+	case RC_FLUX_DS_CANDIDATE:
+		*ds = RC_DS_CANDIDATE;
+		return 0;
+	case RC_FLUX_DS_STARTUP:
+		*ds = RC_DS_STARTUP;
+		return 0;
+	default:
+		return -1; /* OPERATIONAL / FACTORY_DEFAULT (lecture seule) */
 	}
 }
 
@@ -3211,8 +3250,27 @@ rc_router_mutation_data_query(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
-/* Mutation dispatch — édition (running) ou RPC (operational, POST uniquement).
- */
+/* Operational flux (actions YANG only, POST without query) or a 405/400
+ * refusal. Returns 1 when handled. */
+static int
+rc_router_mutation_operational(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, const char *query, int is_delete)
+{
+	if (query[0] != '\0') {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return 1;
+	}
+	if ((!is_delete) && (strcmp(req->method, "POST") == 0)) {
+		rc_router_rpc_flux(r, req, resp);
+		return 1;
+	}
+	/* Lecture seule — RFC 8527 §3.1/§3.2 (actions only). */
+	rc_router_error(r, req, resp, 405, "operation-not-supported", 0);
+	return 1;
+}
+
+/* Mutation dispatch — édition (datastore writable) ou RPC (operational,
+ * POST uniquement). */
 static void
 rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, int is_delete)
@@ -3224,6 +3282,7 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 	char insert[16];
 	char point[2048];
 	rc_flux_t flux;
+	rc_store_ds_t ds;
 
 	rc_router_split_path(req->path, path, sizeof(path), query,
 		sizeof(query));
@@ -3233,32 +3292,20 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 		return;
 	}
 	if (flux == RC_FLUX_DS_OPERATIONAL) {
-		if (query[0] != '\0') {
-			rc_router_error(r, req, resp, 400,
-				"invalid-value", 0);
-			return;
-		}
-		if ((!is_delete) && (strcmp(req->method, "POST") == 0)) {
-			rc_router_rpc_flux(r, req, resp);
-			return;
-		}
-		rc_router_error(r, req, resp, 405, "operation-not-supported",
-			0);                                                   /*
-		                                                                 lecture
-		                                                                 seule
-		                                                                 —
-		                                                                 RFC
-		                                                                 8527
-		                                                               */
+		( void )rc_router_mutation_operational(r, req, resp, query,
+			is_delete);
 		return;
 	}
 	if ((flux == RC_FLUX_DS_INTENDED) || (flux == RC_FLUX_OTHER)) {
-		rc_router_error(r, req, resp, 404, "unknown-element", 0); /*
-		                                                             intended
-		                                                             différé
-		                                                             / hors
-		                                                             racine
-		                                                           */
+		rc_router_error(r, req, resp, 404, "unknown-element", 0);
+		return;
+	}
+	if (rc_router_flux_write_ds(flux, &ds) != 0) {
+		/* Read-only by nature (factory-default — RFC 8808 §3;
+		 * operational handled above) : 405 operation-not-supported
+		 * (RFC 8527 §3.2). */
+		rc_router_error(r, req, resp, 405, "operation-not-supported",
+			0);
 		return;
 	}
 	/* URI → XPath : même politique que la lecture — la conversion possède
@@ -3273,8 +3320,8 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 		    sizeof(insert), point, sizeof(point)) != 0) {
 		return;
 	}
-	rc_router_edit_flux(r, req, resp, path, xpath, RC_DS_RUNNING,
-		is_delete, insert, point);
+	rc_router_edit_flux(r, req, resp, path, xpath, ds, is_delete,
+		insert, point);
 }
 
 /* §4.8.2/§4.8.3 — parse the API / operations query: only `fields=<expr>`

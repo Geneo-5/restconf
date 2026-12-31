@@ -202,7 +202,10 @@ if(RESTCONF_TESTS)
             RESTCONF_JWT_FILE_KEY_DIR="test-keys"
             RESTCONF_TEST_YANG_DIR="${LibYANG_YANG_MODULE_DIR}"
             RESTCONF_TEST_SR_YANG_DIR="${SR_YANG_MODULE_DIR}"
-            RESTCONF_TEST_RC_YANG_DIR="${RESTCONF_YANG_MODULE_DIR}")
+            # Tests read the restconf YANG modules from the source tree,
+            # never from the install prefix: CI runs ctest without
+            # cmake --install, so the install dir may not exist.
+            RESTCONF_TEST_RC_YANG_DIR="${CMAKE_SOURCE_DIR}/yang")
         restconf_apply_ansi(restconf-test)
         target_link_libraries(restconf-test PRIVATE
             Sysrepo::sysrepo

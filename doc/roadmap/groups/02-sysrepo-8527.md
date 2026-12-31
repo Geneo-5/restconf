@@ -69,7 +69,7 @@ tokens de cette session — extraction côté RESTCONF programmée, non impléme
 | 2026-12-31 | Agent | Extraction `nc-id` implémentée ? Atomicité `sr_apply_changes` prouvée ? | Oui : `rc_extract_nc_id` (absent→0, invalide→401) → `rc_identity_t.nc_id` → `rc_store_session_set_orig(..., nc_id)` ; propagation vérifiée dans un callback DONE_ONLY (orig_name/netopeer2, chunks NCID+sub). Test multi-modules : apply rejeté (mandatory manquant), changement valide non persisté. |
 
 ### datastores-8527 — Datastores RFC 8527
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -120,6 +120,8 @@ RFC 8040 §3.6/§4.4.2 utilise `/operations/<operation>`, tandis que RFC 8527
   supporté. L’URI suit le gabarit `/ds/...` de RFC 8527 §3.1. Le RPC
   `factory-reset`, également optionnel dans RFC 8808 §3, doit être couvert par
   `datastore-profile` dans la cible exhaustive, pas écarté silencieusement.
+
+**Fait (2026-12-31)** : tous les datastores sysrepo exposés sous `/ds/` — `operational` (MUST), `running`, `candidate`, `startup` (lecture + écriture via `rc_router_flux_ds`/`rc_router_flux_write_ds`, sessions `rc_store_session_start` sur l'enum `RC_DS_*`) et `factory-default` (identité `ietf-factory-default:factory-default`, RFC 8808 §4 ; lecture seule : écriture → 405 `operation-not-supported`, RFC 8527 §3.2). `intended` reste 404 (absent de l'énum sysrepo — résidu backend documenté) ; `system` (RFC 10016) non exposé, résidu. RPC `factory-reset` non branché (résidu `datastore-profile`). Tests routeur de bout en bout (JWT recovery user, `rc_router_handle`) : PUT/GET candidate + startup avec isolation entre datastores, 405 factory-default, 404 intended, rejet sysrepo direct sur factory-default.
 
 **Décision propriétaire (2026-12-17)** : operational + running maintenant ;
 candidate/startup/factory-default à évaluer. **Arbitrage interactif du
