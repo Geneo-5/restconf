@@ -296,3 +296,33 @@ Test(Query, capability_uris_must_and_implemented)
 	cr_assert(seen_wo, "with-origin present");
 	cr_assert(seen_wod, "with-operational-defaults present");
 }
+
+/* RFC 8040 §7 — sysrepo error -> status + error-tag mapping. */
+
+Test(Query, edit_status_table)
+{
+	const char *tag = NULL;
+
+	cr_assert_eq(rc_router_edit_status(1, &tag), 400, "INVAL_ARG");
+	cr_assert_str_eq(tag, "invalid-value", "INVAL_ARG tag");
+	cr_assert_eq(rc_router_edit_status(9, &tag), 400, "VALIDATION_FAILED");
+	cr_assert_str_eq(tag, "invalid-value", "VALIDATION_FAILED tag");
+	cr_assert_eq(rc_router_edit_status(5, &tag), 404, "NOT_FOUND");
+	cr_assert_str_eq(tag, "unknown-element", "NOT_FOUND tag");
+	cr_assert_eq(rc_router_edit_status(6, &tag), 409, "EXISTS");
+	cr_assert_str_eq(tag, "resource-denied", "EXISTS tag");
+	cr_assert_eq(rc_router_edit_status(11, &tag), 403, "UNAUTHORIZED");
+	cr_assert_str_eq(tag, "access-denied", "UNAUTHORIZED tag");
+	cr_assert_eq(rc_router_edit_status(12, &tag), 409, "LOCKED");
+	cr_assert_str_eq(tag, "lock-denied", "LOCKED tag");
+	cr_assert_eq(rc_router_edit_status(8, &tag), 501, "UNSUPPORTED");
+	cr_assert_str_eq(tag, "operation-not-supported", "UNSUPPORTED tag");
+	cr_assert_eq(rc_router_edit_status(10, &tag), 500, "OPERATION_FAILED");
+	cr_assert_null(tag, "OPERATION_FAILED has no tag (500)");
+	cr_assert_eq(rc_router_edit_status(2, &tag), 500, "LY");
+	cr_assert_null(tag, "LY has no tag");
+	cr_assert_eq(rc_router_edit_status(7, &tag), 500, "INTERNAL");
+	cr_assert_null(tag, "INTERNAL has no tag");
+	cr_assert_eq(rc_router_edit_status(0, &tag), 500, "OK maps to 500");
+	cr_assert_null(tag, "OK has no tag");
+}

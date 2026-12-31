@@ -39,6 +39,11 @@ rc_router_t *rc_router_new(const char *root);
  * ownership stays with the caller). Sets *count when non-NULL. */
 const char * const *rc_router_capability_uris(size_t *count);
 
+/* Map a sysrepo error code (sr_error_t) to status + error-tag (RFC 8040
+ * §7 table). Returns the status; *tag_out is a static string or NULL for
+ * 500s (rc_router_error falls back to the §7 table by status). */
+int rc_router_edit_status(int ret, const char **tag_out);
+
 /* §4.8.2/§4.8.3 — API / operations query: `fields=<expr>` and
  * `depth=<n|unbounded>` only, each at most once, any order. Fills
  * *fields (empty if absent) and *depth_out (-1 = unlimited/absent).

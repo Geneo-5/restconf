@@ -56,10 +56,12 @@ Style netopeer2 — l'intégrateur final choisit où chaque chose va :
 
 ## Modèle de threads
 
-**Maximum 2 threads, jamais plus** — pas de pool, pas de threads ad hoc :
+**Objectif : un thread. Maximum 2, jamais plus** — pas de pool, pas de threads ad hoc. Le serveur vise l'asynchrone : tout ce qui peut être traité dans la boucle principale le sera.
 
-- **Thread principal** : boucle h2c (acceptation, sessions nghttp2, dispatch, validation JWT, application NACM, réponses).
-- **Traitement sysrepo** : viser un seul thread en traitant certains événements dans la boucle principale avec `SR_SUBSCR_NO_THREAD` et le pipe d'événements, si les souscriptions retenues le permettent. Ne pas utiliser ce mode pour un callback `oper get` requis par `sr_get_data()` synchrone : le get peut rester bloqué jusqu'au timeout pendant que la boucle attend l'appel. Si sysrepo doit créer un worker, il constitue le second thread ; vérifier le nombre réel pour chaque type de souscription. Le code courant ne contient ni `sysrepo_worker.{c,h}` ni le chemin de notifications branché.
+- **Thread principal** : boucle h2c (acceptation, sessions nghttp2, dispatch, validation JWT, application NACM, réponses) — c'est le seul thread tant que possible.
+- **Priorité oper push** : pour l'état opérationnel, pousser les données (`rc_store_push_oper`, session OPERATIONAL retenue) plutôt que répondre à des `oper get` : un callback `oper get` requis par `sr_get_data()` synchrone ne peut PAS utiliser `SR_SUBSCR_NO_THREAD` (le get resterait bloqué jusqu'au timeout pendant que la boucle attend l'appel) et oblige sysrepo à créer un worker.
+- **Souscriptions non bloquantes** : `sr_module_change_subscribe` / `sr_notif_subscribe` (y compris `_tree`) acceptent `SR_SUBSCR_NO_THREAD` — l'API expose `sr_get_event_pipe` + `sr_subscription_process_events` pour drainer les événements dans la boucle principale (poll 250 ms, `src/http.c`). Priorité à ce mode ; ne l'abandonner que si une API l'interdit, et le consigner.
+- **Second thread** : toléré uniquement si une souscription l'impose (ex. `oper get` non contournable) ; il constitue le second thread — vérifier le nombre réel pour chaque type de souscription. Le code courant ne contient ni `sysrepo_worker.{c,h}` ni le chemin de notifications branché.
 
 La file bornée de 256 éléments, avec drop et compteur, ne sert que si un second thread communique avec le principal. Aucun des deux ne doit bloquer sur l'autre. Tout troisième thread nécessite une décision explicite du propriétaire.
 

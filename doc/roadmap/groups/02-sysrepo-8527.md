@@ -196,7 +196,7 @@ préfixe (`share/yang/modules/sysrepo`) ; validation des opérations contre les 
 avec la couche `encode` (même contexte que sysrepo).
 
 ### errors-atomicity — Erreurs & atomicité
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 

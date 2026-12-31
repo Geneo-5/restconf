@@ -282,18 +282,23 @@ Tout troisième thread nécessite une nouvelle décision explicite du propriéta
 
 - **Thread principal** : boucle h2c — acceptation, sessions nghttp2, assemblage,
   dispatch, validation JWT, application NACM (interne sysrepo), réponses.
-- **Traitement des événements** : tester `SR_SUBSCR_NO_THREAD`,
-  `sr_get_event_pipe` et `sr_subscription_process_events` dans la boucle `poll`
-  pour rester dans le thread principal lorsque le callback ne doit pas satisfaire
-  un appel sysrepo bloquant. **Ne pas utiliser ce mode pour un callback
-  `oper get` nécessaire à `sr_get_data()` synchrone** : l’appel `sr_get_data()`
-  attend son callback et peut rester bloqué jusqu’au timeout si la boucle
-  principale est elle-même bloquée dans cet appel. Ce chemin peut nécessiter un
-  worker sysrepo séparé. À l’état du code relu, `src/nacm.c`
-  utilise `SR_SUBSCR_NO_THREAD`, mais aucune souscription de notification ni
-  boucle d’événements sysrepo n’est câblée ; aucun `sysrepo_worker.{c,h}`
-  n’existe. Le démarrage automatique d’un worker par des attaches de session ou
-  des appels RPC n’est pas établi par le code relu.
+- **Priorité oper push** : l’état opérationnel poussé par le serveur
+  (`rc_store_push_oper`, session OPERATIONAL retenue) évite tout callback
+  `oper get` : un `oper get` requis par `sr_get_data()` synchrone ne peut
+  pas utiliser `SR_SUBSCR_NO_THREAD` (le get resterait bloqué jusqu’au
+  timeout pendant que la boucle attend l’appel) et oblige sysrepo à créer
+  un worker. Privilégier le push pour toute donnée opérationnelle servie
+  par ce serveur.
+- **Traitement des événements** : les souscriptions non bloquantes
+  (`sr_module_change_subscribe`, `sr_notif_subscribe`/`_tree`) acceptent
+  `SR_SUBSCR_NO_THREAD` et sont drainées dans la boucle `poll` via
+  `sr_get_event_pipe` + `sr_subscription_process_events` — mode prioritaire
+  pour les notifications et les changements. À l’état du code relu,
+  `src/nacm.c` utilise `SR_SUBSCR_NO_THREAD`, mais aucune souscription de
+  notification ni boucle d’événements sysrepo n’est câblée ; aucun
+  `sysrepo_worker.{c,h}` n’existe. Le démarrage automatique d’un worker
+  par des attaches de session ou des appels RPC n’est pas établi par le
+  code relu.
 
 Si une souscription impose un second thread, communication par file bornée en
 mémoire (taille 256, drop + compteur), sans blocage croisé. Avec le traitement

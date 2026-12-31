@@ -739,7 +739,8 @@ et `notification-profile`.
 | 2026-12-18 | Audit | monitoring (RFC 8040 §9/§9.2) : faut-il servir restconf-state/streams — optionnel si aucun stream — et quelle capability replay faut-il annoncer pour start-time/stop-time ? | (Agent 2026-12-27) `streams` est optionnel sans stream (RFC 8040 §9.2), mais le servir dès que le stream NETCONF existe (§6.3.1, SHOULD). Annoncer `urn:ietf:params:restconf:capability:replay:1.0` seulement si le replay est supporté (§9.1.1). |
 
 ### notifications — Notifications
-**Status:** todo
+**Status:** blocked
+**Complexity:** ambiguous
 **Complexity:** complex
 **Export:** non
 
@@ -764,12 +765,49 @@ Mesurer les threads avec les souscriptions réelles ; `SR_SUBSCR_NO_THREAD` sur
 un callback `oper get` peut bloquer `sr_get_data()` synchrone jusqu’au timeout,
 voir `thread-model`.
 
+**Bloqué / ambigu (2026-12-31) — constat :** implémenter le SSE complet
+en une passe est hors de portée fiable : (1) la couche `http` ne sait
+envoyer qu’une seule réponse complète synchronisée — `rc_submit_response`
+copie tout le corps, aucune DATA chunked, aucun `on_stream_close` ni
+callback de fin de stream ; (2) `main.c` n’expose pas d’URL externe
+configurable, or `location` doit être une URL absolue (RFC 8040 §6.2) ;
+(3) la source des notifications est indécidée : `sr_notif_subscribe`
+exige un module publié par un émetteur (le serveur ne publie rien) et
+`sr_module_change_subscribe` donne des diffs, pas des notifications RFC
+5277 ; (4) l’asynchrone est prioritaire (AGENTS.md / architecture.md) :
+`SR_SUBSCR_NO_THREAD` + `sr_get_event_pipe`/`sr_subscription_process_events`
+dans la boucle `poll` (250 ms) — API confirmée dans `sysrepo.h` — mais le
+drainage n’est câblé nulle part. **Options réelles :** A) découper en
+`notification-sse` (groupe 09, `simple`) : stream NETCONF publié via
+`sr_module_change_subscribe` NO_THREAD + SSE minimal (header 200
+`text/event-stream`, chunks DATA, pas de replay) ; B) abandonner le
+stream NETCONF, SSE uniquement pour les abonnements RFC 8650 (dépend de
+`notification-subscriptions`) ; C) laisser le point en l’état et passer
+au suivant. **Ne pas deviner** : la source (change vs notif) et le
+profil de démarrage (A/B) changent toute l’architecture du point.
+
+**export**
+
+> Contexte : serveur RESTCONF C/h2c, sysrepo 5.5.2, 1 thread objectif
+> (asynchrone, oper push prioritaire, `SR_SUBSCR_NO_THREAD` pour change/
+> notif). Lecture préalable : `doc/roadmap/groups/01-rfc8040-core.md`
+> (point `notifications`), `doc/roadmap/groups/09-notification-actions.md`
+> (`notification-sse`), `AGENTS.md` (Modèle de threads), `src/http.c`
+> (dispatch synchrone, poll 250 ms), `src/store.c` (`rc_store_push_oper`).
+> Question précise : quelle source de notification retenir pour le premier
+> stream (diffs `sr_module_change_subscribe` vs notifications publiées
+> `sr_notif_subscribe`) et quel profil SSE de démarrage (A : NETCONF
+> minimal ; B : SSE seulement pour abonnements RFC 8650) ? Livrable :
+> réponse consignée dans la Q&A du point ; l’implémentation suit
+> ensuite en une passe découpée (`notification-sse`).
+
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | notifications (RFC 8040 §6 + RFC 5277 §4) : quel profil retenir — SSE seul, dynamiques, configurés, YANG-Push — et comment annoncer retry/event/id/Last-Event-ID ? | (Agent 2026-12-27) Profils déjà actés le 2026-12-18 (tous RESTCONF). Ordre proposé : SSE NETCONF, dynamiques (RFC 8650), YANG-Push (RFC 8641), configurés (RFC 8639 §2.5). Aucune annonce pour `retry` (MAY), `event`/`id` (SHOULD NOT) ; `Last-Event-ID` seulement si `id` est envoyé (RFC 8040 §6.4). |
+| 2026-12-31 | Agent | notifications : source des notifications (diffs `sr_module_change_subscribe` vs notifications publiées `sr_notif_subscribe`) et profil SSE de démarrage (stream NETCONF minimal vs SSE seulement pour abonnements RFC 8650) ? | **En attente** — point passé en `blocked`/`ambiguous` ; voir bloc `export` du point. L’asynchrone (`SR_SUBSCR_NO_THREAD` + event pipe dans la boucle `poll`) est prioritaire dans les deux cas. |
 ## Q&A
 
 | Date | De | Question | Réponse |

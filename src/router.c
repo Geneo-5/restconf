@@ -1878,28 +1878,41 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 /* mutation flux (édition + RPC)                                        */
 /* ------------------------------------------------------------------ */
 
-/* Map an edit/apply failure to a status + error-tag (consigné : pas de
- * error-path ; VALIDATION_FAILED et INVAL_ARG → 400 invalid-value). */
-static int
+/* Map a sysrepo failure to status + error-tag (RFC 8040 §7 table, errata
+ * EID 7311 for missing-element handled by the caller; no error-path, no
+ * error-message — generic info, no internals leak). Shared by edits and
+ * RPC invocations. Codes are the sr_error_t enum values (sysrepo_types.h):
+ * 1 INVAL_ARG, 2 LY, 3 SYS, 4 NO_MEMORY, 5 NOT_FOUND, 6 EXISTS, 7
+ * INTERNAL, 8 UNSUPPORTED, 9 VALIDATION_FAILED, 10 OPERATION_FAILED,
+ * 11 UNAUTHORIZED, 12 LOCKED, 13 TIME_OUT, 14/15 CALLBACK_*. */
+int
 rc_router_edit_status(int ret, const char **tag_out)
 {
 	switch (ret) {
-	case 1: /* SR_ERR_INVAL_ARG */
-	case 9: /* SR_ERR_VALIDATION_FAILED */
+	case 1: /* INVAL_ARG */
+	case 9: /* VALIDATION_FAILED */
 		*tag_out = "invalid-value";
 		return 400;
-	case 5: /* SR_ERR_NOT_FOUND */
+	case 5: /* NOT_FOUND */
 		*tag_out = "unknown-element";
 		return 404;
-	case 6: /* SR_ERR_EXISTS */
+	case 6: /* EXISTS */
 		*tag_out = "resource-denied";
 		return 409;
-	case 11: /* SR_ERR_UNAUTHORIZED */
+	case 8: /* UNSUPPORTED */
+		*tag_out = "operation-not-supported";
+		return 501;
+	case 11: /* UNAUTHORIZED */
 		*tag_out = "access-denied";
 		return 403;
+	case 12: /* LOCKED */
+		*tag_out = "lock-denied";
+		return 409;
 	default:
 		*tag_out = NULL;
-		return 500;
+		return 500; /*
+		               LY/SYS/NO_MEMORY/INTERNAL/OPERATION_FAILED/TIME_OUT/CALLBACK
+		             */
 	}
 }
 
@@ -2793,13 +2806,10 @@ rc_router_rpc_flux(rc_router_t *r, const rc_http_request_t *req,
 	ret = rc_store_rpc(session, tree, &data);
 	rc_encode_tree_free(tree);
 	if (ret != 0) {
-		if (ret == 11) { /* SR_ERR_UNAUTHORIZED */
-			rc_router_rpc_fail(r, req, resp, &id, session, 403,
-				"access-denied");
-		} else {
-			rc_router_rpc_fail(r, req, resp, &id, session, 500,
-				NULL);
-		}
+		const char *tag = NULL;
+		int status = rc_router_edit_status(ret, &tag);
+
+		rc_router_rpc_fail(r, req, resp, &id, session, status, tag);
 		return;
 	}
 	if (rc_router_rpc_pose(r, resp, data, out_fmt) != 0) {
