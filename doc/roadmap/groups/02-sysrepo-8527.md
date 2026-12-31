@@ -19,9 +19,11 @@ d’interprétation sont marqués. Voir aussi `rfc-profiles-audit` et
 ## Items
 
 ### session-lifecycle — Cycle de vie session
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
+
+**Fait (2026-12-31)** : extraction du claim `nc-id` (contrat `doc/jwt-profile.md`) — `rc_extract_nc_id` dans la couche `auth` (absent → 0, non-entier/négatif/overflow → token rejeté, uniform 401) ; `rc_identity_t.nc_id` propagé par `rc_router_flux_begin` à `rc_store_session_set_orig(session, sub, nc_id)`. Propagation prouvée de bout en bout par un test d'intégration (callback `sr_module_change_subscribe` DONE_ONLY lisant la session implicite : `orig_name` = `netopeer2`, chunk #0 = NCID, chunk #1 = sub). Atomicité vérifiée : test multi-modules (changement valide `enable-nacm` + interface sans le leaf `type` mandatory) — `sr_apply_changes` échoue et le changement valide n'est pas persisté (lecture fraîche : `enable-nacm` toujours `true`). Portée consignée : écritures sur `running` uniquement, pas d'`error-option`/`rollback-on-error` (NETCONF non exposé) ; candidate non exposé (voir `datastores-8527`/`datastore-profile`).
 
 `sr_connect` → `sr_session_start(conn, datastore, &session)` → `sr_get_subtree`
 / `sr_edit_batch` / `sr_rpc_send_tree` → `sr_disconnect` ; couche `store` (voir
@@ -64,6 +66,7 @@ tokens de cette session — extraction côté RESTCONF programmée, non impléme
 |---|---|---|---|
 | 2026-12-18 | Audit | session-lifecycle (RFC 6241 §7.2/§8.5 + RFC 8527) : quelle garantie d'atomicité sysrepo offre-t-il — faut-il documenter candidate/running et vérifier rollback-on-error ? | (Agent 2026-12-27) `rollback-on-error` est une capability conditionnelle (RFC 6241 §8.5) et NETCONF n'est pas exposé : RESTCONF n'offre pas d'`error-option`. Documenter « écritures sur running uniquement » et ne revendiquer l'atomicité de `sr_apply_changes` qu'après un test d'échec multi-modules. |
 | 2026-12-27 | Propriétaire | Claim `nc-id` : un identifiant par session ou par token ? | Un identifiant par session (uint32, 0 si absent ; contrat dans `doc/jwt-profile.md`). Extraction côté serveur non implémentée. |
+| 2026-12-31 | Agent | Extraction `nc-id` implémentée ? Atomicité `sr_apply_changes` prouvée ? | Oui : `rc_extract_nc_id` (absent→0, invalide→401) → `rc_identity_t.nc_id` → `rc_store_session_set_orig(..., nc_id)` ; propagation vérifiée dans un callback DONE_ONLY (orig_name/netopeer2, chunks NCID+sub). Test multi-modules : apply rejeté (mandatory manquant), changement valide non persisté. |
 
 ### datastores-8527 — Datastores RFC 8527
 **Status:** in_progress

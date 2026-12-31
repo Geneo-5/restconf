@@ -59,7 +59,7 @@ ensure_keys(void)
 static char *
 mint(const char *iss, const char *sub, int set_sub, int set_exp,
 	int exp_offset, const char *typ, const unsigned char *key,
-	size_t keylen)
+	size_t keylen, int nc_kind, long nc_id)
 {
 	jwk_set_t *ring = jwks_create_fromkey(( const char * )key, keylen,
 		    JWK_KEY_TRY_HMAC);
@@ -97,6 +97,19 @@ mint(const char *iss, const char *sub, int set_sub, int set_exp,
 	}
 	if (set_exp) {
 		jwt_builder_time_offset(b, JWT_CLAIM_EXP, exp_offset);
+	}
+	if (nc_kind == 1) {
+		jwt_value_t nc;
+
+		jwt_set_SET_INT(&nc, "nc-id", nc_id);
+		nc.replace = 1;
+		jwt_builder_claim_set(b, &nc);
+	} else if (nc_kind == 2) {
+		jwt_value_t nc;
+
+		jwt_set_SET_STR(&nc, "nc-id", "42");
+		nc.replace = 1;
+		jwt_builder_claim_set(b, &nc);
 	}
 	char *tok = jwt_builder_generate(b);
 
@@ -171,7 +184,7 @@ Test(Auth, valid_token_yields_identity)
 {
 	ensure_keys();
 	char *tok = mint("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
-		    sizeof(TEST_KEY));
+		    sizeof(TEST_KEY), 0, 0);
 
 	cr_assert_not_null(tok, "mint valid token");
 	char *h = bearer(tok);
@@ -228,7 +241,7 @@ Test(Auth, wrong_key_rejected)
 {
 	ensure_keys();
 	char *tok = mint("issuer-a", "user-1", 1, 1, 3600, NULL, OTHER_KEY,
-		    sizeof(OTHER_KEY));
+		    sizeof(OTHER_KEY), 0, 0);
 
 	cr_assert_not_null(tok, "mint token with wrong key");
 	char *h = bearer(tok);
@@ -243,7 +256,7 @@ Test(Auth, missing_sub_rejected)
 {
 	ensure_keys();
 	char *tok = mint("issuer-a", NULL, 0, 1, 3600, NULL, TEST_KEY,
-		    sizeof(TEST_KEY));
+		    sizeof(TEST_KEY), 0, 0);
 
 	cr_assert_not_null(tok, "mint token without sub");
 	char *h = bearer(tok);
@@ -258,7 +271,7 @@ Test(Auth, missing_exp_rejected)
 {
 	ensure_keys();
 	char *tok = mint("issuer-a", "user-1", 1, 0, 0, NULL, TEST_KEY,
-		    sizeof(TEST_KEY));
+		    sizeof(TEST_KEY), 0, 0);
 
 	cr_assert_not_null(tok, "mint token without exp");
 	char *h = bearer(tok);
@@ -273,7 +286,7 @@ Test(Auth, expired_token_rejected)
 {
 	ensure_keys();
 	char *tok = mint("issuer-a", "user-1", 1, 1, -60, NULL, TEST_KEY,
-		    sizeof(TEST_KEY));
+		    sizeof(TEST_KEY), 0, 0);
 
 	cr_assert_not_null(tok, "mint expired token");
 	char *h = bearer(tok);
@@ -288,7 +301,7 @@ Test(Auth, wrong_typ_rejected)
 {
 	ensure_keys();
 	char *tok = mint("issuer-a", "user-1", 1, 1, 3600, "JWT", TEST_KEY,
-		    sizeof(TEST_KEY));
+		    sizeof(TEST_KEY), 0, 0);
 
 	cr_assert_not_null(tok, "mint token with wrong typ");
 	char *h = bearer(tok);
@@ -303,7 +316,7 @@ Test(Auth, unknown_issuer_rejected)
 {
 	ensure_keys();
 	char *tok = mint("issuer-unknown", "user-1", 1, 1, 3600, NULL, TEST_KEY,
-		    sizeof(TEST_KEY));
+		    sizeof(TEST_KEY), 0, 0);
 
 	cr_assert_not_null(tok, "mint token for unknown issuer");
 	char *h = bearer(tok);
@@ -322,7 +335,7 @@ Test(Auth, oversized_token_rejected)
 	memset(big_sub, 'u', sizeof(big_sub) - 1);
 	big_sub[sizeof(big_sub) - 1] = '\0';
 	char *tok = mint("issuer-a", big_sub, 1, 1, 3600, NULL, TEST_KEY,
-		    sizeof(TEST_KEY));
+		    sizeof(TEST_KEY), 0, 0);
 
 	cr_assert_not_null(tok, "mint oversized token");
 	cr_assert_gt(strlen(tok), 16384, "token exceeds max size");
@@ -373,6 +386,66 @@ Test(Auth, invalid_base64url_rejected)
 
 	cr_assert_eq(rc_auth_validate(h, &id), -1,
 		"invalid base64url rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, nc_id_extracted_when_present)
+{
+	ensure_keys();
+	char *tok = mint("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 1, 424242);
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint nc-id token");
+	cr_assert_eq(rc_auth_validate(h, &id), 0, "nc-id token accepted");
+	cr_assert_eq(id.nc_id, 424242u, "nc-id propagated");
+	rc_identity_free(&id);
+	free(h);
+	free(tok);
+}
+
+Test(Auth, nc_id_absent_defaults_zero)
+{
+	ensure_keys();
+	char *tok = mint("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0);
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token without nc-id");
+	cr_assert_eq(rc_auth_validate(h, &id), 0, "absent nc-id tolerated");
+	cr_assert_eq(id.nc_id, 0u, "absent nc-id reads 0");
+	rc_identity_free(&id);
+	free(h);
+	free(tok);
+}
+
+Test(Auth, nc_id_negative_rejected)
+{
+	ensure_keys();
+	char *tok = mint("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 1, -1);
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint negative nc-id");
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "negative nc-id rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, nc_id_string_type_rejected)
+{
+	ensure_keys();
+	char *tok = mint("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 2, 0);
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint string nc-id");
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "string nc-id rejected");
 	free(h);
 	free(tok);
 }

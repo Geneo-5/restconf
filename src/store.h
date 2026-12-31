@@ -57,13 +57,13 @@ void rc_store_session_stop(rc_store_session_t *session);
 
 /* Set the event originator on a session in the netopeer2 format: channel
  * "netopeer2" (the only orig_name sysrepo special-cases — changed-by extracts
- * the JWT sub from chunk #2) plus two chunks — NCID (uint32, 0: no NETCONF
- * session exists, session-id reads "0") and @p identity (the JWT sub,
- * NUL-terminé). Notification subscribers read both via
+ * the JWT sub from chunk #2) plus two chunks — NCID (uint32 from the JWT
+ * "nc-id" claim, 0 when absent — session-id then reads "0") and @p identity
+ * (the JWT sub, NUL-terminé). Notification subscribers read both via
  * sr_session_get_orig_name/get_orig_data. Returns 0 on success, a sysrepo
  * error code otherwise. */
 int rc_store_session_set_orig(rc_store_session_t *session,
-	const char *identity);
+	const char *identity, uint32_t nc_id);
 
 /* Retrieve a subtree via sr_get_data with an optional max_depth (0 = unlimited,
  * 1 = no descendants; list keys are always returned) and operational flags

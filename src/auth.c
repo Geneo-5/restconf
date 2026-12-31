@@ -350,6 +350,32 @@ rc_checker_setup(jwt_checker_t *checker, const jwk_item_t *item, jwt_alg_t alg)
 	return 0;
 }
 
+/* Optional owner claim "nc-id" (doc/jwt-profile.md): uint32 per edit
+ * session, absent means 0. A present claim that is not an integer in
+ * [0, UINT32_MAX] rejects the token — a malformed session id must not
+ * silently degrade to 0. */
+static int
+rc_extract_nc_id(jwt_t *jwt, uint32_t *out)
+{
+	jwt_value_t nc_id = {0};
+
+	jwt_set_GET_INT(&nc_id, "nc-id");
+	switch (jwt_claim_get(jwt, &nc_id)) {
+	case JWT_VALUE_ERR_NONE:
+		if ((nc_id.int_val < 0) ||
+		        (( uint64_t )nc_id.int_val > UINT32_MAX)) {
+			return -1;
+		}
+		*out = ( uint32_t )nc_id.int_val;
+		return 0;
+	case JWT_VALUE_ERR_NOEXIST:
+		*out = 0;
+		return 0;
+	default:
+		return -1;
+	}
+}
+
 static int
 rc_extract(jwt_t *jwt, rc_identity_t *identity)
 {
@@ -366,6 +392,9 @@ rc_extract(jwt_t *jwt, rc_identity_t *identity)
 		return -1;
 	}
 	if ((jwt_claim_get(jwt, &iss) != JWT_VALUE_ERR_NONE) || !iss.str_val) {
+		return -1;
+	}
+	if (rc_extract_nc_id(jwt, &identity->nc_id) != 0) {
 		return -1;
 	}
 	identity->sub = strdup(sub.str_val);

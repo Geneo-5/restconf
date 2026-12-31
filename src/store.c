@@ -113,11 +113,10 @@ rc_store_session_stop(rc_store_session_t *session)
 }
 
 int
-rc_store_session_set_orig(rc_store_session_t *session, const char *identity)
+rc_store_session_set_orig(rc_store_session_t *session, const char *identity,
+	uint32_t nc_id)
 {
 	sr_session_ctx_t *raw;
-	uint32_t nc_id = 0; /* no NETCONF session exists — session-id reads "0"
-	                     */
 	int ret;
 
 	if (!session || !identity) {

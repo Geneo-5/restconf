@@ -1870,7 +1870,7 @@ rc_router_flux_begin(rc_router_t *r, const rc_http_request_t *req,
 	 * emits (notification subscribers read changed-by from chunk #2).
 	 * Fatal like NACM — losing the origin silently would be worse than
 	 * rejecting the request. */
-	ret = rc_store_session_set_orig(*sess_out, id->sub);
+	ret = rc_store_session_set_orig(*sess_out, id->sub, id->nc_id);
 	if (ret != 0) {
 		rc_router_error(r, req, resp, 500, NULL, 0);
 		rc_store_session_stop(*sess_out);

@@ -20,6 +20,10 @@ typedef struct {
 	char *sub;      /* subject — the identity handed to NACM */
 	char *iss;      /* issuer — available for audit and mapping */
 	char *alg;      /* verified algorithm, e.g. "HS256" */
+	uint32_t nc_id; /* owner claim "nc-id": per-edit-session id
+	                    (doc/jwt-profile.md);
+	                 * 0 when absent — pushed as the netopeer2 orig_data
+	                 *   chunk #1 */
 } rc_identity_t;
 
 /* Parse and verify an "Authorization: Bearer <token>" header value.
