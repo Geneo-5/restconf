@@ -166,3 +166,83 @@ Test(Query, uri_point_rejects_no_slash)
 	cr_assert_eq(rc_store_uri_point("%2F", out, sizeof(out)), -1,
 		"bare slash rejected");
 }
+
+/* §4.8.2/§4.8.3 — API / operations query: depth + fields only. */
+
+Test(Query, api_empty_query)
+{
+	char fields[512] = "x";
+	int depth = 99;
+
+	cr_assert_eq(rc_router_api_parse_query("", fields, sizeof(fields),
+		    &depth), 0, "empty query is valid");
+	cr_assert_str_eq(fields, "", "fields empty");
+	cr_assert_eq(depth, -1, "depth unlimited");
+}
+
+Test(Query, api_fields_only)
+{
+	char fields[512] = "";
+	int depth = 99;
+
+	cr_assert_eq(rc_router_api_parse_query("fields=data", fields,
+		    sizeof(fields), &depth), 0, "fields only");
+	cr_assert_str_eq(fields, "data", "fields value");
+	cr_assert_eq(depth, -1, "depth unlimited");
+}
+
+Test(Query, api_depth_and_fields_any_order)
+{
+	char fields[512] = "";
+	int depth = 0;
+
+	cr_assert_eq(rc_router_api_parse_query("depth=2&fields=data",
+		    fields, sizeof(fields), &depth), 0, "depth first");
+	cr_assert_eq(depth, 2, "depth parsed");
+	cr_assert_str_eq(fields, "data", "fields parsed");
+	cr_assert_eq(rc_router_api_parse_query("fields=operations&depth=1",
+		    fields, sizeof(fields), &depth), 0, "fields first");
+	cr_assert_eq(depth, 1, "depth parsed (reversed)");
+	cr_assert_str_eq(fields, "operations", "fields parsed (reversed)");
+}
+
+Test(Query, api_depth_unbounded)
+{
+	char fields[512] = "x";
+	int depth = 99;
+
+	cr_assert_eq(rc_router_api_parse_query("depth=unbounded", fields,
+		    sizeof(fields), &depth), 0, "unbounded accepted");
+	cr_assert_eq(depth, -1, "unbounded = -1");
+	cr_assert_str_eq(fields, "", "fields empty");
+}
+
+Test(Query, api_rejects_unknown_and_duplicate)
+{
+	char fields[512];
+	int depth;
+
+	cr_assert_eq(rc_router_api_parse_query("with-defaults=explicit",
+		    fields, sizeof(fields), &depth), -1,
+		"with-defaults not API");
+	cr_assert_eq(rc_router_api_parse_query("depth=1&depth=2", fields,
+		    sizeof(fields), &depth), -1, "duplicate depth");
+	cr_assert_eq(rc_router_api_parse_query("fields=a&fields=b", fields,
+		    sizeof(fields), &depth), -1, "duplicate fields");
+	cr_assert_eq(rc_router_api_parse_query("depth=0", fields,
+		    sizeof(fields), &depth), -1, "depth 0 rejected");
+	cr_assert_eq(rc_router_api_parse_query("depth=65536", fields,
+		    sizeof(fields), &depth), -1, "depth > 65535 rejected");
+	cr_assert_eq(rc_router_api_parse_query("depth=1.5", fields,
+		    sizeof(fields), &depth), -1, "fractional depth rejected");
+	cr_assert_eq(rc_router_api_parse_query("depth=", fields,
+		    sizeof(fields), &depth), -1, "empty depth rejected");
+	cr_assert_eq(rc_router_api_parse_query("fields=", fields,
+		    sizeof(fields), &depth), -1, "empty fields rejected");
+	cr_assert_eq(rc_router_api_parse_query("depth", fields,
+		    sizeof(fields), &depth), -1, "bare depth rejected");
+	cr_assert_eq(rc_router_api_parse_query("depth=1&", fields,
+		    sizeof(fields), &depth), -1, "trailing & rejected");
+	cr_assert_eq(rc_router_api_parse_query(NULL, fields, sizeof(fields),
+		    &depth), 0, "NULL query = empty");
+}

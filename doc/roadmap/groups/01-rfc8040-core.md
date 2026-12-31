@@ -643,7 +643,7 @@ le détail `error-app-tag`/`error-info` relève de `error-contract`
 (groupe 06).
 
 ### read-query-params — Query params lecture
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -652,9 +652,14 @@ Paramètres selon leur ressource et leur méthode (§4.8–§4.8.9) : `content`,
 `start-time` et `stop-time` uniquement pour les event streams ; `insert` et
 `point` pour POST/PUT, pas pour les notifications. `with-origin` suit RFC 8527
 §3.2.2 et `with-immutability` RFC 10099 §4.2.2. HEAD suit GET (§4.2).
-**Audit :** l’API n’accepte pas toute query avec 400 : `depth` et `fields`
-sont autorisés sur API si supportés. La matrice complète, les capabilities et
-les erreurs sont à réviser dans `query-matrix` ; le point reste `in_progress`.
+**Implémenté (2026-12-31) :** matrice appliquée — lecture data/datastore :
+`depth` (via `sr_get_data` max_depth), `content`, `with-defaults`,
+`with-origin` (operational uniquement), `fields` ; API / `operations` :
+`depth` + `fields` uniquement (`rc_router_api_parse_query`, chaque param au
+plus une fois, sinon 400 `invalid-value`). Le `depth` sur arbre conceptuel
+passe par `rc_encode_prune_depth` (duplication libyang, profondeur 1 = nœuds
+de premier niveau seuls), appliqué avant `fields`. La matrice complète
+méthode×ressource reste à consolider dans `query-matrix`.
 
 
 **Q&A**

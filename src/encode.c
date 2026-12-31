@@ -1762,6 +1762,79 @@ rc_encode_prune_fields(const void *tree, const char *expr,
 	return 0;
 }
 
+/* Duplicate @p node (shell only) and, when depth > 1, its children
+ * recursively with depth-1. Returns the new node or NULL on failure.
+ * depth 1 keeps the node itself with no children. */
+static struct lyd_node *
+rc_depth_dup(const struct lyd_node *node, struct lyd_node *parent, int depth)
+{
+	struct lyd_node *dup = NULL;
+	const struct lyd_node *child;
+	struct lyd_node *last = NULL;
+
+	if (lyd_dup_single(node, parent, 0, &dup) != LY_SUCCESS) {
+		return NULL;
+	}
+	if (depth <= 1) {
+		return dup;
+	}
+	for (child = lyd_child(( struct lyd_node * )node); child;
+	        child = child->next) {
+		struct lyd_node *cdup = rc_depth_dup(child, dup, depth - 1);
+
+		if (!cdup) {
+			lyd_free_siblings(dup);
+			return NULL;
+		}
+		if (last) {
+			last->next = cdup;
+			cdup->prev = last;
+		} else {
+			lyd_insert_child(dup, cdup);
+		}
+		last = cdup;
+	}
+	return dup;
+}
+
+/* §4.8.2 — depth on a conceptual (synthetic) tree: keep @p depth levels
+ * below the root (depth 1 = top-level nodes only, no children). The source
+ * tree is NOT modified. On success fills *pruned_out with a NEW tree —
+ * caller frees with rc_encode_tree_free(). Returns 0 on success, -1 on
+ * invalid argument (NULL tree / depth < 1), -2 on tree failure. */
+int
+rc_encode_prune_depth(const void *tree, int depth, void **pruned_out)
+{
+	const struct lyd_node *src;
+	struct lyd_node *first = NULL, *prev = NULL;
+
+	if (!tree || !pruned_out || (depth < 1)) {
+		return -1;
+	}
+	*pruned_out = NULL;
+	for (src = ( const struct lyd_node * )tree; src; src = src->next) {
+		struct lyd_node *dst = rc_depth_dup(src, NULL, depth);
+
+		if (!dst) {
+			lyd_free_siblings(first);
+			return -2;
+		}
+		if (prev) {
+			prev->next = dst;
+			dst->prev = prev;
+		} else {
+			first = dst;
+			dst->prev = dst;   /* placeholder — closed below */
+		}
+		prev = dst;
+	}
+	if (first && (first != prev)) {
+		first->prev = prev;
+	}
+	*pruned_out = first;
+	return 0;
+}
+
 /* §4.8.5/§4.8.6 — ordered-by-user node helpers. */
 
 /* Build the anchor predicate for a duplicate-instance list/leaf-list (its

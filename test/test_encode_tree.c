@@ -626,3 +626,58 @@ Test(EncodeTree, operations_tree_lists_rpcs_only)
 	rc_encode_tree_free(tree);
 	et_teardown(ctx, dir, yang);
 }
+
+/* §4.8.2 — prune_depth on the album tree. */
+
+Test(EncodeTree, prune_depth_levels)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	struct lyd_node *album = et_build_album(ctx);
+	void *pruned = NULL;
+	char *out = NULL;
+
+	cr_assert_not_null(ctx, "setup");
+	cr_assert_not_null(album, "album built");
+
+	cr_assert_eq(rc_encode_prune_depth(album, 1, &pruned), 0, "depth 1");
+	cr_assert_eq(rc_encode_print_api(pruned, RC_ENCODE_JSON, &out), 0,
+		"depth 1 printed");
+	cr_assert_not_null(strstr(out, "\"test-encode-tree:album\""),
+		"depth 1 keeps album");
+	cr_assert_null(strstr(out, "genre"), "depth 1 drops children");
+	cr_assert_null(strstr(out, "admin"), "depth 1 drops containers");
+	free(out);
+	out = NULL;
+	rc_encode_tree_free(pruned);
+	pruned = NULL;
+
+	cr_assert_eq(rc_encode_prune_depth(album, 2, &pruned), 0, "depth 2");
+	cr_assert_eq(rc_encode_print_api(pruned, RC_ENCODE_JSON, &out), 0,
+		"depth 2 printed");
+	cr_assert_not_null(strstr(out, "\"genre\""), "depth 2 keeps leaf");
+	cr_assert_not_null(strstr(out, "\"admin\""), "depth 2 keeps container");
+	cr_assert_null(strstr(out, "label"), "depth 2 drops grandchildren");
+	free(out);
+	out = NULL;
+	rc_encode_tree_free(pruned);
+	pruned = NULL;
+
+	cr_assert_eq(rc_encode_prune_depth(album, 3, &pruned), 0, "depth 3");
+	cr_assert_eq(rc_encode_print_api(pruned, RC_ENCODE_JSON, &out), 0,
+		"depth 3 printed");
+	cr_assert_not_null(strstr(out, "\"label\""), "depth 3 keeps label");
+	cr_assert_not_null(strstr(out, "\"sub\""), "depth 3 keeps sub");
+	cr_assert_null(strstr(out, "deep"), "depth 3 drops deep leaf");
+	free(out);
+	rc_encode_tree_free(pruned);
+
+	cr_assert_eq(rc_encode_prune_depth(album, 0, &pruned), -1,
+		"depth 0 rejected");
+	cr_assert_eq(rc_encode_prune_depth(album, -1, &pruned), -1,
+		"depth -1 rejected");
+	cr_assert_eq(rc_encode_prune_depth(NULL, 1, &pruned), -1,
+		"NULL tree rejected");
+	rc_encode_tree_free(album);
+	et_teardown(ctx, dir, yang);
+}

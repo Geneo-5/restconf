@@ -176,6 +176,12 @@ int rc_encode_fields_validate(const char *expr);
 int rc_encode_prune_fields(const void *tree, const char *expr,
 	void **pruned_out);
 
+/* §4.8.2 — depth pruning of a conceptual (synthetic) tree: depth 1 keeps
+ * top-level nodes only. Source tree NOT modified. Fills *pruned_out with
+ * a NEW tree — caller frees with rc_encode_tree_free(). Returns 0 on
+ * success, -1 on invalid argument (depth < 1), -2 on tree failure. */
+int rc_encode_prune_depth(const void *tree, int depth, void **pruned_out);
+
 /* §4.8.5/§4.8.6 — ordered-by-user node kind (mirrors sysrepo's node types).
  * RC_USERORD_NONE = not user-ordered; RC_USERORD_LIST = ordered-by-user list
  * (with keys); RC_USERORD_LEAFLIST = ordered-by-user leaf-list (configuration,

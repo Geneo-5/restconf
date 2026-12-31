@@ -2881,34 +2881,123 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 		is_delete, insert, point);
 }
 
-/* §4.8.3 — parse the API resource query: only a single `fields=<expr>`
- * segment is accepted. Fills *fields (NUL-terminated, cap 512). Returns 0 on
- * success, -1 otherwise (router → 400 invalid-value). */
+/* §4.8.2/§4.8.3 — parse the API / operations query: only `fields=<expr>`
+ * and `depth=<n|unbounded>` segments, each at most once, in any order.
+ * Fills *fields (NUL-terminated, cap 512; empty if absent) and *depth_out
+ * (-1 = unlimited/absent). Returns 0 on success, -1 otherwise (router →
+ * 400 invalid-value). */
 static int
-rc_router_api_parse_fields(const char *query, char *fields, size_t cap)
+rc_router_api_parse_fields_seg(const char *key, const char *val,
+	int *fields_seen, char *fields, size_t cap)
 {
-	const char *eq;
-	size_t klen;
+	if ((strlen(key) != 6) || (strcmp(key, "fields") != 0) ||
+	        *fields_seen || (strlen(val) >= cap)) {
+		return -1;
+	}
+	snprintf(fields, cap, "%s", val);
+	*fields_seen = 1;
+	return 0;
+}
 
-	if (!query || (query[0] == '\0')) {
-		fields[0] = '\0';
+static int
+rc_router_api_parse_depth_seg(const char *key, const char *val,
+	int *depth_seen, int *depth_out)
+{
+	if ((strlen(key) != 5) || (strcmp(key, "depth") != 0) || *depth_seen ||
+	        (rc_router_parse_depth(val, depth_out) != 0)) {
+		return -1;
+	}
+	*depth_seen = 1;
+	return 0;
+}
+
+/* Handle one `key=value` segment (split in place at '='). */
+static int
+rc_router_api_parse_segment(char *seg, int *fields_seen, char *fields,
+	size_t cap, int *depth_seen, int *depth_out)
+{
+	char *eq = strchr(seg, '=');
+
+	if (!eq || (eq == seg) || (eq[1] == '\0')) {
+		return -1;   /* bare key, empty key or empty value */
+	}
+	*eq = '\0';
+	if (rc_router_api_parse_fields_seg(seg, eq + 1, fields_seen, fields,
+		    cap) == 0) {
 		return 0;
 	}
-	if (strchr(query, '&')) {
+	return rc_router_api_parse_depth_seg(seg, eq + 1, depth_seen,
+		    depth_out);
+}
+
+int
+rc_router_api_parse_query(const char *query, char *fields, size_t cap,
+	int *depth_out)
+{
+	char buf[512];
+	char *save, *seg;
+	int fields_seen = 0, depth_seen = 0;
+
+	*depth_out = -1;
+	fields[0] = '\0';
+	if (!query || (query[0] == '\0')) {
+		return 0;
+	}
+	if (strlen(query) >= sizeof(buf)) {
 		return -1;
 	}
-	eq = strchr(query, '=');
-	if (!eq) {
-		return -1;
+	memcpy(buf, query, strlen(query) + 1);
+	save = buf;
+	for ( ;; ) {
+		seg = save;
+		save = strchr(seg, '&');
+		if (save) {
+			*save++ = '\0';
+		}
+		if (rc_router_api_parse_segment(seg, &fields_seen, fields, cap,
+			    &depth_seen, depth_out) != 0) {
+			return -1;
+		}
+		if (!save) {
+			break;
+		}
 	}
-	klen = ( size_t )(eq - query);
-	if ((klen != 6) || (memcmp(query, "fields", 6) != 0)) {
-		return -1;
+	return 0;
+}
+
+/* Apply §4.8.2 depth then §4.8.3 fields to a synthetic tree. Sets
+ * *print_tree to src, *depth_tree or *pruned (caller frees both when
+ * non-NULL). Returns 0 on success, 1 on fields grammar failure (→ 400),
+ * 2 on tree failure (→ 500). */
+static int
+rc_router_apply_query_prunes(const void *src, int depth, const char *fields,
+	const void **print_tree, void **depth_tree, void **pruned)
+{
+	const void *base = src;
+	int ret;
+
+	*depth_tree = NULL;
+	*pruned = NULL;
+	*print_tree = src;
+	if (depth > 0) {
+		ret = rc_encode_prune_depth(src, depth, depth_tree);
+		if (ret != 0) {
+			return 2;
+		}
+		base = *depth_tree;
 	}
-	if (strlen(eq + 1) >= cap) {
-		return -1;
+	if (fields[0] != '\0') {
+		ret = rc_encode_prune_fields(base, fields, pruned);
+		if (ret == -1) {
+			return 1;
+		}
+		if (ret != 0) {
+			return 2;
+		}
+		*print_tree = *pruned;
+	} else {
+		*print_tree = base;
 	}
-	snprintf(fields, cap, "%s", eq + 1);
 	return 0;
 }
 
@@ -2916,11 +3005,12 @@ rc_router_api_parse_fields(const char *query, char *fields, size_t cap)
  * Fills *out (caller frees). Returns 0 success, 1 grammaire (→ 400), 2 build
  * (→ 500). */
 static int
-rc_router_api_build(rc_router_t *r, const char *fields,
+rc_router_api_build(rc_router_t *r, const char *fields, int depth,
 	rc_encode_format_t fmt, char **out)
 {
 	const void *ctx;
 	void *tree = NULL;
+	void *depth_tree = NULL;
 	void *pruned = NULL;
 	const void *print_tree;
 	int ret;
@@ -2935,29 +3025,22 @@ rc_router_api_build(rc_router_t *r, const char *fields,
 		return 2;
 	}
 	rc_store_release_context(r->store);
-	print_tree = tree;
-	if (fields[0] != '\0') {
-		ret = rc_encode_prune_fields(tree, fields, &pruned);
-		if (ret == -1) {
-			rc_encode_tree_free(tree);
-			return 1;
-		}
-		if (ret != 0) {
-			rc_encode_tree_free(tree);
-			return 2;
-		}
-		print_tree = pruned;
+	ret = rc_router_apply_query_prunes(tree, depth, fields, &print_tree,
+		    &depth_tree, &pruned);
+	if (ret != 0) {
+		rc_encode_tree_free(depth_tree);
+		rc_encode_tree_free(pruned);
+		rc_encode_tree_free(tree);
+		return ret;
 	}
 	if (rc_encode_print_api(print_tree, fmt, out) != 0) {
-		if (pruned) {
-			rc_encode_tree_free(pruned);
-		}
+		rc_encode_tree_free(depth_tree);
+		rc_encode_tree_free(pruned);
 		rc_encode_tree_free(tree);
 		return 2;
 	}
-	if (pruned) {
-		rc_encode_tree_free(pruned);
-	}
+	rc_encode_tree_free(depth_tree);
+	rc_encode_tree_free(pruned);
 	rc_encode_tree_free(tree);
 	return 0;
 }
@@ -2965,11 +3048,12 @@ rc_router_api_build(rc_router_t *r, const char *fields,
 /* Build + print the operations tree. Fills @p out (caller frees).
  * Returns 0 success, 1 grammar (→ 400), 2 build (→ 500). */
 static int
-rc_router_operations_build(rc_router_t *r, const char *fields,
+rc_router_operations_build(rc_router_t *r, const char *fields, int depth,
 	rc_encode_format_t fmt, char **out)
 {
 	const void *ctx;
 	void *tree = NULL;
+	void *depth_tree = NULL;
 	void *pruned = NULL;
 	const void *print_tree;
 	int ret;
@@ -2983,35 +3067,29 @@ rc_router_operations_build(rc_router_t *r, const char *fields,
 		return 2;
 	}
 	rc_store_release_context(r->store);
-	print_tree = tree;
-	if (fields[0] != '\0') {
-		ret = rc_encode_prune_fields(tree, fields, &pruned);
-		if (ret == -1) {
-			rc_encode_tree_free(tree);
-			return 1;
-		}
-		if (ret != 0) {
-			rc_encode_tree_free(tree);
-			return 2;
-		}
-		print_tree = pruned;
+	ret = rc_router_apply_query_prunes(tree, depth, fields, &print_tree,
+		    &depth_tree, &pruned);
+	if (ret != 0) {
+		rc_encode_tree_free(depth_tree);
+		rc_encode_tree_free(pruned);
+		rc_encode_tree_free(tree);
+		return ret;
 	}
 	if (rc_encode_print_api(print_tree, fmt, out) != 0) {
-		if (pruned) {
-			rc_encode_tree_free(pruned);
-		}
+		rc_encode_tree_free(depth_tree);
+		rc_encode_tree_free(pruned);
 		rc_encode_tree_free(tree);
 		return 2;
 	}
-	if (pruned) {
-		rc_encode_tree_free(pruned);
-	}
+	rc_encode_tree_free(depth_tree);
+	rc_encode_tree_free(pruned);
 	rc_encode_tree_free(tree);
 	return 0;
 }
 
 /* §3.3.2 — {+restconf}/operations listing. JWT required, like the
- * API resource. Fields allowed (§4.8.3); other parameters -> 400. */
+ * API resource. depth + fields allowed (§4.8.2/§4.8.3); other
+ * parameters -> 400. */
 static void
 rc_router_operations_resource(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, int is_head)
@@ -3020,6 +3098,7 @@ rc_router_operations_resource(rc_router_t *r, const rc_http_request_t *req,
 	char path[RC_HTTP_PATH_MAX];
 	char query[256];
 	char fields[512];
+	int depth;
 	rc_encode_format_t fmt;
 	char *out = NULL;
 	size_t out_len;
@@ -3031,7 +3110,8 @@ rc_router_operations_resource(rc_router_t *r, const rc_http_request_t *req,
 	rc_identity_free(&id);
 	rc_router_split_path(req->path, path, sizeof(path), query,
 		sizeof(query));
-	if (rc_router_api_parse_fields(query, fields, sizeof(fields)) != 0) {
+	if (rc_router_api_parse_query(query, fields, sizeof(fields),
+		    &depth) != 0) {
 		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
 		return;
 	}
@@ -3045,7 +3125,7 @@ rc_router_operations_resource(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_error(r, req, resp, 406, "invalid-value", is_head);
 		return;
 	}
-	ret = rc_router_operations_build(r, fields, fmt, &out);
+	ret = rc_router_operations_build(r, fields, depth, fmt, &out);
 	if (ret == 1) {
 		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
 		return;
@@ -3073,8 +3153,8 @@ rc_router_operations_resource(rc_router_t *r, const rc_http_request_t *req,
 
 /* §3.3 — conceptual API resource: data + operations + yang-library-version.
  * JWT required (propriétaire, 2026-12-27) — answered after auth, like any
- * protected resource. §4.8.3 allows the fields parameter on it; any other
- * parameter → 400 invalid-value. */
+ * protected resource. §4.8.2/§4.8.3 allow depth and fields on it;
+ * any other parameter → 400 invalid-value. */
 static void
 rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, int is_head)
@@ -3083,6 +3163,7 @@ rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 	char path[RC_HTTP_PATH_MAX];
 	char query[256];
 	char fields[512];
+	int depth;
 	rc_encode_format_t fmt;
 	char *out = NULL;
 	size_t out_len;
@@ -3094,7 +3175,8 @@ rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 	rc_identity_free(&id); /* static metadata — identity not needed */
 	rc_router_split_path(req->path, path, sizeof(path), query,
 		sizeof(query));
-	if (rc_router_api_parse_fields(query, fields, sizeof(fields)) != 0) {
+	if (rc_router_api_parse_query(query, fields, sizeof(fields),
+		    &depth) != 0) {
 		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
 		return;
 	}
@@ -3107,7 +3189,7 @@ rc_router_api_resource(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_error(r, req, resp, 406, "invalid-value", is_head);
 		return;
 	}
-	ret = rc_router_api_build(r, fields, fmt, &out);
+	ret = rc_router_api_build(r, fields, depth, fmt, &out);
 	if (ret == 1) {
 		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
 		return;

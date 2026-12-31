@@ -35,6 +35,13 @@ rc_router_t *rc_router_new(const char *root);
  * values and invalid points all return -1. The cross-field rules (before/
  * after require point; point without before/after is rejected) are enforced
  * by the caller. Returns 0 on success, -1 on failure. */
+/* §4.8.2/§4.8.3 — API / operations query: `fields=<expr>` and
+ * `depth=<n|unbounded>` only, each at most once, any order. Fills
+ * *fields (empty if absent) and *depth_out (-1 = unlimited/absent).
+ * Returns 0 on success, -1 otherwise. */
+int rc_router_api_parse_query(const char *query, char *fields, size_t cap,
+	int *depth_out);
+
 int rc_router_parse_mutation_query(const char *query, char *insert_out,
 	size_t insert_cap, char *point_out, size_t point_cap);
 
