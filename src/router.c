@@ -93,8 +93,8 @@ rc_router_capability_uris(size_t *count)
 	return uris;
 }
 
-/* Push the implemented capabilities into operational at startup (owner
-    conseil).
+/* Push the monitoring announcement (capabilities + empty streams, RFC
+ * 8040 §9.1/§9.2) into operational at startup (owner conseil).
  * Log-and-continue — a failure must not prevent the server from serving. */
 static void
 rc_router_push_capabilities(rc_router_t *r)
@@ -111,7 +111,7 @@ rc_router_push_capabilities(rc_router_t *r)
 			"restconf: capabilities push: no context — skipped\n");
 		return;
 	}
-	if (rc_encode_capabilities(ctx, uris, count, &tree) != 0) {
+	if (rc_encode_monitoring_tree(ctx, uris, count, &tree) != 0) {
 		fprintf(stderr,
 			"restconf: capabilities push: build failed — skipped\n");
 		rc_store_release_context(r->store);

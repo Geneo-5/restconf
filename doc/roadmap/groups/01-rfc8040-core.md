@@ -718,7 +718,7 @@ identiquement sur les flux opérationnels) ; `with-immutability` exclue
 | 2026-12-18 | Audit | capabilities (RFC 8040 §9/§9.1/§11.4) : quelles capabilities annoncer — defaults MUST, depth/fields/filter/replay/with-defaults — et comment traiter start-time/stop-time (Appendix B.1.3 vs §9.1.1) ? | (Agent 2026-12-27) `defaults?basic-mode=...` obligatoire (RFC 8040 §9.1.2) ; puis uniquement ce qui fonctionne : `depth`, `fields` (implémenté depuis le 2026-12-18, à annoncer), `with-defaults` (§9.1.1) ; `filter` et `replay` avec les streams. `start-time`/`stop-time` sont couverts par `replay` (§4.8.7, §9.1.1) : pas de capability propre. |
 
 ### monitoring — Monitoring
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 

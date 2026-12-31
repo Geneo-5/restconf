@@ -1053,6 +1053,33 @@ rc_encode_capabilities(const void *ctx, const char * const *uris, size_t count,
 	return 0;
 }
 
+/* §9.1/§9.2 — monitoring tree: restconf-state with capabilities AND an
+ * (empty while no stream is supported) streams container, so the whole
+ * restconf-state node is always served. Same ownership/return contract as
+ * rc_encode_capabilities(). */
+int
+rc_encode_monitoring_tree(const void *ctx, const char * const *uris,
+	size_t count, void **tree_out)
+{
+	const struct ly_ctx *ly_ctx = ( const struct ly_ctx * )ctx;
+	void *caps_tree = NULL;
+	struct lyd_node *root;
+
+	if (!ly_ctx || !tree_out || (!uris && (count > 0))) {
+		return -1;
+	}
+	if (rc_encode_capabilities(ctx, uris, count, &caps_tree) != 0) {
+		return -1;
+	}
+	root = ( struct lyd_node * )caps_tree;
+	if (lyd_new_inner(root, NULL, "streams", 0, NULL) != LY_SUCCESS) {
+		rc_encode_tree_free(caps_tree);
+		return -1;
+	}
+	*tree_out = root;
+	return 0;
+}
+
 int
 rc_encode_api_resource_tree(const void *ctx, const char *revision,
 	void **tree_out)

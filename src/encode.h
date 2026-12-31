@@ -131,6 +131,12 @@ const char *rc_encode_error_tag(int status);
 int rc_encode_capabilities(const void *ctx, const char * const *uris,
 	size_t count, void **tree_out);
 
+/* §9.1/§9.2 — monitoring tree: restconf-state with capabilities and the
+ * streams container (empty while no stream is supported). Same ownership
+ * and return contract as rc_encode_capabilities(). */
+int rc_encode_monitoring_tree(const void *ctx, const char * const *uris,
+	size_t count, void **tree_out);
+
 /* Build + print the conceptual API resource (RFC 8040 §3.3, Appendix B.1.1):
  * {ietf-restconf:restconf: {data: {}, operations: {}, yang-library-version:
  *   rev}}.
