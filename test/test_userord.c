@@ -596,3 +596,69 @@ Test(Userord, re_root_nested)
 	lyd_free_siblings(out);
 	uo_teardown(ctx, dir, yang);
 }
+
+/* Staging on a nested body then re-rooting: the yang:insert meta must
+ * survive the move into the fresh parent chain (edit_flux order). */
+Test(Userord, stage_then_reroot_preserves_meta)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = uo_setup(dir, sizeof(dir), yang, sizeof(yang));
+	struct lyd_node *tree = NULL;
+	struct lyd_node *body = NULL;
+	struct lyd_node *out = NULL;
+	struct lyd_node *child = NULL;
+
+	cr_assert_not_null(ctx, "setup");
+	tree = uo_parse(ctx,
+		    "{\"test-userord:parent\": {\"nested-ll\": [\"v2\"]}}");
+	cr_assert_not_null(tree, "parse");
+	body = uo_child(tree, "nested-ll");
+	cr_assert_not_null(body, "nested-ll child");
+	cr_assert_eq(rc_encode_stage_insert(body, "before", "v1"), 0,
+		"stage accepted");
+	cr_assert_eq(rc_encode_re_root(ctx, "/test-userord:parent", body,
+		    ( void ** )&out), 0, "re-root accepted");
+	child = uo_child(out, "nested-ll");
+	cr_assert_not_null(child, "body grafted");
+	cr_assert_str_eq(uo_meta_value(child, "yang:insert"), "before",
+		"insert meta preserved");
+	cr_assert_str_eq(uo_meta_value(child, "yang:value"), "v1",
+		"anchor meta preserved");
+	lyd_free_siblings(out);
+	uo_teardown(ctx, dir, yang);
+}
+
+/* Probe the predecessor of a nested-list instance: first → first flag,
+ * later → predecessor anchor with all keys in schema order. */
+Test(Userord, probe_predecessor_nested_list)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = uo_setup(dir, sizeof(dir), yang, sizeof(yang));
+	struct lyd_node *tree = NULL;
+	struct lyd_node *parent = NULL;
+	char anchor[512];
+	int first = -1;
+
+	cr_assert_not_null(ctx, "setup");
+	tree = uo_parse(ctx,
+		    "{\"test-userord:parent\": {\"nested-list\": ["
+		    "{\"name\": \"a\", \"val\": 1}, "
+		    "{\"name\": \"b\", \"val\": 2}]}}");
+	cr_assert_not_null(tree, "parse");
+	parent = tree;
+	cr_assert_eq(rc_encode_probe_predecessor(parent,
+		    "nested-list[name='a']", anchor, sizeof(anchor),
+		    &first), 0, "probe first accepted");
+	cr_assert_eq(first, 1, "first instance");
+	cr_assert_str_eq(anchor, "", "no anchor for first");
+	cr_assert_eq(rc_encode_probe_predecessor(parent,
+		    "nested-list[name='b']", anchor, sizeof(anchor),
+		    &first), 0, "probe second accepted");
+	cr_assert_eq(first, 0, "not first");
+	cr_assert_str_eq(anchor, "[name='a']", "predecessor anchor");
+	cr_assert_eq(rc_encode_probe_predecessor(parent,
+		    "nested-list[name='z']", anchor, sizeof(anchor),
+		    &first), -1, "absent target rejected");
+	lyd_free_siblings(tree);
+	uo_teardown(ctx, dir, yang);
+}

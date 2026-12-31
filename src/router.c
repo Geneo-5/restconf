@@ -202,24 +202,97 @@ rc_router_find_header(const rc_http_request_t *req, const char *name)
  * keys, empty values, invalid insert values and invalid points → -1.
  * Cross-field rules (before/after require point; point without
  * before/after) are enforced by the caller. */
-int
-rc_router_parse_mutation_query(const char *query, char *insert_out,
-	size_t insert_cap, char *point_out, size_t point_cap)
+static int
+rc_router_parse_insert_segment(const char *eq, size_t vlen,
+	int *seen, char *out, size_t cap)
 {
-	size_t qlen;
+	char val[16];
+
+	if (*seen) {
+		return -1;
+	}
+	if ((vlen == 0) || (vlen >= sizeof(val))) {
+		return -1;
+	}
+	memcpy(val, eq + 1, vlen);
+	val[vlen] = '\0';
+	if ((strcmp(val, "first") != 0) &&
+	        (strcmp(val, "last") != 0) &&
+	        (strcmp(val, "before") != 0) &&
+	        (strcmp(val, "after") != 0)) {
+		return -1;
+	}
+	if (strlen(val) >= cap) {
+		return -1;
+	}
+	strcpy(out, val);
+	*seen = 1;
+	return 0;
+}
+
+static int
+rc_router_parse_point_segment(const char *eq, size_t vlen,
+	int *seen, char *out, size_t cap)
+{
+	char raw[2048];
+
+	if (*seen) {
+		return -1;
+	}
+	if ((vlen == 0) || (vlen >= sizeof(raw))) {
+		return -1;
+	}
+	memcpy(raw, eq + 1, vlen);
+	raw[vlen] = '\0';
+	if (rc_store_uri_point(raw, out, cap) != 0) {
+		return -1;
+	}
+	*seen = 1;
+	return 0;
+}
+
+static int
+rc_router_parse_one_segment(const char *seg, size_t seg_len,
+	int *insert_seen, int *point_seen,
+	char *insert_out, size_t insert_cap,
+	char *point_out, size_t point_cap)
+{
+	const char *eq;
+	size_t klen, vlen;
+
+	if (seg_len == 0) {
+		return -1;
+	}
+	eq = ( const char * )memchr(seg, '=', seg_len);
+	if (!eq) {
+		return -1;
+	}
+	klen = ( size_t )(eq - seg);
+	vlen = ( size_t )(seg + seg_len - eq - 1);
+	if (klen == 0) {
+		return -1;
+	}
+	if ((klen == 6) && (memcmp(seg, "insert", 6) == 0)) {
+		return rc_router_parse_insert_segment(eq, vlen, insert_seen,
+			    insert_out, insert_cap);
+	}
+	if ((klen == 5) && (memcmp(seg, "point", 5) == 0)) {
+		return rc_router_parse_point_segment(eq, vlen, point_seen,
+			    point_out, point_cap);
+	}
+	return -1;
+}
+
+static int
+rc_router_parse_all_segments(const char *query,
+	char *insert_out, size_t insert_cap,
+	char *point_out, size_t point_cap)
+{
+	size_t qlen = strlen(query);
 	size_t pos = 0;
 	int insert_seen = 0;
 	int point_seen = 0;
 
-	if (!insert_out || (insert_cap == 0) || !point_out || (point_cap == 0)) {
-		return -1;
-	}
-	insert_out[0] = '\0';
-	point_out[0] = '\0';
-	if (!query || !query[0]) {
-		return 0;
-	}
-	qlen = strlen(query);
 	if (qlen >= 2048) {
 		return -1;
 	}
@@ -227,64 +300,57 @@ rc_router_parse_mutation_query(const char *query, char *insert_out,
 		const char *amp = ( const char * )memchr(query + pos, '&',
 			    qlen - pos);
 		const char *seg_end = amp ? amp : query + qlen;
-		const char *eq;
-		size_t klen;
-		size_t vlen;
+		int ret = rc_router_parse_one_segment(query + pos,
+			    ( size_t )(seg_end - (query + pos)),
+			    &insert_seen, &point_seen,
+			    insert_out, insert_cap,
+			    point_out, point_cap);
 
-		if (seg_end - (query + pos) == 0) {
+		if (ret != 0) {
 			return -1;
 		}
-		eq = ( const char * )memchr(query + pos, '=',
-			    ( size_t )(seg_end - (query + pos)));
-		if (!eq) {
-			return -1;
-		}
-		klen = ( size_t )(eq - (query + pos));
-		vlen = ( size_t )(seg_end - eq - 1);
-		if (klen == 0) {
-			return -1;
-		}
-		if ((klen == 6) && (memcmp(query + pos, "insert", 6) == 0)) {
-			char val[16];
-
-			if (insert_seen || (vlen == 0) || (vlen >= sizeof(val))) {
-				return -1;
-			}
-			memcpy(val, eq + 1, vlen);
-			val[vlen] = '\0';
-			if ((strcmp(val, "first") != 0) &&
-			        (strcmp(val, "last") != 0) &&
-			        (strcmp(val, "before") != 0) &&
-			        (strcmp(val, "after") != 0)) {
-				return -1;
-			}
-			if (strlen(val) >= insert_cap) {
-				return -1;
-			}
-			strcpy(insert_out, val);
-			insert_seen = 1;
-		} else if ((klen == 5) && (memcmp(query + pos, "point", 5) == 0)) {
-			char raw[2048];
-
-			if (point_seen || (vlen == 0) || (vlen >= sizeof(raw))) {
-				return -1;
-			}
-			memcpy(raw, eq + 1, vlen);
-			raw[vlen] = '\0';
-			if (rc_store_uri_point(raw, point_out, point_cap) != 0) {
-				return -1;
-			}
-			point_seen = 1;
-		} else {
-			return -1;
-		}
-		if (amp) {
-			pos = ( size_t )(amp - query) + 1;
-		} else {
+		if (!amp) {
 			break;
 		}
+		pos = ( size_t )(amp - query) + 1;
 	}
 	return 0;
+}
+
+int
+rc_router_parse_mutation_query(const char *query, char *insert_out,
+	size_t insert_cap, char *point_out, size_t point_cap)
+{
+	if (!insert_out || (insert_cap == 0) || !point_out ||
+	        (point_cap == 0)) {
+		return -1;
+	}
+	insert_out[0] = '\0';
+	point_out[0] = '\0';
+	if (!query || !query[0]) {
+		return 0;
+	}
+	return rc_router_parse_all_segments(query, insert_out, insert_cap,
+		    point_out, point_cap);
+}
+
+/* Cross-field rules for insert/point (§4.8.5/§4.8.6): point without
+ * insert=before|after → invalid; before/after without point → invalid.
+ * Returns 1 if the pair is usable, 0 otherwise. */
+static int
+rc_router_mutation_query_valid(const char *insert, const char *point)
+{
+	int before_after;
+
+	before_after = (strcmp(insert, "before") == 0) ||
+	        (strcmp(insert, "after") == 0);
+	if (before_after && !point[0]) {
+		return 0;
+	}
+	if (!before_after && point[0]) {
+		return 0;
+	}
+	return 1;
 }
 
 /* Split "/a/b?x=1" into path "/a/b" and query "x=1" (query may be empty). */
@@ -2140,13 +2206,359 @@ rc_router_edit_prepare_tree(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
-/* POST/PUT/PATCH/DELETE flux — édition sur le datastore donné (running au
- * départ ; voir dispatch). Fills resp and returns nothing. */
+/* Strip the last segment of @p xpath into @p out ("" = top level). */
+static int
+rc_router_parent_xpath(const char *xpath, char *out, size_t cap)
+{
+	const char *slash;
+
+	if (!xpath || !out || (cap == 0)) {
+		return -1;
+	}
+	slash = strrchr(xpath, '/');
+	if (!slash) {
+		out[0] = '\0';
+		return 0;
+	}
+	if (( size_t )(slash - xpath) >= cap) {
+		return -1;
+	}
+	memcpy(out, xpath, ( size_t )(slash - xpath));
+	out[slash - xpath] = '\0';
+	return 0;
+}
+
+/* Copy the last segment of @p xpath into @p out. */
+static int
+rc_router_last_segment(const char *xpath, char *out, size_t cap)
+{
+	const char *seg;
+	size_t len;
+
+	if (!xpath || !out || (cap == 0)) {
+		return -1;
+	}
+	seg = strrchr(xpath, '/');
+	seg = seg ? seg + 1 : xpath;
+	len = strlen(seg);
+	if (len >= cap) {
+		return -1;
+	}
+	memcpy(out, seg, len + 1);
+	return 0;
+}
+
+/* Read the parent node of @p parent_xpath ("" = top-level chain root).
+ * On success fills @p *data_out (caller frees with rc_store_data_free)
+ * and @p *node_out (borrowed from the data tree). Returns 0 / -1. */
+static int
+rc_router_read_parent_node(rc_store_session_t *session,
+	const char *parent_xpath, rc_store_data_t **data_out,
+	const void **node_out)
+{
+	rc_store_data_t *data = NULL;
+	const void *tree;
+	int ret;
+
+	*data_out = NULL;
+	*node_out = NULL;
+	ret = rc_store_get_data(session, parent_xpath[0] ? parent_xpath : "/*",
+		    0, RC_OPER_DEFAULT, &data);
+	if ((ret != 0) || !data) {
+		return -1;
+	}
+	tree = rc_store_data_tree(data);
+	if (!tree) {
+		rc_store_data_free(data);
+		return -1;
+	}
+	if (!parent_xpath[0]) {
+		*node_out = tree;
+		*data_out = data;
+		return 0;
+	}
+	*node_out = rc_encode_find_instance(tree, parent_xpath);
+	if (!*node_out) {
+		rc_store_data_free(data);
+		return -1;
+	}
+	*data_out = data;
+	return 0;
+}
+
+/* Resolve a @p point URI (RFC 8040 §4.8.6) to the anchor predicate of
+ * its instance. Returns 0 on success, -1 if the point or its parent
+ * cannot be resolved (no error posed — caller decides 400 vs 409). */
+static int
+rc_router_point_anchor_quiet(rc_router_t *r, rc_store_session_t *session,
+	const char *point, char *anchor_out, size_t cap)
+{
+	char point_xpath[2 * RC_HTTP_PATH_MAX];
+	char parent[RC_HTTP_PATH_MAX];
+	char last[RC_HTTP_PATH_MAX];
+	rc_store_data_t *data = NULL;
+	const void *node = NULL;
+	const void *inst;
+	int ret;
+
+	if (rc_store_uri_to_xpath(r->store, point, point_xpath,
+		    sizeof(point_xpath)) != 0) {
+		return -1;
+	}
+	if (rc_router_parent_xpath(point_xpath, parent, sizeof(parent)) != 0) {
+		return -1;
+	}
+	if (rc_router_last_segment(point_xpath, last, sizeof(last)) != 0) {
+		return -1;
+	}
+	if (rc_router_read_parent_node(session, parent, &data, &node) != 0) {
+		return -1;
+	}
+	inst = parent[0] ? rc_encode_find_child_instance(node, last) :
+	        rc_encode_find_top_instance(node, last);
+	if (!inst) {
+		rc_store_data_free(data);
+		return -1;
+	}
+	ret = rc_encode_userord_anchor(inst, anchor_out, cap);
+	rc_store_data_free(data);
+	return ret;
+}
+
+/* Probe the predecessor of the target @p yang_path in its parent.
+ * Returns 0 on success (anchor_out + *first_out filled), -1 otherwise
+ * (no error posed — caller decides). */
+static int
+rc_router_probe_target_quiet(rc_store_session_t *session,
+	const char *yang_path, char *anchor_out, size_t cap, int *first_out)
+{
+	char parent[RC_HTTP_PATH_MAX];
+	char last[RC_HTTP_PATH_MAX];
+	rc_store_data_t *data = NULL;
+	const void *node = NULL;
+	int ret;
+
+	if (rc_router_parent_xpath(yang_path, parent, sizeof(parent)) != 0) {
+		return -1;
+	}
+	if (rc_router_last_segment(yang_path, last, sizeof(last)) != 0) {
+		return -1;
+	}
+	if (rc_router_read_parent_node(session, parent, &data, &node) != 0) {
+		return -1;
+	}
+	ret = rc_encode_probe_predecessor(node, last, anchor_out, cap,
+		    first_out);
+	rc_store_data_free(data);
+	return ret;
+}
+
+/* Stage an explicit insert/point (§4.8.5/§4.8.6) on @p tree. Fills
+ * @p staged_anchor (anchor used, "" for first/last) and @p *anchored.
+ * Returns 0 on success, -1 with the error posed. */
+static int
+rc_router_stage_explicit(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_session_t *session, void *tree,
+	const char *insert, const char *point, char *staged_anchor,
+	size_t cap, int *anchored)
+{
+	*anchored = 0;
+	staged_anchor[0] = '\0';
+	if (rc_encode_userord_kind(tree) == RC_USERORD_NONE) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	if ((strcmp(insert, "first") == 0) || (strcmp(insert, "last") == 0)) {
+		if (rc_encode_stage_insert(tree, insert, NULL) != 0) {
+			rc_router_error(r, req, resp, 500, NULL, 0);
+			return -1;
+		}
+		*anchored = 1;
+		return 0;
+	}
+	/* before/after — point required (cross-checked in mutation) */
+	if (!point || !point[0]) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	if (rc_router_point_anchor_quiet(r, session, point, staged_anchor,
+		    cap) != 0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	if (rc_encode_stage_insert(tree, insert, staged_anchor) != 0) {
+		rc_router_error(r, req, resp, 500, NULL, 0);
+		return -1;
+	}
+	*anchored = 1;
+	return 0;
+}
+
+/* Stage the implicit EID 6277 replacement for a PUT on an existing
+ * instance without insert/point: first if the target is first, else
+ * after its current predecessor. No-op for non-user-ordered targets.
+ * Fills @p staged_anchor, @p *first_out and @p *anchored. */
+static int
+rc_router_stage_implicit(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_session_t *session,
+	const char *yang_path, void *tree, char *staged_anchor, size_t cap,
+	int *anchored, int *first_out)
+{
+	*anchored = 0;
+	*first_out = 0;
+	staged_anchor[0] = '\0';
+	if (rc_encode_userord_kind(tree) == RC_USERORD_NONE) {
+		return 0;
+	}
+	if (rc_router_probe_target_quiet(session, yang_path, staged_anchor,
+		    cap, first_out) != 0) {
+		rc_router_error(r, req, resp, 409, "resource-denied", 0);
+		return -1;
+	}
+	if (rc_encode_stage_insert(tree, *first_out ? "first" : "after",
+		    *first_out ? NULL : staged_anchor) != 0) {
+		rc_router_error(r, req, resp, 500, NULL, 0);
+		return -1;
+	}
+	*anchored = 1;
+	return 0;
+}
+
+/* Stage insert/point for POST/PUT (§4.8.5/§4.8.6 + EID 6277). Explicit
+ * insert wins; PUT without query on an existing instance stages the
+ * current predecessor. Other methods: no-op. Fills @p staged_anchor,
+ * @p *anchored and @p *first_out. Returns 0 / -1 (error posed). */
+static int
+rc_router_edit_stage_insert(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_session_t *session,
+	const char *yang_path, void *tree, const char *insert,
+	const char *point, int put_create, char *staged_anchor, size_t cap,
+	int *anchored, int *first_out)
+{
+	if ((strcmp(req->method, "POST") != 0) &&
+	        (strcmp(req->method, "PUT") != 0)) {
+		return 0;
+	}
+	if (insert[0] != '\0') {
+		return rc_router_stage_explicit(r, req, resp, session, tree,
+			    insert, point, staged_anchor, cap, anchored);
+	}
+	if ((strcmp(req->method, "PUT") == 0) && !put_create) {
+		return rc_router_stage_implicit(r, req, resp, session,
+			    yang_path, tree, staged_anchor, cap, anchored,
+			    first_out);
+	}
+	return 0;
+}
+
+/* Concurrency sonde: re-read the anchor just before apply and compare
+ * with the staged one — a moved target must not be silently re-anchored
+ * (409 resource-denied). first/last carry no anchor: no-op. */
+static int
+rc_router_edit_insert_sonde(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_session_t *session,
+	const char *yang_path, const char *insert, const char *point,
+	const char *staged_anchor, int staged_first)
+{
+	char anchor[RC_HTTP_PATH_MAX];
+	int first = 0;
+	int ret;
+
+	if ((strcmp(insert, "first") == 0) || (strcmp(insert, "last") == 0)) {
+		return 0;
+	}
+	if ((strcmp(insert, "before") == 0) || (strcmp(insert, "after") == 0)) {
+		ret = rc_router_point_anchor_quiet(r, session, point, anchor,
+			    sizeof(anchor));
+		if ((ret != 0) || (strcmp(anchor, staged_anchor) != 0)) {
+			rc_router_error(r, req, resp, 409, "resource-denied",
+				0);
+			return -1;
+		}
+		return 0;
+	}
+	/* implicit EID 6277 staging */
+	if (rc_router_probe_target_quiet(session, yang_path, anchor,
+		    sizeof(anchor), &first) != 0) {
+		rc_router_error(r, req, resp, 409, "resource-denied", 0);
+		return -1;
+	}
+	if ((first != staged_first) || (strcmp(anchor, staged_anchor) != 0)) {
+		rc_router_error(r, req, resp, 409, "resource-denied", 0);
+		return -1;
+	}
+	return 0;
+}
+
+/* Re-root a nested body under its parent path for sr_edit_batch.
+ * @p *graft_out is set to the new top-level tree on success, or left
+ * as @p tree on failure (caller frees it). Returns 0 / -1. */
+static int
+rc_router_edit_reroot(rc_router_t *r, const char *yang_path, void *tree,
+	void **graft_out)
+{
+	char parent[RC_HTTP_PATH_MAX];
+	const void *ctx;
+	int ret;
+
+	*graft_out = tree;
+	if (!rc_encode_is_nested(tree)) {
+		return 0;
+	}
+	if (rc_router_parent_xpath(yang_path, parent, sizeof(parent)) != 0) {
+		return -1;
+	}
+	ctx = rc_store_acquire_context(r->store);
+	if (!ctx) {
+		return -1;
+	}
+	ret = rc_encode_re_root(ctx, parent, tree, graft_out);
+	rc_store_release_context(r->store);
+	if (ret != 0) {
+		*graft_out = tree;
+	}
+	return ret;
+}
+
+/* Stage insert/point (§4.8.5/§4.8.6 + EID 6277), run the anchor sonde,
+ * then re-root a nested body. On success *tree_out holds the tree to
+ * apply (possibly a fresh parent chain); on failure *tree_out is the
+ * untouched body (caller frees) and the error is posed. Returns 0 / -1. */
+static int
+rc_router_edit_stage_and_reroot(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_store_session_t *session,
+	const char *yang_path, void **tree_out, const char *insert,
+	const char *point, int put_create)
+{
+	char staged_anchor[RC_HTTP_PATH_MAX];
+	int anchored = 0;
+	int staged_first = 0;
+	void *tree = *tree_out;
+
+	if (rc_router_edit_stage_insert(r, req, resp, session, yang_path,
+		    tree, insert, point, put_create, staged_anchor,
+		    sizeof(staged_anchor), &anchored,
+		    &staged_first) != 0) {
+		return -1;
+	}
+	if (anchored && (rc_router_edit_insert_sonde(r, req, resp, session,
+		    yang_path, insert, point, staged_anchor,
+		    staged_first) != 0)) {
+		return -1;
+	}
+	if (rc_router_edit_reroot(r, yang_path, tree, tree_out) != 0) {
+		rc_router_error(r, req, resp, 500, NULL, 0);
+		*tree_out = tree;
+		return -1;
+	}
+	return 0;
+}
+
 static void
 rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp,
 	const char *raw_path, const char *yang_path, rc_store_ds_t ds,
-	int is_delete)
+	int is_delete, const char *insert, const char *point)
 {
 	rc_identity_t id;
 	rc_store_session_t *session = NULL;
@@ -2186,6 +2598,13 @@ rc_router_edit_flux(rc_router_t *r, const rc_http_request_t *req,
 			    sizeof(segment), location,
 			    sizeof(location), &location_out,
 			    &put_create) != 0) {
+			rc_router_flux_end(&id, session);
+			return;
+		}
+		if (rc_router_edit_stage_and_reroot(r, req, resp, session,
+			    yang_path, &tree, insert, point,
+			    put_create) != 0) {
+			rc_encode_tree_free(tree);
 			rc_router_flux_end(&id, session);
 			return;
 		}
@@ -2334,6 +2753,31 @@ rc_router_rpc_flux(rc_router_t *r, const rc_http_request_t *req,
 	rc_router_flux_end(&id, session);
 }
 
+/* DATA-flux query handling: insert/point (§4.8.5/§4.8.6) is POST/PUT
+ * only — a query on PATCH/DELETE is invalid. Fills @p insert and
+ * @p point (empty when no query). Returns 0 / -1 (error posed). */
+static int
+rc_router_mutation_data_query(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, const char *query, char *insert,
+	size_t insert_cap, char *point, size_t point_cap)
+{
+	if ((query[0] != '\0') && (strcmp(req->method, "POST") != 0) &&
+	        (strcmp(req->method, "PUT") != 0)) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	if (rc_router_parse_mutation_query(query, insert, insert_cap, point,
+		    point_cap) != 0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	if (!rc_router_mutation_query_valid(insert, point)) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	return 0;
+}
+
 /* Mutation dispatch — édition (running) ou RPC (operational, POST uniquement).
  */
 static void
@@ -2344,6 +2788,8 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 	char query[256];
 	char yang_path[RC_HTTP_PATH_MAX];
 	char xpath[2 * RC_HTTP_PATH_MAX];
+	char insert[16];
+	char point[2048];
 	rc_flux_t flux;
 
 	rc_router_split_path(req->path, path, sizeof(path), query,
@@ -2353,15 +2799,12 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_error(r, req, resp, 404, "unknown-element", 0);
 		return;
 	}
-	if (query[0] != '\0') {
-		rc_router_error(r, req, resp, 400, "invalid-value", 0); /*
-		                                                           insert/point
-		                                                           différés
-		                                                           — consigné
-		                                                         */
-		return;
-	}
 	if (flux == RC_FLUX_DS_OPERATIONAL) {
+		if (query[0] != '\0') {
+			rc_router_error(r, req, resp, 400,
+				"invalid-value", 0);
+			return;
+		}
 		if ((!is_delete) && (strcmp(req->method, "POST") == 0)) {
 			rc_router_rpc_flux(r, req, resp);
 			return;
@@ -2393,8 +2836,12 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_error(r, req, resp, 400, "invalid-value", 0);
 		return;
 	}
+	if (rc_router_mutation_data_query(r, req, resp, query, insert,
+		    sizeof(insert), point, sizeof(point)) != 0) {
+		return;
+	}
 	rc_router_edit_flux(r, req, resp, path, xpath, RC_DS_RUNNING,
-		is_delete);
+		is_delete, insert, point);
 }
 
 /* §4.8.3 — parse the API resource query: only a single `fields=<expr>`

@@ -1996,36 +1996,84 @@ rc_encode_find_top_instance(const void *tree, const char *last_segment)
 	return NULL;
 }
 
+static const struct lyd_node *
+rc_encode_probe_target(const struct lyd_node *parent,
+	const char *last_segment)
+{
+	const struct lyd_node *target;
+
+	target = rc_encode_find_child_instance(parent, last_segment);
+	if (!target) {
+		target = rc_encode_find_top_instance(parent, last_segment);
+	}
+	return target;
+}
+
+static int
+rc_encode_probe_first(int *first_out, char *anchor_out)
+{
+	if (first_out) {
+		*first_out = 1;
+	}
+	anchor_out[0] = '\0';
+	return 0;
+}
+
+/* Walk from the first sibling of @p target to @p target, remembering the
+ * last same-schema sibling (the predecessor). Returns the predecessor,
+ * NULL if @p target is the first instance, or NULL with *unreachable set
+ * if @p target cannot be reached in the chain. */
+static const struct lyd_node *
+rc_encode_probe_pred(const struct lyd_node *target, int *unreachable)
+{
+	const struct lyd_node *start, *sib, *pred = NULL;
+
+	start = lyd_first_sibling(target);
+	if (!start) {
+		*unreachable = 1;
+		return NULL;
+	}
+	*unreachable = 0;
+	for (sib = start; sib && sib != target; sib = sib->next) {
+		if (sib->schema == target->schema) {
+			pred = sib;
+		}
+	}
+	if (!sib) {
+		/* chain exhausted without hitting target */
+		*unreachable = 1;
+		return NULL;
+	}
+	return pred;
+}
+
 int
 rc_encode_probe_predecessor(const void *parent_tree,
 	const char *last_segment, char *anchor_out, size_t cap,
 	int *first_out)
 {
 	const struct lyd_node *parent = ( const struct lyd_node * )parent_tree;
-	const struct lyd_node *target;
+	const struct lyd_node *target, *pred;
+	int unreachable = 0;
 
 	if (!parent || !last_segment || !anchor_out || (cap == 0)) {
 		return -1;
 	}
-	if (rc_encode_is_nested(parent)) {
-		target = rc_encode_find_child_instance(parent, last_segment);
-	} else {
-		target = rc_encode_find_top_instance(parent, last_segment);
-	}
-	if (!target) {
+	target = rc_encode_probe_target(parent, last_segment);
+	if (!target || !target->schema) {
 		return -1;
 	}
-	if (target == lyd_first_sibling(( struct lyd_node * )target)) {
-		if (first_out) {
-			*first_out = 1;
-		}
-		anchor_out[0] = '\0';
-		return 0;
+	pred = rc_encode_probe_pred(target, &unreachable);
+	if (unreachable) {
+		return -1;
+	}
+	if (!pred) {
+		return rc_encode_probe_first(first_out, anchor_out);
 	}
 	if (first_out) {
 		*first_out = 0;
 	}
-	return rc_encode_userord_anchor(target->prev, anchor_out, cap);
+	return rc_encode_userord_anchor(pred, anchor_out, cap);
 }
 
 int

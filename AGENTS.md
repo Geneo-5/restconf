@@ -67,6 +67,48 @@ La file bornée de 256 éléments, avec drop et compteur, ne sert que si un seco
 
 Couches dans `doc/abstractions.md` ( cadre EBIOS ) : `http`/`auth`/`encode`/`nacm`/`store`/`router`. Aucun `nghttp2_*`/`jwt_*`/`sr_*`/`sr_nacm_*` hors de sa couche ; UN chemin d'encodage via libyang (`lyd_print_mem`/`lyd_parse_data`) — jamais de code JSON/XML maison.
 
+## Recherche dans les sources externes (cscope / ctags)
+
+Les sources externes (libjwt, libyang, nghttp2, sysrepo) vivent dans
+`build-ext/src/`. Elles sont indexées par une seule base cscope et un seul
+fichier de tags — utiliser ces outils d'abord, lire les fichiers seulement
+pour comprendre un détail précis.
+
+Génération (une fois, puis après chaque mise à jour des sources) :
+
+```sh
+cd build-ext/src && cscope -R -b
+cd build-ext/src && find . -name '*.c' -o -name '*.h' | sort > cscope.files
+cd build-ext/src && ctags -R --languages=C --extras=+q \
+  -f /tmp/tags/external.tags .
+```
+
+Note : `cscope -q` (index inversé) casse la recherche — ne pas l'utiliser.
+`cscope.files` doit être créé à la main (la génération ne l'écrit pas).
+
+Usage en ligne de commande (depuis `build-ext/src`) :
+
+```sh
+cd build-ext/src && cscope -d -L -0 sr_edit_batch   # toutes les occurrences
+cd build-ext/src && cscope -d -L -1 sr_edit_batch   # la définition
+cd build-ext/src && cscope -d -L -2 sr_edit_batch   # fonctions appelées
+cd build-ext/src && cscope -d -L -3 sr_edit_batch   # fonctions qui appellent
+```
+
+Numéros 0 à 8 (0 = toutes occurrences, 1 = définition, 2 = appels internes,
+3 = appelants, 4/5/6 = motif texte, 7/8 = fichiers). Depuis la racine du
+dépôt, ajouter `-f` et `-P` :
+
+```sh
+cscope -d -f build-ext/src/cscope.out -P build-ext/src -L -0 sr_edit_batch
+```
+
+ctags (recherche rapide dans le fichier de tags) :
+
+```sh
+grep -P "^sr_edit_batch\t" /tmp/tags/external.tags
+```
+
 ## Conventions
 
 - **Formatage** : style kernel Linux via `.uncrustify.cfg` — lancer `cmake --build build --target format` avant de committer. Ne pas introduire clang-format.

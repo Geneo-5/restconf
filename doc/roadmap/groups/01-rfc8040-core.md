@@ -242,7 +242,7 @@ capability poussée. Sonde verte ( grammar + pruning, y compris DEUX instances
 de liste ) ; format/complexity/cppcheck/clang-tidy verts.
 
 ### insert-point — Paramètres insert & point
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -326,6 +326,20 @@ PUT sur création gardent le comportement `last` par défaut.
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Propriétaire | Comment implémenter PUT modification SANS `insert` explicite sachant que sysrepo déduit un déplacement sous EDIT_APPLY_REPLACE_R ? | (2026-12-27, propriétaire) Option (b) : PUT sur une entrée existante sans `insert` → stager `yang:insert=after` avec le prédécesseur actuel comme ancre, ou `first` si elle est en tête (`yang:key` pour une liste, `yang:value` pour une leaf-list ; RFC 7950 §7.8.6, §7.7.9). Conserve la position (RFC 8040 §4.8.5, EID 6277). Sonder une modification concurrente par un autre client sysrepo entre lecture et application. |
+
+**Implémenté.** `rc_router_mutation` parse `insert`/`point` via
+`rc_router_parse_mutation_query` (POST/PUT data uniquement ; query sur
+PATCH/DELETE ou opérationel → 400 ; point sans before/after, ou
+before/after sans point → 400). `rc_router_edit_flux` stage les metas
+`yang:insert` + ancre sur la racine du corps avant apply
+(`rc_encode_stage_insert`), par lecture du parent via
+`rc_router_read_parent_node` ; PUT existant sans query → prédécesseur
+actuel (EID 6277). Une sonde relit l’ancre juste avant apply et
+renvoie 409 `resource-denied` si elle a bougé. Corps imbriqué :
+`rc_encode_re_root` avant `sr_edit_batch` (chaîne parent fraîche,
+metas conservées). L’ancre multi-clés `[k='v'][k2='v2']` est acceptée
+par `ly_path_check_predicate` (boucle do-while sur `[`) — format
+vérifié dans `build-ext/src/libyang/src/path.c`.
 
 ### location-header — En-tête Location sur création
 **Status:** done
