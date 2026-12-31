@@ -10,6 +10,7 @@ Serveur **RESTCONF** en C (RFC 8040 + RFC 8527) qui parle **h2c** (HTTP/2 cleart
 src/            code du serveur (à croître)
 yang/           modules YANG absents de libyang/sysrepo (provenance dans yang/README.md)
 scripts/        bootstrap.sh (dev) + setup.sh/common.sh (runtime, installés)
+                + gcc16-analyze.sh / gcc16-build.sh (analyse/durcissement local GCC 16)
 cmake/          modules de build (ANSSI.cmake = durcissement)
 doc/            dependencies.md, abstractions.md, roadmap/
 build-ext/      dépendances bootstrapées + venv lizard (gitignoré — JAMAIS committer)
@@ -28,6 +29,42 @@ cmake --build build
 ```
 
 Cibles utiles : `format` / `format-check` (uncrustify, kernel-style), `cppcheck`, `clang-tidy`, `complexity` (lizard, **CCN ≤ 10**). Sanitizers : `-DRESTCONF_SANITIZE=ON` (dev uniquement). Werror : `-DRESTCONF_WERROR=OFF` pour relâcher.
+
+### GCC 16 — analyse et durcissement (local uniquement)
+
+La machine de dev a un GCC 16 ; la CI peut utiliser un GCC plus ancien.
+**Aucun drapeau GCC 16 n'est ajouté à `CMakeLists.txt` ni à `cmake/ANSSI.cmake`** :
+tout passe par deux scripts dev (non installés), avec des variables
+d'environnement, sur un répertoire de build dédié `build-gcc16/` (gitignoré).
+Prérequis : GCC ≥ 16, `python3`, `scripts/bootstrap.sh` déjà exécuté.
+
+```sh
+scripts/gcc16-analyze.sh [BUILD_DIR]   # passe -fanalyzer seule (défaut: build)
+scripts/gcc16-build.sh                 # build durci + tests + passe -fanalyzer
+```
+
+`gcc16-analyze.sh` rejoue chaque entrée `src/`/`test/` de `compile_commands.json`
+(`CMAKE_EXPORT_COMPILE_COMMANDS` est déjà ON) en `-fsyntax-only` avec GCC 16 :
+`-fanalyzer`, `-Wanalyzer-malloc-leak`, `-D_FORTIFY_SOURCE=3`, plus
+`-Wvla -Wframe-larger-than=8192 -Wcast-align=strict -Wstringop-overflow=4
+-Warray-bounds=2 -Wrestrict -Wshadow=local -Werror=implicit-function-declaration
+-Werror=implicit-int -fno-omit-frame-pointer`, le tout avec `-Werror` : tout
+diagnostic fait échouer le script. Le driver enlève le `-D_FORTIFY_SOURCE=2`
+enregistré par `ANSSI.cmake` pour éviter une redéfinition.
+
+`gcc16-build.sh` configure `build-gcc16/` en `RelWithDebInfo` avec
+`RESTCONF_SANITIZE=ON` et, via `CFLAGS`/`LDFLAGS` uniquement :
+`-O2 -fstack-protector-all -ftrivial-auto-var-init=pattern -fno-omit-frame-pointer
+-fsanitize=address,undefined,bounds-strict,pointer-compare,pointer-subtract`
+(`pointer-*` exige ASan, d'où `RESTCONF_SANITIZE=ON`). Il lance ensuite
+`ctest` puis `gcc16-analyze.sh`. `_FORTIFY_SOURCE=3` n'est appliqué que dans
+la passe d'analyse : `ANSSI.cmake` définit déjà `=2` pour le build, un second
+`-D` le redéfinirait.
+
+Règle : un diagnostic de ces deux scripts est un bug à corriger — ne jamais le
+masquer par `-Wno-*` ni par `#pragma GCC diagnostic ignored` sans justification
+écrite à côté du code (faux positif documenté). Lancer `gcc16-build.sh` avant
+de committer un point qui touche à la mémoire, aux buffers ou aux casts.
 
 Installation (binaire → `${CMAKE_INSTALL_SBINDIR}`, modules YANG → `RESTCONF_YANG_MODULE_DIR`, scripts → `RESTCONF_DATA_DIR/scripts`, puis `setup.sh` installe les modules dans sysrepo via `sysrepoctl`) :
 

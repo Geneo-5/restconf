@@ -275,7 +275,7 @@ Test(EncodeTree, find_target_nested)
 	char dir[256] = "", yang[512] = "";
 	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
 	struct lyd_node *album = NULL;
-	const char *label = NULL, *deep = NULL, *root = NULL;
+	const void *label = NULL, *deep = NULL, *root = NULL;
 
 	cr_assert_not_null(ctx, "setup");
 	album = et_build_album(ctx);
@@ -567,7 +567,7 @@ Test(EncodeTree, default_wd_flags_leaf_and_leaf_list)
 	char dir[256] = "", yang[512] = "";
 	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
 	struct lyd_node *album = NULL, *tags = NULL;
-	const char *genre, *admin;
+	const void *genre, *admin;
 
 	cr_assert_not_null(ctx, "setup");
 	album = et_build_album(ctx);
