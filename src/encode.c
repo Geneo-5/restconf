@@ -1114,6 +1114,81 @@ rc_encode_api_resource(const void *ctx, const char *revision,
 	return ret;
 }
 
+/* Append one empty leaf "<module>:<rpc>" to @p ops. The operations
+ * container has no child schema (conceptual), so the leaf is opaque
+ * with a JSON "[null]" value (RFC 8040 §3.3.2). */
+static int
+rc_encode_operations_add(struct lyd_node *ops, const struct ly_ctx *ly_ctx,
+	const char *module, const char *rpc)
+{
+	struct lyd_node *leaf = NULL;
+
+	if (lyd_new_opaq(ops, ly_ctx, rpc, "[null]", NULL, module, &leaf) !=
+	        LY_SUCCESS) {
+		return -1;
+	}
+	return 0;
+}
+
+/* Append the RPCs of one module to @p ops. Returns 0 / -1. */
+static int
+rc_encode_operations_module(struct lyd_node *ops, const struct ly_ctx *ly_ctx,
+	struct lys_module *mod)
+{
+	struct lysc_node_action *rpc;
+
+	if (!mod->implemented || !mod->compiled) {
+		return 0;
+	}
+	/* RPCs live in mod->compiled->rpcs, not in the data list. */
+	for (rpc = mod->compiled->rpcs; rpc; rpc = rpc->next) {
+		if ((rpc->nodetype & LYS_RPC) &&
+		        (rc_encode_operations_add(ops, ly_ctx, mod->name,
+				    rpc->name) != 0)) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+int
+rc_encode_operations_tree(const void *ctx, void **tree_out)
+{
+	const struct ly_ctx *ly_ctx = ( const struct ly_ctx * )ctx;
+	struct lyd_node *restconf = NULL, *ops = NULL;
+	uint32_t index = 0;
+	LY_ERR ret;
+
+	if (!ly_ctx || !tree_out) {
+		return -1;
+	}
+	*tree_out = NULL;
+	ret = lyd_new_path(NULL, ly_ctx, "/ietf-restconf:restconf", NULL, 0,
+		    &restconf);
+	if (ret != LY_SUCCESS) {
+		return -1;
+	}
+	ret = lyd_new_inner(restconf, NULL, "operations", 0, &ops);
+	if (ret != LY_SUCCESS) {
+		lyd_free_tree(restconf);
+		return -1;
+	}
+	while (1) {
+		struct lys_module *mod = ly_ctx_get_module_iter(ly_ctx,
+			    &index);
+
+		if (!mod) {
+			break;
+		}
+		if (rc_encode_operations_module(ops, ly_ctx, mod) != 0) {
+			lyd_free_tree(restconf);
+			return -1;
+		}
+	}
+	*tree_out = restconf;
+	return 0;
+}
+
 static int
 rc_error_build(const struct ly_ctx *ly_ctx, const char *error_type,
 	const char *error_tag,

@@ -136,6 +136,12 @@ int rc_encode_capabilities(const void *ctx, const char * const *uris,
 int rc_encode_api_resource(const void *ctx, const char *revision,
 	rc_encode_format_t fmt, char **out);
 
+/* RFC 8040 §3.3.2 — build the `operations` container listing every RPC
+ * of every implemented module in @p ctx as an empty leaf named
+ * "<module>:<rpc>". Actions (nested) are NOT listed. Returns 0 on
+ * success (*tree_out = ietf-restconf:restconf tree), -1 otherwise. */
+int rc_encode_operations_tree(const void *ctx, void **tree_out);
+
 /* Build the conceptual API resource tree (RFC 8040 §3.3) without printing —
  * the split half of rc_encode_api_resource so callers can prune before
  * printing. ctx is an opaque libyang context. If revision is NULL, the

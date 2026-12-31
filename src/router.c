@@ -2952,6 +2952,115 @@ rc_router_api_build(rc_router_t *r, const char *fields,
 	return 0;
 }
 
+/* Build + print the operations tree. Fills @p out (caller frees).
+ * Returns 0 success, 1 grammar (→ 400), 2 build (→ 500). */
+static int
+rc_router_operations_build(rc_router_t *r, const char *fields,
+	rc_encode_format_t fmt, char **out)
+{
+	const void *ctx;
+	void *tree = NULL;
+	void *pruned = NULL;
+	const void *print_tree;
+	int ret;
+
+	*out = NULL;
+	ctx = rc_store_acquire_context(r->store);
+	if (!ctx || (rc_encode_operations_tree(ctx, &tree) != 0)) {
+		if (ctx) {
+			rc_store_release_context(r->store);
+		}
+		return 2;
+	}
+	rc_store_release_context(r->store);
+	print_tree = tree;
+	if (fields[0] != '\0') {
+		ret = rc_encode_prune_fields(tree, fields, &pruned);
+		if (ret == -1) {
+			rc_encode_tree_free(tree);
+			return 1;
+		}
+		if (ret != 0) {
+			rc_encode_tree_free(tree);
+			return 2;
+		}
+		print_tree = pruned;
+	}
+	if (rc_encode_print_api(print_tree, fmt, out) != 0) {
+		if (pruned) {
+			rc_encode_tree_free(pruned);
+		}
+		rc_encode_tree_free(tree);
+		return 2;
+	}
+	if (pruned) {
+		rc_encode_tree_free(pruned);
+	}
+	rc_encode_tree_free(tree);
+	return 0;
+}
+
+/* §3.3.2 — {+restconf}/operations listing. JWT required, like the
+ * API resource. Fields allowed (§4.8.3); other parameters -> 400. */
+static void
+rc_router_operations_resource(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, int is_head)
+{
+	rc_identity_t id;
+	char path[RC_HTTP_PATH_MAX];
+	char query[256];
+	char fields[512];
+	rc_encode_format_t fmt;
+	char *out = NULL;
+	size_t out_len;
+	int ret;
+
+	if (rc_router_auth_only(r, req, &id, resp) != 0) {
+		return;
+	}
+	rc_identity_free(&id);
+	rc_router_split_path(req->path, path, sizeof(path), query,
+		sizeof(query));
+	if (rc_router_api_parse_fields(query, fields, sizeof(fields)) != 0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+		return;
+	}
+	if ((fields[0] != '\0') &&
+	        (rc_encode_fields_validate(fields) != 0)) {
+		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+		return;
+	}
+	if (rc_encode_select_output(rc_router_find_header(req, "accept"),
+		    &fmt) != 0) {
+		rc_router_error(r, req, resp, 406, "invalid-value", is_head);
+		return;
+	}
+	ret = rc_router_operations_build(r, fields, fmt, &out);
+	if (ret == 1) {
+		rc_router_error(r, req, resp, 400, "invalid-value", is_head);
+		return;
+	}
+	if (ret != 0) {
+		rc_router_error(r, req, resp, 500, NULL, is_head);
+		return;
+	}
+	out_len = strlen(out);
+	resp->status = 200;
+	( void )rc_router_add_header(resp, "content-type",
+		rc_encode_media_type(fmt));
+	rc_router_pose_etag(resp, ( const unsigned char * )out, out_len);
+	if (is_head) {
+		char cl[24];
+
+		snprintf(cl, sizeof(cl), "%zu", out_len);
+		( void )rc_router_add_header(resp, "content-length", cl);
+		free(out);
+	} else {
+		resp->body = ( unsigned char * )out;
+		resp->body_len = out_len;
+	}
+}
+
 /* §3.3 — conceptual API resource: data + operations + yang-library-version.
  * JWT required (propriétaire, 2026-12-27) — answered after auth, like any
  * protected resource. §4.8.3 allows the fields parameter on it; any other
@@ -3028,6 +3137,9 @@ rc_router_get_dispatch(rc_router_t *r, const rc_http_request_t *req,
 
 	if (strcmp(path, r->root) == 0) {
 		rc_router_api_resource(r, req, resp, is_head);
+	} else if ((strncmp(path, r->root, strlen(r->root)) == 0) &&
+	        (strcmp(path + strlen(r->root), "/operations") == 0)) {
+		rc_router_operations_resource(r, req, resp, is_head);
 	} else {
 		rc_router_flux_get(r, req, resp, is_head);
 	}

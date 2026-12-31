@@ -82,8 +82,9 @@ et_setup(char *dir_out, size_t dir_cap, char *yang_out, size_t yang_cap)
 	{
 		char search[512];
 
-		if ((snprintf(search, sizeof(search), "%s:%s", dir,
-			    RESTCONF_TEST_YANG_DIR) < 0) ||
+		if ((snprintf(search, sizeof(search), "%s:%s:%s", dir,
+			    RESTCONF_TEST_YANG_DIR,
+			    RESTCONF_TEST_SR_YANG_DIR) < 0) ||
 		        (strlen(search) >= sizeof(search))) {
 			return NULL;
 		}
@@ -97,6 +98,13 @@ et_setup(char *dir_out, size_t dir_cap, char *yang_out, size_t yang_cap)
 	}
 	mod = ly_ctx_load_module(ctx, "test-encode-tree", NULL, NULL);
 	if (!mod) {
+		ly_ctx_destroy(ctx);
+		return NULL;
+	}
+	/* ietf-restconf imports ietf-yang-library (present in the
+	   sysrepo dir), so load both for the operations tree. */
+	if (!ly_ctx_load_module(ctx, "ietf-yang-library", NULL, NULL) ||
+	        !ly_ctx_load_module(ctx, "ietf-restconf", NULL, NULL)) {
 		ly_ctx_destroy(ctx);
 		return NULL;
 	}
@@ -584,5 +592,37 @@ Test(EncodeTree, default_wd_flags_leaf_and_leaf_list)
 		"absent target keeps requested mode");
 	lyd_free_tree(album);
 	lyd_free_siblings(tags);
+	et_teardown(ctx, dir, yang);
+}
+
+/* ------------------------------------------------------------------ */
+/* operations_tree (RFC 8040 §3.3.2)                                   */
+/* ------------------------------------------------------------------ */
+
+Test(EncodeTree, operations_tree_lists_rpcs_only)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	void *tree = NULL;
+	char *out = NULL;
+
+	cr_assert_not_null(ctx, "setup");
+	cr_assert_eq(rc_encode_operations_tree(ctx, &tree), 0,
+		"operations tree built");
+	cr_assert_not_null(tree, "tree set");
+	cr_assert_eq(rc_encode_print_api(tree, RC_ENCODE_JSON, &out), 0,
+		"printed");
+	cr_assert_not_null(out, "output");
+	cr_assert_not_null(strstr(out, "\"operations\""),
+		"operations container");
+	cr_assert_not_null(strstr(out, "\"test-encode-tree:netconf-check\""),
+		"rpc listed");
+	/* No other module rpc in the test context. */
+	cr_assert_eq(rc_encode_operations_tree(NULL, &tree), -1,
+		"NULL ctx rejected");
+	cr_assert_eq(rc_encode_operations_tree(ctx, NULL), -1,
+		"NULL out rejected");
+	free(out);
+	rc_encode_tree_free(tree);
 	et_teardown(ctx, dir, yang);
 }

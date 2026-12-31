@@ -473,7 +473,7 @@ conteneurs/listes et cibles absentes gardent le mode demandé.
 Portée `/data`/`/ds/...:operational` (RFC 8527 §3.2.1) inchangée.
 
 ### operations-listing — Opérations identifiées dans /operations
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -495,6 +495,15 @@ d’une action dérivée sous `/ds` reste à vérifier dans `operation-uri`.
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | operations-listing (RFC 8040 §3.3.2/§3.6) : quelle liste d'opérations servir — RPC des modules implémentés — et comment distinguer /operations/<rpc> de /ds/.../<action> ? | (Agent 2026-12-27) Lister tous les RPC des modules implémentés, en leaf `empty` (RFC 8040 §3.3.2). Invocation RPC : `POST {+restconf}/operations/<module:rpc>` (§3.6, §4.4.2). Les actions ne sont pas listées : `/data/<chemin>/<action>` (§3.6) ou `/ds/ietf-datastores:operational/<chemin>/<action>` seulement (RFC 8527 §3.1). |
+
+**Implémenté.** `rc_encode_operations_tree` itère les modules
+implémentés (`ly_ctx_get_module_iter`) et leurs RPCs
+(`mod->compiled->rpcs` — pas la liste `data` ; actions exclues).
+Le conteneur `operations` n’a pas de schéma enfant : les feuilles
+vides sont opaques (`lyd_new_opaq`, valeur JSON `[null]`, §3.3.2).
+`{root}/operations` servie par `rc_router_operations_resource`
+(JWT requis, `fields` admis §4.8.3). L’invocation POST
+`{root}/operations/<module:rpc>` reste du point `operation-uri`.
 
 ### entity-tag-datastore — Entity-tag du datastore
 **Status:** done
