@@ -91,9 +91,17 @@ jobs:
           PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
             cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX \
               -DRESTCONF_JWT_KEYRING=OFF
-      - name: Build + run unit tests
+      - name: Build + install modules + run unit tests
+        env:
+          LD_LIBRARY_PATH: ${{ env.PREFIX }}/lib
         run: |
           cmake --build $BUILD_DIR
+          # Install YANG modules into the sysrepo repo (setup.sh via
+          # RESTCONF_SYSREPO_SETUP): router tests run against
+          # sr_acquire_context, which needs ietf-restconf (error bodies)
+          # and friends — a bare bootstrap repo lacks them and error
+          # responses degrade to status-only (NULL body).
+          cmake --install $BUILD_DIR --prefix $PREFIX
           cd $BUILD_DIR && ctest -V
 
   static:

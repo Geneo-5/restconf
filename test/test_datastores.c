@@ -171,6 +171,7 @@ put_and_get(rc_router_t *r, const char *ds_prefix, const char *value,
 	memset(&resp, 0, sizeof(resp));
 	do_req(r, "GET", path, NULL, token, &resp);
 	cr_assert_eq(resp.status, 200, "GET %s", ds_prefix);
+	cr_assert_not_null(resp.body, "GET %s has a body", ds_prefix);
 	cr_assert_not_null(strstr(( const char * )resp.body, value),
 		"enable-nacm=%s in %s", value, ds_prefix);
 	resp_free(&resp);
@@ -229,6 +230,10 @@ Test(Datastores, factory_default_read_only_405)
 		"{\"ietf-netconf-acm:nacm\":{\"enable-nacm\":false}}", token,
 		&resp);
 	cr_assert_eq(resp.status, 405, "factory-default write refused");
+	/* Error body needs ietf-restconf installed in the sysrepo repo
+	 * (CI installs it via cmake --install / setup.sh); a missing body
+	 * must fail here, not segfault in strstr. */
+	cr_assert_not_null(resp.body, "factory-default 405 has an error body");
 	cr_assert_not_null(strstr(( const char * )resp.body,
 		    "operation-not-supported"),
 		"operation-not-supported tag");
