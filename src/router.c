@@ -68,11 +68,15 @@ struct rc_router {
 	time_t last_modified[5];       /* timestamp par datastore (§3.4.1.1) */
 };
 
-/* Push the implemented capabilities into operational at startup (owner
-    conseil).
- * Log-and-continue — a failure must not prevent the server from serving. */
-static void
-rc_router_push_capabilities(rc_router_t *r)
+/* The capability URIs this server implements (RFC 8040 §9.1 / RFC 8527
+ * §3.2): defaults MUST (§9.1.2, basic-mode=explicit — absent
+ * with-defaults prints no defaults, verified in wd_flag tests) plus only
+ * features wired end-to-end. NOT announced: filter / replay (no event
+ * streams yet), with-immutability (RFC 10099 backend residue — never
+ * announce without implementation), start-time / stop-time (covered by
+ * replay, no standalone capability). */
+const char * const *
+rc_router_capability_uris(size_t *count)
 {
 	static const char * const uris[] = {
 		"urn:ietf:params:restconf:capability:defaults:1.0?basic-mode=explicit",
@@ -82,17 +86,32 @@ rc_router_push_capabilities(rc_router_t *r)
 		"urn:ietf:params:restconf:capability:with-origin:1.0",
 		"urn:ietf:params:restconf:capability:fields:1.0",
 	};
+
+	if (count) {
+		*count = sizeof(uris) / sizeof(uris[0]);
+	}
+	return uris;
+}
+
+/* Push the implemented capabilities into operational at startup (owner
+    conseil).
+ * Log-and-continue — a failure must not prevent the server from serving. */
+static void
+rc_router_push_capabilities(rc_router_t *r)
+{
+	const char * const *uris;
+	size_t count = 0;
 	const void *ctx;
 	void *tree = NULL;
 
+	uris = rc_router_capability_uris(&count);
 	ctx = rc_store_acquire_context(r->store);
 	if (!ctx) {
 		fprintf(stderr,
 			"restconf: capabilities push: no context — skipped\n");
 		return;
 	}
-	if (rc_encode_capabilities(ctx, uris, sizeof(uris) / sizeof(uris[0]),
-		    &tree) != 0) {
+	if (rc_encode_capabilities(ctx, uris, count, &tree) != 0) {
 		fprintf(stderr,
 			"restconf: capabilities push: build failed — skipped\n");
 		rc_store_release_context(r->store);

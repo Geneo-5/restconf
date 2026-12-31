@@ -82,9 +82,10 @@ et_setup(char *dir_out, size_t dir_cap, char *yang_out, size_t yang_cap)
 	{
 		char search[512];
 
-		if ((snprintf(search, sizeof(search), "%s:%s:%s", dir,
+		if ((snprintf(search, sizeof(search), "%s:%s:%s:%s", dir,
 			    RESTCONF_TEST_YANG_DIR,
-			    RESTCONF_TEST_SR_YANG_DIR) < 0) ||
+			    RESTCONF_TEST_SR_YANG_DIR,
+			    RESTCONF_TEST_RC_YANG_DIR) < 0) ||
 		        (strlen(search) >= sizeof(search))) {
 			return NULL;
 		}
@@ -679,5 +680,48 @@ Test(EncodeTree, prune_depth_levels)
 	cr_assert_eq(rc_encode_prune_depth(NULL, 1, &pruned), -1,
 		"NULL tree rejected");
 	rc_encode_tree_free(album);
+	et_teardown(ctx, dir, yang);
+}
+
+/* RFC 8040 §9.1 — rc_encode_capabilities tree. */
+
+Test(EncodeTree, capabilities_tree_lists_uris)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	static const char * const uris[] = {
+		"urn:ietf:params:restconf:capability:defaults:1.0?basic-mode=explicit",
+		"urn:ietf:params:restconf:capability:depth:1.0",
+	};
+	void *tree = NULL;
+	char *out = NULL;
+
+	cr_assert_not_null(ctx, "setup");
+	cr_assert_not_null(ly_ctx_load_module(ctx, "ietf-restconf-monitoring",
+		    NULL, NULL), "monitoring module loaded");
+	cr_assert_eq(rc_encode_capabilities(ctx, uris,
+		    sizeof(uris) / sizeof(uris[0]), &tree), 0, "built");
+	cr_assert_not_null(tree, "tree set");
+	cr_assert_eq(rc_encode_print(tree, RC_ENCODE_JSON, 0, &out), 0,
+		"printed");
+	cr_assert_not_null(strstr(out,
+		    "\"ietf-restconf-monitoring:restconf-state\""),
+		"restconf-state root");
+	cr_assert_not_null(strstr(out, "\"capabilities\""),
+		"capabilities container");
+	cr_assert_not_null(strstr(out, "basic-mode=explicit"),
+		"defaults URI present");
+	cr_assert_not_null(strstr(out, ":depth:1.0"), "depth URI present");
+	free(out);
+	out = NULL;
+	rc_encode_tree_free(tree);
+	tree = NULL;
+
+	cr_assert_eq(rc_encode_capabilities(ctx, NULL, 1, &tree), -1,
+		"NULL uris with count rejected");
+	cr_assert_eq(rc_encode_capabilities(NULL, uris, 2, &tree), -1,
+		"NULL ctx rejected");
+	cr_assert_eq(rc_encode_capabilities(ctx, uris, 2, NULL), -1,
+		"NULL out rejected");
 	et_teardown(ctx, dir, yang);
 }

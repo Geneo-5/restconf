@@ -246,3 +246,53 @@ Test(Query, api_rejects_unknown_and_duplicate)
 	cr_assert_eq(rc_router_api_parse_query(NULL, fields, sizeof(fields),
 		    &depth), 0, "NULL query = empty");
 }
+
+/* RFC 8040 §9.1 — announced capability inventory. */
+
+Test(Query, capability_uris_must_and_implemented)
+{
+	const char * const *uris = rc_router_capability_uris(NULL);
+	size_t count = 0, i;
+	int seen_defaults = 0, seen_depth = 0, seen_fields = 0,
+	        seen_wd = 0, seen_wo = 0, seen_wod = 0;
+
+	rc_router_capability_uris(&count);
+	cr_assert(count == 6, "exactly the implemented set is announced");
+	for (i = 0; i < count; i++) {
+		if (strstr(uris[i], ":defaults:1.0?basic-mode=explicit")) {
+			seen_defaults = 1;
+		}
+		if (strstr(uris[i], ":depth:1.0")) {
+			seen_depth = 1;
+		}
+		if (strstr(uris[i], ":fields:1.0")) {
+			seen_fields = 1;
+		}
+		if (strstr(uris[i], ":with-defaults:1.0")) {
+			seen_wd = 1;
+		}
+		if (strstr(uris[i], ":with-origin:1.0")) {
+			seen_wo = 1;
+		}
+		if (strstr(uris[i], ":with-operational-defaults:1.0")) {
+			seen_wod = 1;
+		}
+		/* Not implemented — must never be announced. */
+		cr_assert_null(strstr(uris[i], ":filter:"),
+			"no filter capability without streams");
+		cr_assert_null(strstr(uris[i], ":replay:"),
+			"no replay capability without streams");
+		cr_assert_null(strstr(uris[i], "immutab"),
+			"no with-immutability (RFC 10099 backend residue)");
+		cr_assert_null(strstr(uris[i], "start-time"),
+			"no standalone start-time capability");
+		cr_assert_null(strstr(uris[i], "stop-time"),
+			"no standalone stop-time capability");
+	}
+	cr_assert(seen_defaults, "defaults MUST present (§9.1.2)");
+	cr_assert(seen_depth, "depth present");
+	cr_assert(seen_fields, "fields present");
+	cr_assert(seen_wd, "with-defaults present");
+	cr_assert(seen_wo, "with-origin present");
+	cr_assert(seen_wod, "with-operational-defaults present");
+}

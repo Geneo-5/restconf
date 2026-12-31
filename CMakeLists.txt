@@ -201,7 +201,8 @@ if(RESTCONF_TESTS)
             RESTCONF_JWT_KEYRING=0
             RESTCONF_JWT_FILE_KEY_DIR="test-keys"
             RESTCONF_TEST_YANG_DIR="${LibYANG_YANG_MODULE_DIR}"
-            RESTCONF_TEST_SR_YANG_DIR="${SR_YANG_MODULE_DIR}")
+            RESTCONF_TEST_SR_YANG_DIR="${SR_YANG_MODULE_DIR}"
+            RESTCONF_TEST_RC_YANG_DIR="${RESTCONF_YANG_MODULE_DIR}")
         restconf_apply_ansi(restconf-test)
         target_link_libraries(restconf-test PRIVATE
             Sysrepo::sysrepo

@@ -35,6 +35,10 @@ rc_router_t *rc_router_new(const char *root);
  * values and invalid points all return -1. The cross-field rules (before/
  * after require point; point without before/after is rejected) are enforced
  * by the caller. Returns 0 on success, -1 on failure. */
+/* RFC 8040 §9.1 — capability URIs this server implements (static,
+ * ownership stays with the caller). Sets *count when non-NULL. */
+const char * const *rc_router_capability_uris(size_t *count);
+
 /* §4.8.2/§4.8.3 — API / operations query: `fields=<expr>` and
  * `depth=<n|unbounded>` only, each at most once, any order. Fills
  * *fields (empty if absent) and *depth_out (-1 = unlimited/absent).

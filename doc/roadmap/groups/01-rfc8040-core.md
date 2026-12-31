@@ -669,7 +669,7 @@ méthode×ressource reste à consolider dans `query-matrix`.
 | 2026-12-18 | Audit | read-query-params (RFC 8040 §4.8–§4.8.9) : quelle matrice complète méthode×ressource×paramètre faut-il retenir — content/depth/fields/with-defaults pour lecture, filter/start-time/stop-time pour streams, insert/point pour édition ? | (Agent 2026-12-27) Oui : `content`, `with-defaults` : GET/HEAD datastore/data (RFC 8040 §4.8.1, §4.8.9) ; `depth`, `fields` : GET/HEAD API/datastore/data (§4.8.2, §4.8.3) ; `insert`, `point` : POST datastore/data, PUT data (§4.8.5, §4.8.6) ; `filter`, `start-time`, `stop-time` : event stream (§4.8.4, §4.8.7, §4.8.8) ; `with-origin` : operational (RFC 8527 §3.2.2). Sinon 400 `invalid-value`. |
 
 ### capabilities — Annonce des capacités
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -700,7 +700,15 @@ obligations de support de méthode sans capability dédiée. Les capabilities
 `with-origin` et `with-defaults` doivent être revérifiées avec
 `with-origin-defaults`, et l’inventaire relié à `schema-resource` et
 `yang-library-rfc8040`. **Reste :** pousser les nouvelles capacités seulement
-quand les features sont implémentées et vérifiées.
+quand les features sont implémentées et vérifiées. **Finalisé (2026-12-31) :**
+inventaire extrait en `rc_router_capability_uris()` (testé : présence des 6
+URI implémentées, absence de filter/replay/with-immutability/start-time/
+stop-time) ; `rc_encode_capabilities` testé sur l'arbre
+`ietf-restconf-monitoring` réel. `fields` déjà annoncée depuis le commit
+précédent. `with-operational-defaults` conservée (flag wd appliqué
+identiquement sur les flux opérationnels) ; `with-immutability` exclue
+(résidu backend RFC 10099 acté). `filter`/`replay` suivront les streams
+(`notifications`/`monitoring`).
 
 
 **Q&A**
