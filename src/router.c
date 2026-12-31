@@ -1379,11 +1379,11 @@ rc_router_finish(rc_router_t *r, const rc_http_request_t *req,
 		(strcmp(req->method, "HEAD") == 0));
 }
 
-/* §3.9/§7.1 — corps d'erreur générique. Politique consignée (groupe 01) :
- * - 4xx (sauf 401) → corps errors (error-type=protocol + error-tag générique,
- *   pas de message ni de chemin — info générique, pas de fuite d'interne) ;
- * - 401 → pas de corps (uniforme — ni la cause ni le statut ne fuient) ;
- * - 5xx → pas de corps (corps MAY ; uniforme ; pas de fuite d'interne) ;
+/* §3.9/§7.1 — corps d'erreur générique. Politique (structured-errors) :
+ * - 4xx sauf 403 → corps errors (error-type=protocol + error-tag de la
+ *   table §7, pas de message ni de chemin — info générique, pas de fuite
+ *   d'interne) ; 401 inclus (§7.1 — l'exception est 403, pas 401) ;
+ * - 403 → pas de corps (§7.1) ; 5xx → pas de corps (corps MAY, §5.4) ;
  * - encodage selon Accept si sélectionnable, sinon JSON (défaut serveur) ;
  * - HEAD → en-têtes conservés (content-length explicite), corps jeté. */
 static void
@@ -1400,6 +1400,13 @@ rc_router_error_pose(rc_router_t *r, const rc_http_request_t *req,
 	ctx = rc_store_acquire_context(r->store);
 	if (!ctx) {
 		return; /* statut seul — pas de corps */
+	}
+	if (!error_tag) {
+		error_tag = rc_encode_error_tag(resp->status);
+	}
+	if (!error_tag) {
+		rc_store_release_context(r->store);
+		return; /* statut seul */
 	}
 	if (rc_encode_error_body(ctx, "protocol", error_tag, NULL, fmt,
 		    &out) != 0) {
@@ -1432,8 +1439,8 @@ rc_router_error(rc_router_t *r, const rc_http_request_t *req,
 	int status, const char *error_tag, int is_head)
 {
 	resp->status = status;
-	if ((status == 401) || (status >= 500)) {
-		return; /* pas de corps — uniforme / MAY */
+	if ((status >= 500) || (status == 403)) {
+		return; /* 5xx MAY (uniforme, pas de fuite) ; 403 §7.1 */
 	}
 	rc_router_error_pose(r, req, resp, error_tag, is_head);
 }
@@ -1467,13 +1474,13 @@ rc_router_auth_only(rc_router_t *r, const rc_http_request_t *req,
 
 	memset(id, 0, sizeof(*id));
 	if (!auth) {
-		rc_router_error(r, req, resp, 401, NULL, 0);
+		rc_router_error(r, req, resp, 401, "unauthorized", 0);
 		rc_router_pose_bearer_challenge(resp, 0);
 		rc_identity_free(id);
 		return -1;
 	}
 	if (rc_auth_validate(auth, id) != 0) {
-		rc_router_error(r, req, resp, 401, NULL, 0);
+		rc_router_error(r, req, resp, 401, "unauthorized", 0);
 		rc_router_pose_bearer_challenge(resp, 1);
 		rc_identity_free(id);
 		return -1;
@@ -1892,7 +1899,7 @@ rc_router_edit_prepare(rc_router_t *r, const rc_http_request_t *req,
 		return 415;
 	}
 	if (req->body_len == 0) {
-		return 400;
+		return 400; /* missing-element (EID 7311) — see caller */
 	}
 	ctx = rc_store_acquire_context(r->store);
 	if (!ctx) {
@@ -2009,7 +2016,7 @@ rc_router_patch_precheck(rc_router_t *r, const rc_http_request_t *req,
 
 	ret = rc_store_get_data(session, yang_path, 0, RC_OPER_DEFAULT, &data);
 	if ((ret == 5) || ((ret == 0) && !data)) {  /* SR_ERR_NOT_FOUND */
-		rc_router_error(r, req, resp, 404, "invalid-value", 0);
+		rc_router_error(r, req, resp, 404, "unknown-element", 0);
 		return -1;
 	}
 	if (ret != 0) {
@@ -2224,8 +2231,11 @@ rc_router_edit_prepare_tree(rc_router_t *r, const rc_http_request_t *req,
 
 	prep = rc_router_edit_prepare(r, req, fmt, tree);
 	if (prep != 0) {
-		const char *tag = (prep == 500) ? NULL : "invalid-value";
+		const char *tag = NULL;
 
+		if ((prep == 400) && (req->body_len == 0)) {
+			tag = "missing-element"; /* EID 7311 */
+		}
 		rc_router_error(r, req, resp, prep, tag, 0);
 		return 1;
 	}

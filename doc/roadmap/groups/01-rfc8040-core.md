@@ -601,7 +601,7 @@ If-Unmodified-Since futur/passé (200/412), HEAD 304, POST If-Match faux → 412
 | 2026-12-29 | Audit | status-caching : le chemin RPC doit-il évaluer les préconditions ? | Hors périmètre de ce point — à consigner si le point RPC le requiert. |
 
 ### structured-errors — Erreurs structurées
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -631,6 +631,16 @@ unique.
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | structured-errors (RFC 8040 §3.9/§7/§8) : quelle politique de corps — 4xx sauf 403 avec corps, 401 inclus ou non, 5xx MAY — et faut-il couvrir error-app-tag/error-info ? | (Agent 2026-12-27) Corps `errors` pour les 4xx sauf 403 (SHOULD, RFC 8040 §7.1), donc aussi sur 401 ; 5xx facultatif (§5.4). `error-app-tag`/`error-info` optionnels (§7.1, §8) : relayer `error-app-tag` YANG quand sysrepo le fournit, sans donnée non lisible. Lecture refusée : 401 SHOULD ou 404 MAY (§4.3), pas 403 ; retenir 404 `invalid-value`. Écriture refusée : 403 (§4.4–§4.7). §12 (401 MUST) contredit ces sections : suivre §4.x et le documenter. |
+
+**Implémenté.** `rc_router_error` pose un corps `errors` pour les
+4xx **sauf 403** (401 inclus, §7.1) ; 5xx sans corps (MAY, §5.4).
+`rc_encode_error_tag` porte la table §7 (400/401/404/405/406/409/
+412/413/415 ; `missing-element` 400 via EID 7311 pour un corps
+vide en édition, posé par `rc_router_edit_prepare_tree`).
+`rc_router_error_pose` retombe sur la table quand le site n’a pas
+de tag explicite. Tension §12 vs §§4.3–4.7 consignée ci-dessus ;
+le détail `error-app-tag`/`error-info` relève de `error-contract`
+(groupe 06).
 
 ### read-query-params — Query params lecture
 **Status:** in_progress

@@ -1231,6 +1231,33 @@ rc_error_build(const struct ly_ctx *ly_ctx, const char *error_type,
 	return 0;
 }
 
+const char *
+rc_encode_error_tag(int status)
+{
+	switch (status) {
+	case 400:
+		return "invalid-value";
+	case 401:
+		return "unauthorized";
+	case 404:
+		return "unknown-element";
+	case 405:
+		return "operation-not-supported";
+	case 406:
+		return "invalid-value";
+	case 409:
+		return "resource-denied";
+	case 412:
+		return "operation-failed";
+	case 413:
+		return "too-big";
+	case 415:
+		return "invalid-value";
+	default:
+		return NULL;
+	}
+}
+
 int
 rc_encode_error_body(const void *ctx, const char *error_type,
 	const char *error_tag,

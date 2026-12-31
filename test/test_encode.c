@@ -177,3 +177,21 @@ Test(Encode, root_is_leaf_list_null)
 	cr_assert_eq(rc_encode_root_is_leaf_list(NULL), 0,
 		"NULL tree rejected");
 }
+
+/* RFC 8040 §7 table (with EID 7311): status -> error-tag. */
+Test(Encode, error_tag_table)
+{
+	cr_assert_str_eq(rc_encode_error_tag(400), "invalid-value", "400");
+	cr_assert_str_eq(rc_encode_error_tag(401), "unauthorized", "401");
+	cr_assert_str_eq(rc_encode_error_tag(404), "unknown-element", "404");
+	cr_assert_str_eq(rc_encode_error_tag(405),
+		"operation-not-supported", "405");
+	cr_assert_str_eq(rc_encode_error_tag(406), "invalid-value", "406");
+	cr_assert_str_eq(rc_encode_error_tag(409), "resource-denied", "409");
+	cr_assert_str_eq(rc_encode_error_tag(412), "operation-failed", "412");
+	cr_assert_str_eq(rc_encode_error_tag(413), "too-big", "413");
+	cr_assert_str_eq(rc_encode_error_tag(415), "invalid-value", "415");
+	cr_assert_null(rc_encode_error_tag(500), "500 has no table entry");
+	cr_assert_null(rc_encode_error_tag(403), "403 has no table entry");
+	cr_assert_null(rc_encode_error_tag(200), "200 has no table entry");
+}

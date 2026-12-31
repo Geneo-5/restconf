@@ -117,6 +117,11 @@ int rc_encode_error_body(const void *ctx, const char *error_type,
 	const char *error_tag,
 	const char *error_message, rc_encode_format_t fmt, char **out);
 
+/* RFC 8040 §7 table (with EID 7311): status -> error-tag. Returns a
+ * static string, or NULL for statuses without a table entry (5xx —
+ * caller decides whether to pose a body). */
+const char *rc_encode_error_tag(int status);
+
 /* Build the capabilities tree (RFC 8040 §9.1):
  * /ietf-restconf-monitoring:restconf-state > capabilities > capability
  * (leaf-list, inet:uri). ctx is an opaque libyang context. uris is an array
