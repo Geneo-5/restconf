@@ -11,7 +11,7 @@ Ce groupe consigne les suites de l’audit `doc/rfc-audit.md`. Les arbitrages in
 ## Items
 
 ### transport-profile — Profil TLS et frontière du proxy
-**Status:** in_progress
+**Status:** done
 
 **Complexity:** complex
 
@@ -21,6 +21,17 @@ Ce groupe consigne les suites de l’audit `doc/rfc-audit.md`. Les arbitrages in
 service RESTCONF ; le h2c interne ne doit pas être exposé directement. Les
 vérifications du contrat proxy, des certificats et de l’identité client restent
 à faire.
+
+**Fait (2026-12-31)** — profil livré par `reverse-proxy` (684b3a1) :
+contrat et topologie dans `doc/reverse-proxy.md` (§2.1 TLS au proxy,
+h2c loopback ou socket unix ; §2.5 certificat client SHOULD non exigé —
+dérogation explicite, authentification Bearer MAY et identité NACM =
+`sub` du JWT ; §12 0-RTT désactivé et corps borné à 1 Mio par le
+serveur), exemple installable `packaging/haproxy/restconf.cfg` validé
+par `haproxy -c` (3.4.9) et contrôlé dans `test/test_packaging.sh`.
+Bind par défaut `tcp:127.0.0.1:8080` (`packaging/restconf.conf`),
+unit systemd `User=restconf` ; topologie réelle exercée par
+`scripts/e2e-gate.sh`. Aucun TLS/certificat ajouté au processus.
 
 Le processus écoute en h2c et ne contient volontairement pas de TLS. RFC 8040 §2.1 impose l’intégrité et la confidentialité TLS et interdit RESTCONF sur HTTP sans TLS ; §2.2 exige HTTPS/X.509v3, §§2.3–2.5 traitent la validation du certificat et les identités serveur/client. RFC 6750 §1 impose TLS ; §2.1 définit l’en-tête `Authorization: Bearer`, pas TLS. RFC 8650 §3.1 impose TLS pour les abonnements dynamiques et RFC 8639 §7 demande une authentification mutuelle du transport. RFC 8040 §12 recommande de ne pas supporter le 0-RTT et indique que le serveur SHOULD chercher à limiter la consommation de ressources des POST/PUT/PATCH.
 

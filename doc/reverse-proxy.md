@@ -35,6 +35,17 @@ client --HTTPS (h2 ou HTTP/1.1, ALPN)--> HAProxy --h2c--> restconf
 | Taille de corps bornée | §12 | Le serveur est l'autorité : `RC_HTTP_MAX_BODY` = 1 Mio (`src/http.h`), au-delà 413. Le proxy ne doit imposer **aucune** borne inférieure ni tronquer : pas de `http-request deny` sur `content-length`, corps en streaming. `timeout tunnel` long (1 h) pour les flux HTTP/2 multiplexés et les SSE ; `timeout client`/`server` de 30 s pour le reste. |
 | `Location` publiques correctes | §6.2 | `external-url` de la conf serveur (`packaging/restconf.conf`), ex. `https://proxy.example.com/restconf` ; le proxy ne réécrit pas les réponses. |
 
+## Identité client (§2.5)
+
+Le certificat client X.509v3 est un SHOULD de RFC 8040 §2.5 ; il n'est
+**pas exigé** par ce profil. L'authentification HTTP (Bearer JWT,
+RFC 6750 §2.1) est retenue à la place — l'option MAY de §2.5 — et
+l'identité RESTCONF/NACM est dérivée du claim `sub` du JWT, jamais
+d'un certificat client. Le proxy ne termine pas l'authentification :
+aucune information d'identité n'est injectée ni réécrite par HAProxy.
+C'est une dérogation explicite au SHOULD de §2.5, consignée dans la
+Q&A de `transport-profile` (groupe `01-rfc8040-audit`).
+
 ## Vérification
 
 ```sh
