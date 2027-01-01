@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
-            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev
       - name: Cache bootstrapped dependencies
         uses: actions/cache@v6
         with:
@@ -78,7 +78,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
-            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libcriterion-dev
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev libcriterion-dev
       - name: Cache bootstrapped dependencies
         uses: actions/cache@v6
         with:
@@ -113,7 +113,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
-            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev \
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev \
             cppcheck clang-tidy python3-venv
       - name: Cache bootstrapped dependencies
         uses: actions/cache@v6
@@ -147,7 +147,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
-            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev
       - name: Cache bootstrapped dependencies
         uses: actions/cache@v6
         with:
