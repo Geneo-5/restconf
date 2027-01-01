@@ -59,7 +59,7 @@ extrait via pdftotext). Trace clause-par-clause consignée dans
 | 2026-12-16 | Propriétaire | Quand tracer l'audit ANSSI ? | **Maintenant** (pas seulement quand le cœur compile stablement) |
 
 ### install-packaging — Installation & packaging
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -90,6 +90,20 @@ sysrepo 5.5.2 :
   `SR_YANG_MODULE_DIR` dérivé, `RESTCONF_SYSREPO_SETUP`) ; `share/restconf/scripts/setup.sh` +
   `common.sh` posés (miroir netopeer2, installation des modules via `sysrepoctl`
   à l'install) ; binaire en `CMAKE_INSTALL_SBINDIR`. deb/systemd en suspens.
+
+**Progress (2027-01-01):** deb + systemd livrés. Options CMake
+`RESTCONF_SYSCONFDIR` (`etc/restconf`, absolu `/etc/restconf` pour un
+préfixe `/usr`) et `RESTCONF_STATE_DIR` (`/var/lib/restconf`) ; conf
+par défaut `packaging/restconf.conf` installée, répertoire d'état créé
+à l'install (DESTDIR-aware), unité `packaging/systemd/restconf.service`
+installée en copie partagée et dans le répertoire systemd si
+`RESTCONF_INSTALL_SYSTEMD=ON`. `scripts/make-deb.sh` assemble le deb
+avec dpkg-deb (pas de debhelper) depuis un build
+`RESTCONF_SYSREPO_SETUP=OFF` + chemins absolus ; postinst : utilisateur
+système `restconf`, état `/var/lib/restconf`, provisioning sysrepo en
+root, unité jamais activée. Test CTest `packaging`
+(`test/test_packaging.sh`) : layout DESTDIR `/usr`, `systemd-analyze
+verify --root`, contenu du deb, postinst/conffiles.
 
 
 **Q&A**

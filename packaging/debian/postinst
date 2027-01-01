@@ -1,0 +1,29 @@
+#!/bin/sh
+# postinst for restconf: create the service user and state directory,
+# then provision the YANG modules into sysrepo (requires the sysrepo
+# superuser, i.e. root, and a reachable sysrepo). The systemd unit is
+# intentionally NOT enabled here: systemd is optional and the
+# integrator decides (systemctl enable --now restconf).
+set -eu
+
+if ! getent group restconf >/dev/null 2>&1; then
+    groupadd --system restconf
+fi
+if ! getent passwd restconf >/dev/null 2>&1; then
+    useradd --system --gid restconf --home-dir /var/lib/restconf \
+        --shell /usr/sbin/nologin restconf
+fi
+mkdir -p /var/lib/restconf
+chown restconf:restconf /var/lib/restconf
+chmod 0750 /var/lib/restconf
+
+if [ -x /usr/share/restconf/scripts/setup.sh ] && \
+       command -v sysrepoctl >/dev/null 2>&1; then
+    RC_MODULE_DIR=/usr/share/yang/modules/restconf \
+    RC_MODULE_PERMS=0644 \
+    RC_MODULE_OWNER=root \
+    RC_MODULE_GROUP=root \
+    SR_MODULE_DIR="$(dirname "$(dirname "$(readlink -f "$(command -v sysrepoctl)")")")/share/yang/modules/sysrepo" \
+    SYSREPOCTL_EXECUTABLE="$(command -v sysrepoctl)" \
+        /usr/share/restconf/scripts/setup.sh
+fi

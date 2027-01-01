@@ -86,6 +86,11 @@ Style netopeer2 — l'intégrateur final choisit où chaque chose va :
 | `RESTCONF_MODULES_OWNER` / `_GROUP` | auto (`id -un` / `id -gn`) | propriétaire des modules |
 | `SR_YANG_MODULE_DIR` | dérivé du préfixe sysrepo | modules sysrepo installés par setup.sh |
 | `RESTCONF_SYSREPO_SETUP` | `ON` | exécuter setup.sh à l'install |
+| `RESTCONF_SYSCONFDIR` | `etc/restconf` (relatif au préfixe ; **absolu** `/etc/restconf` pour un préfixe `/usr`) | conf par défaut installée (`packaging/restconf.conf`) |
+| `RESTCONF_STATE_DIR` | `lib/restconf` sous `localstatedir` (relatif au préfixe ; **absolu** `/var/lib/restconf` pour un préfixe `/usr`) | répertoire d'état créé à l'install |
+| `RESTCONF_INSTALL_SYSTEMD` | `OFF` | installer l'unité dans le répertoire systemd (sinon copie partagée sous `RESTCONF_DATA_DIR/systemd`) |
+
+Packaging : `scripts/make-deb.sh <build-dir> <output.deb>` (dpkg-deb, pas de debhelper) exige un build `-DRESTCONF_SYSREPO_SETUP=OFF -DRESTCONF_SYSCONFDIR=/etc/restconf -DRESTCONF_STATE_DIR=/var/lib/restconf` ; le postinst crée l'utilisateur système `restconf`, le répertoire d'état et provisionne sysrepo en root, sans jamais activer l'unité systemd (optionnelle). Test CTest `packaging` (`test/test_packaging.sh`) : layout DESTDIR + assembly deb.
 
 ## CI
 

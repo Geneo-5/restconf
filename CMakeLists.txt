@@ -70,6 +70,13 @@ endif()
 # resolves the effective absolute directory at install time.
 set(RESTCONF_YANG_MODULE_DIR "${CMAKE_INSTALL_DATADIR}/yang/modules/restconf" CACHE STRING "Directory where the YANG modules are installed (relative to the install prefix, or absolute)")
 set(RESTCONF_DATA_DIR "${CMAKE_INSTALL_DATADIR}/restconf" CACHE STRING "Directory with shared restconf data (relative to the install prefix, or absolute)")
+# /etc/restconf (default config) and /var/lib/restconf (state), likewise
+# relative to the prefix by default so --prefix/DESTDIR are honoured.
+set(RESTCONF_SYSCONFDIR "${CMAKE_INSTALL_SYSCONFDIR}/restconf" CACHE STRING "Directory with the default configuration file (relative to the install prefix, or absolute)")
+set(RESTCONF_STATE_DIR "${CMAKE_INSTALL_LOCALSTATEDIR}/lib/restconf" CACHE STRING "Directory for runtime state (relative to the install prefix, or absolute)")
+# The systemd unit is shipped under RESTCONF_DATA_DIR/systemd always;
+# install it into the systemd unit directory only on request.
+option(RESTCONF_INSTALL_SYSTEMD "Install the systemd unit into the systemd unit directory" OFF)
 set(RESTCONF_MODULES_PERMS "0644" CACHE STRING "File access permissions set for all the server modules")
 if(NOT RESTCONF_MODULES_OWNER)
     execute_process(COMMAND id -un RESULT_VARIABLE RET
@@ -163,6 +170,30 @@ install(FILES ${CMAKE_SOURCE_DIR}/scripts/common.sh
     DESTINATION ${RESTCONF_DATA_DIR}/scripts
     PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
 
+# Default configuration (/etc/restconf) and the systemd unit (shared
+# copy; the unit directory only when RESTCONF_INSTALL_SYSTEMD=ON).
+install(FILES ${CMAKE_SOURCE_DIR}/packaging/restconf.conf
+    DESTINATION ${RESTCONF_SYSCONFDIR}
+    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/restconf.service
+    DESTINATION ${RESTCONF_DATA_DIR}/systemd
+    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+if(RESTCONF_INSTALL_SYSTEMD)
+    install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/restconf.service
+        DESTINATION ${CMAKE_INSTALL_SYSTEMD_SYSTEMUNITDIR}
+        PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+endif()
+
+# Runtime state directory (/var/lib/restconf), DESTDIR-aware.
+install(CODE "
+    if(IS_ABSOLUTE \"${RESTCONF_STATE_DIR}\")
+        set(_rc_state_dir \"${RESTCONF_STATE_DIR}\")
+    else()
+        set(_rc_state_dir \"\${CMAKE_INSTALL_PREFIX}/${RESTCONF_STATE_DIR}\")
+    endif()
+    file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${_rc_state_dir}\")
+")
+
 if(RESTCONF_SYSREPO_SETUP)
     install(CODE "
         message(STATUS \"Installing missing sysrepo modules (setup.sh)...\")
@@ -248,6 +279,15 @@ if(RESTCONF_TESTS)
         add_test(NAME restconf-test COMMAND restconf-test)
     else()
         message(STATUS "criterion not found — 'restconf-test' disabled (install libcriterion-dev)")
+    endif()
+    # Packaging layout + deb assembly (dpkg-deb only; skipped cleanly
+    # where dpkg-deb is absent). Uses the already-built tree.
+    find_program(DPKG_DEB_PROGRAM dpkg-deb)
+    if(DPKG_DEB_PROGRAM)
+        add_test(NAME packaging
+            COMMAND bash ${CMAKE_SOURCE_DIR}/test/test_packaging.sh
+                ${CMAKE_SOURCE_DIR})
+        set_tests_properties(packaging PROPERTIES TIMEOUT 300)
     endif()
 endif()
 
