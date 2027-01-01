@@ -87,16 +87,15 @@ en retour).
 Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-option`
 (archivé le 2026-12-16), `jwt-profile` (archivé le 2026-12-16), `ci-stabilization`
 (archivé le 2026-12-18), `rfc8040-core` (archivé le 2027-01-01), `sysrepo-8527`
-(archivé le 2027-01-01).
+(archivé le 2027-01-01), `abstractions-ci` (archivé le 2027-01-01).
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
 | 00 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (done), apply-in-flux (done), filtered-reads (done), filtered-notifications (blocked) |
-| 01 | abstractions-ci | Abstractions & CI | active | couches (done), headers-refcounted (done), drop-body-pre-auth (done), config-libconfig (done), doxygen (done), thread-model (done), sysrepo-worker-doc (done), ci-github (done), ebios-review (in_progress) |
-| 02 | tests | Stratégie de tests | active | unit-tests (in_progress), integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
-| 03 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |
-| 04 | rfc8040-audit | Audit de cohérence RFC 8040 | active | transport-profile (in_progress), operation-uri, query-matrix, method-response-contract, conditional-metadata, error-contract, monitoring-capabilities, notification-profile (in_progress), uri-xpath (done), doc-state (done) |
-| 05 | rfc-profiles-audit | Audit NMDA, NACM et profils associés | active | datastore-profile (in_progress), with-origin-defaults (in_progress), yang-library-nmda, nacm-enforcement (in_progress), jwt-rfc9068 (done), immutability-profile (blocked), bearer-methods (in_progress), yang-push-profile (in_progress), netconf-binding-scope (done), yang-references (done) |
-| 06 | rfc8040-completeness | Ressources YANG, métadonnées et coexistence RFC 8040 | active | schema-resource, yang-library-rfc8040, metadata-encoding, netconf-coexistence (done) |
-| 07 | notification-actions | Tâches simples de notifications | active | notification-sse, notification-subscriptions, notification-yang-push |
-| 08 | profile-actions | Tâches simples NMDA, NACM, JWT et Bearer | active | nacm-read-write (in_progress), nacm-globals-recovery (in_progress), jwt-rfc9068-inventory (done), jwt-keyring-issuer (done), immutability-backend-control (blocked), immutability-rfc-checklist (blocked), bearer-401-challenge (in_progress), bearer-refresh-auth (done), jwt-profile-doc (done) |
+| 01 | tests | Stratégie de tests | active | unit-tests (in_progress), integration-tests, e2e-gate, fuzz-serialization, sanitizers-gate |
+| 02 | ansi-deployment | ANSSI traceability & déploiement | active | ansi-audit (done), install-packaging, reverse-proxy |
+| 03 | rfc8040-audit | Audit de cohérence RFC 8040 | active | transport-profile (in_progress), operation-uri, query-matrix, method-response-contract, conditional-metadata, error-contract, monitoring-capabilities, notification-profile (in_progress), uri-xpath (done), doc-state (done) |
+| 04 | rfc-profiles-audit | Audit NMDA, NACM et profils associés | active | datastore-profile (in_progress), with-origin-defaults (in_progress), yang-library-nmda, nacm-enforcement (in_progress), jwt-rfc9068 (done), immutability-profile (blocked), bearer-methods (in_progress), yang-push-profile (in_progress), netconf-binding-scope (done), yang-references (done) |
+| 05 | rfc8040-completeness | Ressources YANG, métadonnées et coexistence RFC 8040 | active | schema-resource, yang-library-rfc8040, metadata-encoding, netconf-coexistence (done) |
+| 06 | notification-actions | Tâches simples de notifications | active | notification-sse, notification-subscriptions, notification-yang-push |
+| 07 | profile-actions | Tâches simples NMDA, NACM, JWT et Bearer | active | nacm-read-write (in_progress), nacm-globals-recovery (in_progress), jwt-rfc9068-inventory (done), jwt-keyring-issuer (done), immutability-backend-control (blocked), immutability-rfc-checklist (blocked), bearer-401-challenge (in_progress), bearer-refresh-auth (done), jwt-profile-doc (done) |

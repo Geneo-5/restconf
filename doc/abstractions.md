@@ -130,22 +130,34 @@ thread, et resterait hors de portée tant que les profils qui l'exigent
 aujourd'hui. Tout troisième thread exige une décision explicite du
 propriétaire.
 
-## Matrice risque → atténuation
+## Matrice risque → atténuation (revue EBIOS, point `ebios-review`)
 
-| Dépendance | Gravité sans abstraction | Atténuation | Probabilité ↓ |
-|---|---|---|---|
-| nghttp2 | panne = tout le serveur | couche `http` ; routage intact | interface étroite ; swap documenté |
-| libjwt | panne = auth cassée partout | couche `auth` ; NACM intact | profil isolé ; swap documenté |
-| sysrepo | panne = tout le backend | couche `store` ; HTTP intact | sessions isolées ; API documentée |
-| libyang | panne = encodage cassé | couche `encode` ; UN chemin | format runtime ; pas de dupliqué |
-| libkeyutils | lecture de clé impossible = auth indisponible | couche `auth` ; backend fichier réservé aux tests | API keyutils isolée ; keyring par équipement et `kid` |
-| json-c | imposé par ffrouting | non remplaçable volontairement | documenté ; pas de contournement |
+Échelles 1–4. **Gravité** (sans abstraction) : 1 = dégradé mineur,
+2 = fonctionnalité perdue, 3 = auth ou backend indisponible, 4 = serveur
+inutilisable. **Probabilité** : 1 = rare (API stable), 2 = possible (releases
+régulières), 3 = probable (API en mouvement, ruptures connues), 4 = fréquente.
+Score = gravité × probabilité ; ≥ 9 exige une atténuation structurelle, pas
+une simple surveillance.
 
-Cette matrice est encore qualitative. Le point `ebios-review` doit attribuer,
-pour chaque dépendance, une gravité et une probabilité de 1 à 4, leur produit et
-une atténuation. `libkeyutils` est ajoutée ci-dessus ; OpenSSL et les autres
-dépendances système restent à vérifier avant de clore la revue.
-| OpenSSL | backend crypto de libjwt indisponible ou vulnérable | dépendance système derrière libjwt | versions et mises à jour système à vérifier |
+| Dépendance | Gravité | Probabilité | Score | Atténuation |
+|---|---:|---:|---:|---|
+| sysrepo (backend) | 4 | 3 | **12** | couche `store` ; sessions isolées ; `sr_*` confiné ; API documentée ; pas de worker (voir § Modèle de threads) |
+| libyang (encodage) | 4 | 3 | **12** | couche `encode` ; UN seul chemin (`lyd_print_mem`/`lyd_parse_data`) ; aucun JSON/XML maison |
+| nghttp2 (transport h2c) | 4 | 2 | **8** | couche `http` ; aucun `nghttp2_*` hors couche ; `poll` unique |
+| libjwt (auth) | 4 | 2 | **8** | couche `auth` ; profil JWT isolé (`doc/jwt-profile.md`) ; échec uniforme 401 |
+| OpenSSL (crypto, via libjwt) | 3 | 2 | **6** | derrière libjwt, jamais appelé directement ; ≥ 3.0 imposé par CMake ; mises à jour système (paquet) |
+| libkeyutils (keyring) | 3 | 1 | **3** | couche `auth` ; backend fichier réservé aux tests (`RESTCONF_JWT_KEYRING=OFF`) ; keyring par équipement + `kid` |
+| libconfig (fichier de config) | 2 | 1 | **2** | couche `config` ; `--bind`/`--config`/`--help` inchangés ; clés inconnues ignorées |
+| json-c (imposé ffrouting) | 2 | 1 | **2** | non remplaçable volontairement ; usage confiné ; documenté |
+| pcre2 / xxhash (indirects via libyang/sysrepo) | 1 | 1 | **1** | aucune API touchée directement ; versions figées par `scripts/bootstrap.sh` |
+
+Dépendances vérifiées contre `CMakeLists.txt` : `pkg_check_modules` pour
+json-c, libconfig, openssl ≥ 3.0 et libkeyutils (keyring uniquement) ;
+`find_package` pour libyang, sysrepo, nghttp2, libjwt et Threads. pcre2 et
+xxhash sont des dépendances transitives de libyang/sysrepo, installées en
+système pour le bootstrap. Revue complète avant le premier déploiement
+(groupe `ansi-deployment`) : re-valider les versions d'OpenSSL et les
+CVE des bibliothèques liées à cette date.
 
 ## Ce qui n'est PAS isolé
 

@@ -1,8 +1,8 @@
 # abstractions-ci — Abstractions & CI
 
-**Status:** active
+**Status:** archived
 **Created:** 2026-12-16
-**Archived:** —
+**Archived:** 2027-01-01
 
 Couches d'abstraction (cadre EBIOS, voir `doc/abstractions.md`) et stratégie CI. Objectif :
 limiter le risque de dépendance sans réécrire le serveur à chaque évolution
@@ -231,7 +231,7 @@ permettent, avec un worker sysrepo possible en second thread. Le blocage de
 `oper get` avec `sr_get_data()` synchrone est consigné dans `thread-model`.
 
 ### ebios-review — Revue EBIOS des dépendances
-**Status:** in_progress
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -241,6 +241,8 @@ mise à jour qualitativement pour inclure `libkeyutils` et OpenSSL ; il reste à
 attribuer les scores et vérifier les dépendances système. `json-c` reste imposé
 par ffrouting. Revue complète avant le premier déploiement (groupe
 `ansi-deployment`).
+
+**Fini (2027-01-01) :** matrice scorée dans `doc/abstractions.md` (§ Matrice risque → atténuation) : gravité et probabilité 1–4, produit et atténuation pour les 9 dépendances (sysrepo/libyang 12, nghttp2/libjwt 8, OpenSSL 6, libkeyutils 3, libconfig/json-c 2, pcre2/xxhash 1). Dépendances vérifiées contre `CMakeLists.txt` (pkg_check_modules/find_package) ; re-validation des versions/CVE reportée au premier déploiement (groupe `ansi-deployment`), comme le prévoyait le point.
 
 **Q&A**
 
