@@ -79,3 +79,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	free(body);
 	return 0;
 }
+
+#ifdef AFL_STANDALONE
+#include "fuzz_afl.h"
+#endif

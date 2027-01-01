@@ -226,6 +226,46 @@ layer-check ✓ ; doxygen ✓ ; gcc16-analyze ✓ ; e2e-gate ✓
 | 2026-12-18 | Audit | fuzz-serialization : libFuzzer via clang ou harnais maison — quelle cible viser (YANG↔JSON, Bearer/JWT, edit-config) et quel corpus ? | (Agent 2026-12-27) libFuzzer. Cibles : URI→XPath, parser `fields`, query, Bearer/JWT, corps edit-config. Corpus : exemples RFC 8040 Appendix B et cas de `rc-uri-harness`. |
 | 2027-01-01 | Propriétaire | Fuzzing limité aux chemins de parsing ou partout, par bloc fonctionnel ? En CI ? | Partout, par bloc fonctionnel de désérialisation ; pas nécessairement en CI. Corpus versionné, harnais par surface d'entrée. Priorités guidées par la couverture de code (`coverage-feedback`). |
 
+### aflpp-fuzzing — AFL++ en complément de libFuzzer
+**Status:** done
+**Complexity:** simple
+**Export:** non
+
+Second moteur de fuzzing (extension propriétaire, 2027-01-01) :
+**AFL++** (afl-clang-fast, havoc/mOpt, dictionnaires) pour des
+campagnes longues en arrière-plan (5-10 min, périodiques) là où
+libFuzzer reste la gate rapide. **Contrainte crypto** : pas de
+fuzzing de la crypto elle-même — pour `fuzz_auth`, un mutateur
+Python recalculé la signature HMAC à chaque mutation pour ne pas
+mourir au contrôle de signature de libjwt, sans jamais toucher à
+l'implémentation crypto.
+
+**Tranche 1 (2027-01-01) — clôture** : `scripts/afl-fuzz.sh`
+(rebuild des 5 harnais avec afl-clang-fast + ASan/UBSan, entrée
+standalone partagée `fuzz/fuzz_afl.h` sous `-DAFL_STANDALONE`,
+corpus copié dans `build-afl/`, dictionnaires `fuzz/dict/{http,json}.dict`,
+mode `daemon` nohup) et `fuzz/mutators/auth_mutator.py` (mutations
+sémantiques de claims en `fuzz()`, re-signature HMAC-SHA256 en
+`post_process()` — exécuté après *chaque* mutation — uniquement
+pour les tokens HS256 `issuer-a` dont la signature décode à 32
+octets ; signatures brisées en longueur/alphabet et émetteurs
+inconnus restent non re-signées, couverture mauvaise-signature
+préservée ; vérifié : 300 graines fuzzées, tous les sortants
+issuer-a/HS256 HMAC-valides). Pièges consignés dans le script :
+`-m none` (une limite mémoire prive ASan de sa shadow memory et le
+fork server avorte avant tout input), `symbolize=0` dans
+`ASAN_OPTIONS`, mutateur Python importé par nom de module via
+`PYTHONPATH`. Smoke : bind/media/query 10 s, auth 15 s (mutateur
+installé, 22 nouvelles entrées de queue), parse 15 s — **0 crash,
+0 rapport sanitizer** ; format CI-form et libFuzzer toujours verts.
+Local uniquement, pas en CI.
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2027-01-01 | Propriétaire | Faut-il utiliser AFL++ en plus de libFuzzer, et comment traiter la crypto (HMAC) ? | Oui : AFL++ pour les soaks longs (5-10 min, arrière-plan), libFuzzer en gate rapide. Pas de fuzzing de la crypto : mutateur Python qui recalcule la signature HMAC (clé de test) en `post_process()`, libjwt reste le code vérifié. |
+
 ### coverage-feedback — Couverture de code et stratégie de tests système
 **Status:** done
 **Complexity:** simple

@@ -41,3 +41,51 @@ scripts/fuzz.sh parse 100000   # one harness, custom run count
 First campaign (2027-01-01, clang 21, ASan+UBSan): 5 harnesses ×
 20000 runs, no crash, no sanitizer report. `fuzz_parse` valid-seed
 path verified separately (ctx loads, parse succeeds, tree freed).
+
+## AFL++ (second engine, long soaks)
+
+`scripts/afl-fuzz.sh` rebuilds the same five harnesses with
+`afl-clang-fast` (coverage instrumentation, ASan+UBSan, standalone
+`main` from `fuzz/fuzz_afl.h` under `-DAFL_STANDALONE`) and runs
+`afl-fuzz` against copies of the versioned corpora in
+`build-afl/in/`, findings in `build-afl/out/<name>/`. libFuzzer is
+the fast gate; AFL++ (havoc/mOpt, dictionaries in `fuzz/dict/`) is
+the periodic soak. Not in CI.
+
+```sh
+scripts/afl-fuzz.sh bind 60           # one harness, foreground
+scripts/afl-fuzz.sh auth 600 daemon   # background soak, 10 min,
+                                       # log in build-afl/afl-auth.log
+scripts/afl-fuzz.sh all 300           # everything, sequentially
+```
+
+Smoke (2027-01-01, AFL++ 5.03c): bind/media/query 10 s, auth 15 s,
+parse 15 s — all clean, 0 crashes. Pitfalls found and documented in
+the script: `-m none` (a memory cap starves ASan's shadow memory and
+the fork server aborts before any input), `symbolize=0` in
+`ASAN_OPTIONS`, and Python mutators are imported by module name via
+`PYTHONPATH` + `AFL_PYTHON_MODULE`.
+
+### Auth mutator and the crypto boundary
+
+`fuzz_auth` without help mostly dies at libjwt's signature check, so
+`fuzz/mutators/auth_mutator.py` (AFL Python mutator) makes mutated
+tokens *well-formed*: `fuzz()` mutates claims semantically (sub,
+exp, iss, nc-id, alg, typ) and `post_process()` — which runs after
+every mutation, built-in havoc included — recomputes the
+HMAC-SHA256 signature with the known test-only key
+(`test-keys/issuer-a`, same hex as `test_auth.c`) when the input is
+still a plausible HS256 token for `issuer-a` whose signature decodes
+to exactly 32 bytes. Two invariants keep this honest:
+
+- **Crypto is never fuzzed or reimplemented by the mutator.** Only
+  the signature of an already-mutated signing input is recomputed;
+  libjwt's verification (the code under test) still decides
+  acceptance, and post-verification claim handling is what the
+  re-signed tokens reach. Never point the mutator at a production
+  keyring.
+- **Bad-signature coverage is preserved.** Mutations that break the
+  signature's length or base64url alphabet are not re-signed, and
+  non-`issuer-a` tokens keep their stale signature (key selection
+  must reject them). Verified: 300 fuzzed seeds, all issuer-a/HS256
+  outputs HMAC-valid, the rest left unsigned.
