@@ -27,8 +27,11 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 PBD="$WORK/build"
 
+# KEYRING=OFF: the packaging layout is independent of the JWT key backend,
+# and CI runners have no kernel keyring nor libkeyutils-dev installed.
 cmake -S "$SRC_DIR" -B "$PBD" -DCMAKE_PREFIX_PATH="$SRC_DIR/build-ext/install" \
     -DRESTCONF_SYSREPO_SETUP=OFF -DRESTCONF_TESTS=OFF \
+    -DRESTCONF_JWT_KEYRING=OFF \
     -DRESTCONF_SYSCONFDIR=/etc/restconf \
     -DRESTCONF_STATE_DIR=/var/lib/restconf >/dev/null
 cmake --build "$PBD" --target restconf -j"$(nproc)" >/dev/null

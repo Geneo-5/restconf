@@ -95,7 +95,12 @@ orig_writer(uint32_t nc_id, const char *user,
 		    value, NULL, SR_EDIT_DEFAULT) != SR_ERR_OK) {
 		_exit(95);
 	}
-	rc = sr_apply_changes(sess, 0);
+	/* 30 s, not the 5 s default (SR_CHANGE_CB_TIMEOUT): the DONE
+	 * callback is delivered by the parent process draining the
+	 * subscription, and under CI load the parent can be descheduled
+	 * for seconds. This test exercises orig propagation, not the
+	 * sysrepo timeout. */
+	rc = sr_apply_changes(sess, 30000);
 	sr_session_stop(sess);
 	sr_disconnect(conn);
 	_exit((rc == SR_ERR_OK) ? 0 : 96);
@@ -169,7 +174,7 @@ Test(Store, set_orig_propagates_to_change_callback)
 		orig_writer(0xdeadbeefu, "user-1", "false");
 	}
 	/* Drain until the writer exits, with a deadline well past the
-	 * 5 s sysrepo callback timeout: a single waitpid-then-drain
+	 * writer's 30 s apply timeout: a single waitpid-then-drain
 	 * pass can race the writer's apply if this process is
 	 * descheduled between the two. */
 	{
@@ -178,7 +183,7 @@ Test(Store, set_orig_propagates_to_change_callback)
 		int reaped = 0;
 
 		clock_gettime(CLOCK_MONOTONIC, &deadline);
-		deadline.tv_sec += 15;
+		deadline.tv_sec += 45;
 		while (!reaped) {
 			cr_assert_eq(sr_subscription_process_events(sub, NULL,
 				    NULL), SR_ERR_OK,
@@ -224,7 +229,7 @@ Test(Store, set_orig_propagates_to_change_callback)
 		}
 		if (restore > 0) {
 			clock_gettime(CLOCK_MONOTONIC, &deadline);
-			deadline.tv_sec += 15;
+			deadline.tv_sec += 45;
 			while (!reaped) {
 				cr_assert_eq(
 					sr_subscription_process_events(
