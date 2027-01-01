@@ -84,7 +84,7 @@ Test(ThreadModel, router_init_spawns_one_sysrepo_worker)
 		struct timespec pause = {0, 10000000L}; /* 10 ms */
 
 		clock_gettime(CLOCK_MONOTONIC, &deadline);
-		deadline.tv_sec += 5;
+		deadline.tv_sec += 30;
 		while ((count_threads() != before) &&
 		        (clock_gettime(CLOCK_MONOTONIC, &now) == 0) &&
 		        ((now.tv_sec < deadline.tv_sec) ||

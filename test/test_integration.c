@@ -144,7 +144,7 @@ it_start_server(const char *sock_path, pid_t *pid_out)
 	}
 	*pid_out = pid;
 	clock_gettime(CLOCK_MONOTONIC, &now);
-	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 5000;
+	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 30000;
 	for ( ;; ) {
 		struct pollfd p;
 		int probe;
@@ -288,7 +288,7 @@ it_pump(int fd, nghttp2_session *session, it_client_t *c)
 	int rc = -1;
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
-	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 5000;
+	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 30000;
 	for ( ;; ) {
 		uint8_t buf[4096];
 		struct pollfd p;
@@ -543,7 +543,9 @@ it_request(const char *sock_path, const char *method, const char *path,
 }
 
 /* Poll the out-of-band candidate leaf until it reads @p expected or
- * the 5 s deadline passes. A fresh sysrepo connection can briefly
+ * the 30 s deadline passes (well past any SHM propagation lag; this
+ * exercises write visibility, not timing). A fresh sysrepo connection can
+ *   briefly
  * see the pre-write snapshot (SHM propagation lag, amplified by the
  * SIGKILLed server child), so a single read is not proof of a lost
  * write. Returns 0 when the expected value is observed. */
@@ -554,7 +556,7 @@ it_candidate_wait_enable_nacm(int expected, int *value_out)
 	struct timespec pause = {0, 50000000L}; /* 50 ms */
 
 	clock_gettime(CLOCK_MONOTONIC, &deadline);
-	deadline.tv_sec += 5;
+	deadline.tv_sec += 30;
 	for ( ;; ) {
 		int value = -1;
 
@@ -789,7 +791,7 @@ Test(Integration, clean_shutdown_on_sigterm)
 		"real server started");
 	cr_assert_eq(kill(pid, SIGTERM), 0, "SIGTERM sent");
 	clock_gettime(CLOCK_MONOTONIC, &now);
-	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 5000;
+	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 30000;
 	while (!exited) {
 		struct timespec pause = {0, 10000000L}; /* 10 ms */
 

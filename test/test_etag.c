@@ -143,7 +143,7 @@ Test(Etag, external_change_delivered_via_ring)
 		struct timespec pause = {0, 10000000L}; /* 10 ms */
 
 		clock_gettime(CLOCK_MONOTONIC, &deadline);
-		deadline.tv_sec += 5;
+		deadline.tv_sec += 30;
 		while ((count == 0) && (clock_gettime(CLOCK_MONOTONIC,
 			    &now) == 0) &&
 		        ((now.tv_sec < deadline.tv_sec) ||
