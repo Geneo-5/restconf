@@ -23,10 +23,9 @@
  * The body is NOT reference-counted: bounded copy only.
  */
 
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE /* signalfd, accept4, SOCK_CLOEXEC */
 
 #include <errno.h>
-#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -36,6 +35,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -1117,15 +1117,12 @@ rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
 	int fd;
 	size_t i;
 
-	fd = accept(listen_fd, ( struct sockaddr * )&ss, &sl);
+	fd = accept4(listen_fd, ( struct sockaddr * )&ss, &sl,
+		    SOCK_NONBLOCK | SOCK_CLOEXEC);
 	if (fd < 0) {
 		if ((errno == EINTR) || (errno == EAGAIN)) {
 			return 0;
 		}
-		return -1;
-	}
-	if (fcntl(fd, F_SETFL, O_NONBLOCK) < 0) {
-		close(fd);
 		return -1;
 	}
 	for (i = 0; i < max; i++) {
@@ -1167,7 +1164,8 @@ rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
 static int
 rc_listen_tcp_one(const struct addrinfo *res, uint16_t port)
 {
-	int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+	int fd = socket(res->ai_family,
+		    res->ai_socktype | SOCK_CLOEXEC, res->ai_protocol);
 
 	if (fd < 0) {
 		return -1;
@@ -1232,7 +1230,7 @@ rc_listen_unix(const char *path)
 			return -1;
 		}
 	}
-	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (fd < 0) {
 		return -1;
 	}
@@ -1263,8 +1261,96 @@ rc_listen_unix(const char *path)
 /* serve                                                               */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* signals (signalfd, no handlers)                                     */
+/* ------------------------------------------------------------------ */
+
+/* Signals queued in the signalfd: shutdown requests. Everything else
+ * is ignored (see rc_ignore_other_signals). */
+static void
+rc_signal_mask(sigset_t *mask)
+{
+	sigemptyset(mask);
+	sigaddset(mask, SIGHUP);
+	sigaddset(mask, SIGINT);
+	sigaddset(mask, SIGQUIT);
+	sigaddset(mask, SIGTERM);
+}
+
+static void
+rc_ignore_other_signals(const sigset_t *handled)
+{
+	struct sigaction sa;
+	int signo;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_IGN;
+	sigemptyset(&sa.sa_mask);
+	for (signo = 1; signo < NSIG; signo++) {
+		if (((signo == SIGKILL) || (signo == SIGSTOP)) ||
+		        (sigismember(handled, signo) == 1)) {
+			continue;
+		}
+		sigaction(signo, &sa, NULL);
+	}
+}
+
+/* Block the handled signals (queued, not delivered) and ignore every
+ * other catchable signal. Exported so main() can run it before any
+ * thread exists: masks are per-thread, so the sysrepo worker created
+ * by rc_router_new() must inherit the blocked mask — otherwise the
+ * kernel delivers a shutdown signal to it (default disposition) and
+ * the process dies instead of draining the signalfd. */
+void
+rc_http_block_signals(void)
+{
+	sigset_t mask;
+
+	rc_signal_mask(&mask);
+	rc_ignore_other_signals(&mask);
+	( void )sigprocmask(SIG_BLOCK, &mask, NULL);
+}
+
+/* Return a non-blocking, close-on-exec signalfd for the signals
+ * blocked by rc_http_block_signals(). -1 on failure. */
+static int
+rc_open_signalfd(void)
+{
+	sigset_t mask;
+
+	rc_signal_mask(&mask);
+	return signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+}
+
+/* Drain every pending signal. Returns 1 if the loop must stop: any
+ * signal the hook does not claim (or, with no hook, any signal). */
+static int
+rc_drain_signalfd(int fd, rc_http_signal_hook_t hook, void *user)
+{
+	int stop = 0;
+
+	for ( ;; ) {
+		struct signalfd_siginfo info;
+		ssize_t n = read(fd, &info, sizeof(info));
+
+		if (n < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			return stop; /* EAGAIN: drained */
+		}
+		if (( size_t )n != sizeof(info)) {
+			return stop;
+		}
+		if (!hook || (hook(( int )info.ssi_signo, user) == 0)) {
+			stop = 1;
+		}
+	}
+}
+
 static size_t
-rc_build_pfds(rc_conn_t *conns, struct pollfd *pfds, int listen_fd)
+rc_build_pfds(rc_conn_t *conns, struct pollfd *pfds, int listen_fd,
+	int signal_fd, size_t *conn_offset_out)
 {
 	size_t npfds = 0;
 	size_t i;
@@ -1273,6 +1359,13 @@ rc_build_pfds(rc_conn_t *conns, struct pollfd *pfds, int listen_fd)
 	pfds[npfds].events = POLLIN;
 	pfds[npfds].revents = 0;
 	npfds++;
+	if (signal_fd >= 0) {
+		pfds[npfds].fd = signal_fd;
+		pfds[npfds].events = POLLIN;
+		pfds[npfds].revents = 0;
+		npfds++;
+	}
+	*conn_offset_out = npfds;
 	for (i = 0; i < RC_HTTP_MAX_CONNS; i++) {
 		if (conns[i].fd < 0) {
 			continue;
@@ -1287,7 +1380,7 @@ rc_build_pfds(rc_conn_t *conns, struct pollfd *pfds, int listen_fd)
 
 static void
 rc_serve_iteration(rc_conn_t *conns, struct pollfd *pfds, size_t npfds,
-	int listen_fd,
+	int listen_fd, size_t conn_offset,
 	size_t max_body, rc_http_handler_t handler, void *user,
 	rc_http_body_gate_t body_gate)
 {
@@ -1302,7 +1395,7 @@ rc_serve_iteration(rc_conn_t *conns, struct pollfd *pfds, size_t npfds,
 		if (conns[i].fd < 0) {
 			continue;
 		}
-		for (j = 1; j < npfds; j++) {
+		for (j = conn_offset; j < npfds; j++) {
 			if ((pfds[j].fd == conns[i].fd) &&
 			        (pfds[j].revents &
 			        (POLLIN | POLLHUP | POLLERR))) {
@@ -1423,22 +1516,31 @@ rc_serve_setup(const rc_http_config_t *cfg, size_t *max_body_out)
 	return rc_listen_tcp(&cfg->bind);
 }
 
-/* One poll round: sweep idle connections, wait, then feed async
- * subscriptions, resume SSE streams and serve socket activity. */
-static void
-rc_serve_once(rc_conn_t *conns, int listen_fd, size_t max_body,
-	const rc_http_config_t *cfg, rc_http_handler_t handler, void *user)
+/* One poll round: sweep idle connections, wait, drain the signalfd
+ * (prompt, handler-free shutdown), then feed async subscriptions,
+ * resume SSE streams and serve socket activity. Returns 1 if a
+ * pending signal stops the loop, 0 to keep serving. */
+static int
+rc_serve_once(rc_conn_t *conns, int listen_fd, int signal_fd,
+	size_t max_body, const rc_http_config_t *cfg,
+	rc_http_handler_t handler, void *user)
 {
-	struct pollfd pfds[RC_HTTP_MAX_CONNS + 1];
+	struct pollfd pfds[RC_HTTP_MAX_CONNS + 2];
 	size_t npfds;
+	size_t conn_offset;
 	int r;
 
-	npfds = rc_build_pfds(conns, pfds, listen_fd);
+	npfds = rc_build_pfds(conns, pfds, listen_fd, signal_fd,
+		    &conn_offset);
 	rc_sweep_idle(conns, RC_HTTP_MAX_CONNS);
 
 	r = poll(pfds, npfds, RC_HTTP_POLL_MS);
 	if (r < 0) {
-		return; /* EINTR / transient — keep serving */
+		return 0; /* EINTR / transient — keep serving */
+	}
+	if ((signal_fd >= 0) && (pfds[1].revents & POLLIN) &&
+	        rc_drain_signalfd(signal_fd, cfg->signal_hook, user)) {
+		return 1;
 	}
 
 	/* async feed first: drain subscriptions into stream queues,
@@ -1448,8 +1550,9 @@ rc_serve_once(rc_conn_t *conns, int listen_fd, size_t max_body,
 	}
 	rc_pump_streams(conns, RC_HTTP_MAX_CONNS);
 
-	rc_serve_iteration(conns, pfds, npfds, listen_fd, max_body,
-		handler, user, cfg->body_gate);
+	rc_serve_iteration(conns, pfds, npfds, listen_fd, conn_offset,
+		max_body, handler, user, cfg->body_gate);
+	return 0;
 }
 
 static volatile sig_atomic_t rc_stop_requested;
@@ -1467,18 +1570,29 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	rc_conn_t *conns;
 	size_t max_body;
 	int listen_fd;
+	int signal_fd;
 	size_t i;
 
 	if (!cfg || !handler) {
 		return -1;
 	}
+	/* Block handled signals before listening so any arriving during
+	 * setup is queued in the signalfd and drained on the first round,
+	 * instead of killing the process before deregistration. */
+	rc_http_block_signals();
+	signal_fd = rc_open_signalfd();
+	if (signal_fd < 0) {
+		return -1;
+	}
 	listen_fd = rc_serve_setup(cfg, &max_body);
 	if (listen_fd < 0) {
+		close(signal_fd);
 		return -1;
 	}
 	conns = calloc(RC_HTTP_MAX_CONNS, sizeof(rc_conn_t));
 	if (!conns) {
 		close(listen_fd);
+		close(signal_fd);
 		return -1;
 	}
 	for (i = 0; i < RC_HTTP_MAX_CONNS; i++) {
@@ -1486,12 +1600,13 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	}
 
 	for ( ;; ) {
-		rc_serve_once(conns, listen_fd, max_body, cfg, handler, user);
-		if (rc_stop_requested) {
+		if (rc_serve_once(conns, listen_fd, signal_fd, max_body, cfg,
+			    handler, user) || rc_stop_requested) {
 			break;
 		}
 	}
 	free(conns);
 	close(listen_fd);
+	close(signal_fd);
 	return 0;
 }

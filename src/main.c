@@ -14,7 +14,6 @@
 
 #define _POSIX_C_SOURCE 200809L
 
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,14 +37,18 @@ rc_router_handler(const rc_http_request_t *req, rc_http_response_t *resp,
 	return rc_router_handle(( rc_router_t * )user, req, resp);
 }
 
-/* Clean shutdown on SIGINT/SIGTERM: flag the serve loop, which then
- * exits, frees the router and returns from main (flushes gcov data
- * under --coverage, releases sysrepo sessions). */
-static void
-rc_on_termination_signal(int signo)
+/* Signal hook, called from the serve loop (signalfd drain, never
+ * from signal-handler context). Every handled signal requests a
+ * clean shutdown — the loop exits, rc_router_free() deregisters
+ * from sysrepo, and main returns. SIGHUP is reserved for a future
+ * config reload; no state is reloadable yet (bind and external-url
+ * are fixed at startup), so for now it terminates like the others. */
+static int
+rc_on_signal(int signo, void *user)
 {
 	( void )signo;
-	rc_http_request_stop();
+	( void )user;
+	return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -136,6 +139,11 @@ main(int argc, char **argv)
 	rc_http_config_t cfg;
 	int rc;
 
+	/* First thing: block shutdown signals (and ignore the rest)
+	 * before rc_router_new() spawns the sysrepo worker — signal
+	 * masks are per-thread, so the worker must inherit the blocked
+	 * mask or it would take SIGTERM with the default disposition. */
+	rc_http_block_signals();
 	memset(&config, 0, sizeof(config));
 	rc = rc_parse_args(argc, argv, &bind_spec, &config_path,
 		    &external_url);
@@ -177,14 +185,13 @@ main(int argc, char **argv)
 				"restconf: cannot initialize router (store connect / NACM init failed)\n");
 			return 2;
 		}
-		signal(SIGINT, rc_on_termination_signal);
-		signal(SIGTERM, rc_on_termination_signal);
 		rc_router_configure(router,
 			config.external_url[0] ? config.external_url : NULL);
 		cfg.bind = config.bind;
 		cfg.max_body = 0; /* → RC_HTTP_MAX_BODY */
 		cfg.pump = rc_router_pump;
 		cfg.body_gate = rc_router_body_gate;
+		cfg.signal_hook = rc_on_signal;
 		{
 			int serve_rc = rc_http_serve(&cfg, rc_router_handler,
 				    router);

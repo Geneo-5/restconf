@@ -93,6 +93,13 @@ typedef int (*rc_http_handler_t)(const rc_http_request_t *req,
 typedef int (*rc_http_body_gate_t)(const rc_http_request_t *req,
 	void *user);
 
+/// Optional signal hook (user = handler user): called from the serve
+/// loop, once per pending signal drained from the signalfd (never from
+/// signal-handler context). Return 1 to keep serving (signal handled,
+/// e.g. a future SIGHUP config reload), 0 to stop the loop. NULL =
+/// every handled signal (SIGHUP, SIGINT, SIGQUIT, SIGTERM) stops it.
+typedef int (*rc_http_signal_hook_t)(int signo, void *user);
+
 typedef struct {
 	rc_http_bind_t bind;
 	size_t max_body;   /* request body bound; 0 → RC_HTTP_MAX_BODY */
@@ -105,20 +112,40 @@ typedef struct {
 /// Optional pre-body gate (user = handler user): see
 /// rc_http_body_gate_t. NULL = assemble every body.
 	rc_http_body_gate_t body_gate;
+
+/// Optional signal hook (user = handler user): see
+/// rc_http_signal_hook_t. NULL = any handled signal stops the loop.
+	rc_http_signal_hook_t signal_hook;
 } rc_http_config_t;
 
 /// Parse a bind spec: "tcp:host:port" | "unix:/path" | "host:port" (→ TCP).
 /// Returns 0 on success, -1 on a malformed spec.
 int rc_http_parse_bind(const char *spec, rc_http_bind_t *out);
 
-/// Blocking accept loop. Returns 0 on clean exit (after
-/// rc_http_request_stop()), -1 on setup failure. cfg->max_body bounds
-/// the request body; 0 selects the default.
+/// Block SIGHUP/SIGINT/SIGQUIT/SIGTERM (queued, not delivered) and
+/// ignore every other catchable signal (SIGPIPE included). Call this
+/// before creating any thread (e.g. before rc_router_new): signal
+/// masks are per-thread, so a worker spawned later must inherit the
+/// blocked mask or the kernel will deliver a shutdown signal to it
+/// with the default disposition and kill the process. rc_http_serve()
+/// re-applies it defensively and then folds the signals into a
+/// non-blocking signalfd. Idempotent.
+void rc_http_block_signals(void);
+
+/// Blocking accept loop. Returns 0 on clean exit (handled signal
+/// drained from the signalfd, or rc_http_request_stop()), -1 on setup
+/// failure. cfg->max_body bounds the request body; 0 selects the
+/// default. On entry it blocks SIGHUP/SIGINT/SIGQUIT/SIGTERM (queued
+/// in a non-blocking, close-on-exec signalfd folded into the poll set,
+/// so shutdown is prompt and no signal handler runs) and ignores every
+/// other catchable signal (SIGPIPE included). All file descriptors
+/// created here are close-on-exec.
 int rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	void *user);
 
 /// Ask a running rc_http_serve() to exit at the next poll round.
-/// Async-signal-safe: only sets a flag, safe to call from a handler.
+/// In-process fallback only (signal-driven shutdown goes through the
+/// signalfd and cfg->signal_hook).
 void rc_http_request_stop(void);
 
 #endif

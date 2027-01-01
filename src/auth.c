@@ -268,7 +268,7 @@ rc_key_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out)
 	if ((n < 0) || (( size_t )n >= sizeof(path))) {
 		return -1;
 	}
-	FILE *f = fopen(path, "rb");
+	FILE *f = fopen(path, "rbe"); /* close-on-exec */
 
 	if (!f) {
 		return -1;

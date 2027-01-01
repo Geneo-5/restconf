@@ -21,6 +21,7 @@
 #include <dirent.h>
 #include <stddef.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "router.h"
@@ -74,6 +75,24 @@ Test(ThreadModel, router_init_spawns_one_sysrepo_worker)
 		"(RUNNING change subscription; NACM and notifications stay "
 		"SR_SUBSCR_NO_THREAD)");
 	rc_router_free(r);
+	/* sr_unsubscribe() joins the worker when its wake-up succeeds,
+	 * but on a failed wake-up it returns with the (already
+	 * unsubscribed, callback-free) worker still exiting: poll for
+	 * prompt exit, then assert strictly — a real leak survives. */
+	{
+		struct timespec deadline, now;
+		struct timespec pause = {0, 10000000L}; /* 10 ms */
+
+		clock_gettime(CLOCK_MONOTONIC, &deadline);
+		deadline.tv_sec += 5;
+		while ((count_threads() != before) &&
+		        (clock_gettime(CLOCK_MONOTONIC, &now) == 0) &&
+		        ((now.tv_sec < deadline.tv_sec) ||
+		        ((now.tv_sec == deadline.tv_sec) &&
+		        (now.tv_nsec < deadline.tv_nsec)))) {
+			nanosleep(&pause, NULL);
+		}
+	}
 	after_free = count_threads();
 	cr_assert_eq(after_free, before,
 		"router free must not leak threads");

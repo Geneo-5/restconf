@@ -709,4 +709,47 @@ Test(Integration, factory_default_write_405_error_body)
 		"operation-not-supported tag over the wire");
 }
 
+/* Clean shutdown: SIGTERM must be drained from the signalfd, the
+ * serve loop exits and main returns 0 after rc_router_free()
+ * deregisters from sysrepo — not a death by signal. */
+Test(Integration, clean_shutdown_on_sigterm)
+{
+	char sock_path[128];
+	pid_t pid = -1;
+	int status = 0;
+	struct timespec now;
+	int64_t deadline_ms;
+	int exited = 0;
+
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-it-%ld.sock", ( long )getpid());
+	cr_assert_eq(it_start_server(sock_path, &pid), 0,
+		"real server started");
+	cr_assert_eq(kill(pid, SIGTERM), 0, "SIGTERM sent");
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 5000;
+	while (!exited) {
+		struct timespec pause = {0, 10000000L}; /* 10 ms */
+
+		if (waitpid(pid, &status, WNOHANG) == pid) {
+			exited = 1;
+			break;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if ((now.tv_sec * 1000 + (now.tv_nsec / 1000000)) >=
+		        deadline_ms) {
+			break;
+		}
+		nanosleep(&pause, NULL);
+	}
+	if (!exited) {
+		( void )kill(pid, SIGKILL);
+		( void )waitpid(pid, &status, 0);
+	}
+	( void )unlink(sock_path);
+	cr_assert(exited, "server exited on SIGTERM");
+	cr_assert(WIFEXITED(status) && (WEXITSTATUS(status) == 0),
+		"clean exit 0 after SIGTERM (sysrepo deregistration)");
+}
+
 #endif /* RESTCONF_TEST_FILE_BACKEND */
