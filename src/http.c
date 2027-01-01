@@ -13,6 +13,14 @@
  *
  * Bounded by design (ANSSI): fixed header/body/path/stream bounds, snprintf,
  * no unbounded reads, EINTR handled, everything closed on the way out.
+ *
+ * Request headers are held reference-counted (nghttp2_rcbuf, incref'd
+ * at receipt via on_header_callback2, no string copy during assembly)
+ * and materialised once, bounded, at dispatch. They are decref'd in
+ * rc_stream_release() — always before nghttp2_session_del(), because
+ * this server uses the default-memory session (not the new3 variant
+ * whose free function would keep rcbufs alive after session destruction).
+ * The body is NOT reference-counted: bounded copy only.
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -55,17 +63,24 @@ typedef struct {
 	size_t off;
 } rc_mem_body_t;
 
+/* One request header held as reference-counted nghttp2 buffers. */
+typedef struct {
+	nghttp2_rcbuf *name;
+	nghttp2_rcbuf *value;
+} rc_header_rcbuf_t;
+
 /* Per-stream assembly state — one slot from the connection's fixed pool.
- * Headers live on the heap (the big part); method/path stay inline. */
+ * Headers and pseudo-headers are held reference-counted (incref'd at
+ * receipt) and materialised into plain strings once, at dispatch. */
 typedef struct {
 	int32_t stream_id;
 	int in_use;
 	int ready;          /* END_STREAM seen — dispatch me */
 	int poison;
-	char method[RC_HTTP_METHOD_MAX];
-	char path[RC_HTTP_PATH_MAX];
+	nghttp2_rcbuf *method_rcbuf;
+	nghttp2_rcbuf *path_rcbuf;
 	size_t header_count;
-	rc_http_header_t *headers; /* heap — http-owned */
+	rc_header_rcbuf_t *headers; /* heap array — http-owned */
 	unsigned char *body;     /* assembly buffer — http-owned */
 	size_t body_len;
 	size_t body_cap;
@@ -199,7 +214,8 @@ rc_stream_init(rc_stream_t *s, int32_t id)
 	memset(s, 0, sizeof(*s));
 	s->in_use = 1;
 	s->stream_id = id;
-	s->headers = malloc(RC_HTTP_MAX_HEADERS * sizeof(rc_http_header_t));
+	s->headers = malloc(RC_HTTP_MAX_HEADERS *
+		    sizeof(rc_header_rcbuf_t));
 	if (!s->headers) {
 		s->poison = RC_POISON_OTHER; /* uniforme reject at dispatch */
 	}
@@ -225,6 +241,32 @@ rc_stream_alloc(rc_conn_t *c, int32_t id)
 	return NULL;
 }
 
+/* Drop every reference this stream took on nghttp2 buffers. Called
+ * exactly once, from rc_stream_release() — always before the session
+ * that owns the buffers is destroyed (rc_conn_teardown releases
+ * streams before nghttp2_session_del()). */
+static void
+rc_decref_stream_headers(rc_stream_t *s)
+{
+	size_t i;
+
+	if (s->method_rcbuf) {
+		nghttp2_rcbuf_decref(s->method_rcbuf);
+		s->method_rcbuf = NULL;
+	}
+	if (s->path_rcbuf) {
+		nghttp2_rcbuf_decref(s->path_rcbuf);
+		s->path_rcbuf = NULL;
+	}
+	if (s->headers) {
+		for (i = 0; i < s->header_count; i++) {
+			nghttp2_rcbuf_decref(s->headers[i].name);
+			nghttp2_rcbuf_decref(s->headers[i].value);
+		}
+	}
+	s->header_count = 0;
+}
+
 /* Release the slot completely — heap + assembly + submit artifacts.
  * A live SSE provider is closed (on_close) then freed. */
 static void
@@ -237,6 +279,7 @@ rc_stream_release(rc_stream_t *s)
 		free(s->provider->user);
 		free(s->provider);
 	}
+	rc_decref_stream_headers(s);
 	free(s->headers);
 	free(s->body);
 	free(s->resp_copy);
@@ -249,44 +292,61 @@ rc_stream_release(rc_stream_t *s)
 /* ------------------------------------------------------------------ */
 
 static int
-rc_assembly_header(rc_stream_t *s, const uint8_t *name, size_t namelen,
-	const uint8_t *value, size_t valuelen)
+rc_assembly_header(rc_stream_t *s, nghttp2_rcbuf *name, nghttp2_rcbuf *value)
 {
-	rc_http_header_t *h;
+	nghttp2_vec nv;
+	nghttp2_vec vv;
+	rc_header_rcbuf_t *h;
 
-	if (!s->headers) {
+	/* Bounds enforced before incref: an oversize field poisons the
+	 * stream and is not kept — the library drops its own reference
+	 * when the callback returns. */
+	if (!s->headers || (s->header_count >= RC_HTTP_MAX_HEADERS)) {
 		return RC_POISON_OTHER;
 	}
-	if (s->header_count >= RC_HTTP_MAX_HEADERS) {
+	nv = nghttp2_rcbuf_get_buf(name);
+	vv = nghttp2_rcbuf_get_buf(value);
+	if ((nv.len >= RC_HTTP_NAME_MAX) || (vv.len >= RC_HTTP_VALUE_MAX)) {
 		return RC_POISON_OTHER;
 	}
 	h = &s->headers[s->header_count];
-	if ((rc_copy_bounded(h->name, sizeof(h->name), name, namelen) != 0) ||
-	        (rc_copy_bounded(h->value, sizeof(h->value), value,
-			    valuelen) != 0)) {
-		return RC_POISON_OTHER;
-	}
+	nghttp2_rcbuf_incref(name);
+	nghttp2_rcbuf_incref(value);
+	h->name = name;
+	h->value = value;
 	s->header_count++;
 	return RC_POISON_NONE;
 }
 
+/* Keep a pseudo-header value reference-counted, replacing any earlier
+ * one (last wins, as with the former bounded copy). */
 static int
-rc_assembly_pseudo(rc_stream_t *s, const uint8_t *name, size_t namelen,
-	const uint8_t *value, size_t valuelen)
+rc_keep_pseudo(nghttp2_rcbuf **slot, nghttp2_rcbuf *value, size_t cap)
 {
-	if ((namelen == 7) && (memcmp(name, ":method", 7) == 0)) {
-		if (rc_copy_bounded(s->method, sizeof(s->method), value,
-			    valuelen) != 0) {
-			return RC_POISON_OTHER;
-		}
-		return RC_POISON_NONE;
+	nghttp2_vec vv = nghttp2_rcbuf_get_buf(value);
+
+	if (vv.len >= cap) {
+		return RC_POISON_OTHER;
 	}
-	if ((namelen == 5) && (memcmp(name, ":path", 5) == 0)) {
-		if (rc_copy_bounded(s->path, sizeof(s->path), value,
-			    valuelen) != 0) {
-			return RC_POISON_OTHER;
-		}
-		return RC_POISON_NONE;
+	if (*slot) {
+		nghttp2_rcbuf_decref(*slot);
+	}
+	nghttp2_rcbuf_incref(value);
+	*slot = value;
+	return RC_POISON_NONE;
+}
+
+static int
+rc_assembly_pseudo(rc_stream_t *s, nghttp2_rcbuf *name, nghttp2_rcbuf *value)
+{
+	nghttp2_vec nv = nghttp2_rcbuf_get_buf(name);
+
+	if ((nv.len == 7) && (memcmp(nv.base, ":method", 7) == 0)) {
+		return rc_keep_pseudo(&s->method_rcbuf, value,
+			    RC_HTTP_METHOD_MAX);
+	}
+	if ((nv.len == 5) && (memcmp(nv.base, ":path", 5) == 0)) {
+		return rc_keep_pseudo(&s->path_rcbuf, value, RC_HTTP_PATH_MAX);
 	}
 	return RC_POISON_NONE; /* other pseudo-headers ignored */
 }
@@ -348,13 +408,13 @@ rc_on_begin_headers(nghttp2_session *session, const nghttp2_frame *frame,
 }
 
 static int
-rc_on_header(nghttp2_session *session, const nghttp2_frame *frame,
-	const uint8_t *name, size_t namelen,
-	const uint8_t *value, size_t valuelen,
-	uint8_t flags, void *user_data)
+rc_on_header2(nghttp2_session *session, const nghttp2_frame *frame,
+	nghttp2_rcbuf *name, nghttp2_rcbuf *value, uint8_t flags,
+	void *user_data)
 {
 	rc_conn_t *c = ( rc_conn_t * )user_data;
 	rc_stream_t *s;
+	nghttp2_vec nv;
 	int poison;
 
 	( void )session;
@@ -363,10 +423,11 @@ rc_on_header(nghttp2_session *session, const nghttp2_frame *frame,
 	if (!s || s->ready) {
 		return 0;
 	}
-	if ((namelen >= 1) && (name[0] == ':')) {
-		poison = rc_assembly_pseudo(s, name, namelen, value, valuelen);
+	nv = nghttp2_rcbuf_get_buf(name);
+	if ((nv.len >= 1) && (nv.base[0] == ':')) {
+		poison = rc_assembly_pseudo(s, name, value);
 	} else {
-		poison = rc_assembly_header(s, name, namelen, value, valuelen);
+		poison = rc_assembly_header(s, name, value);
 	}
 	if ((poison != RC_POISON_NONE) && (s->poison == RC_POISON_NONE)) {
 		s->poison = poison;
@@ -783,22 +844,53 @@ rc_dispatch_handler(rc_conn_t *c, rc_stream_t *s, const rc_http_request_t *req)
 	}
 }
 
+/* Materialise one reference-counted buffer into a bounded string.
+ * A NULL rcbuf materialises as the empty string. */
+static int
+rc_materialize_rcbuf(char *dst, size_t dst_cap, nghttp2_rcbuf *rcbuf)
+{
+	nghttp2_vec v;
+
+	if (!rcbuf) {
+		dst[0] = '\0';
+		return 0;
+	}
+	v = nghttp2_rcbuf_get_buf(rcbuf);
+	return rc_copy_bounded(dst, dst_cap, v.base, v.len);
+}
+
+static int
+rc_materialize_headers(rc_stream_t *s, rc_http_request_t *req)
+{
+	size_t i;
+
+	req->header_count = s->header_count;
+	for (i = 0; i < s->header_count; i++) {
+		if ((rc_materialize_rcbuf(req->headers[i].name,
+			    sizeof(req->headers[i].name),
+			    s->headers[i].name) != 0) ||
+		        (rc_materialize_rcbuf(req->headers[i].value,
+				    sizeof(req->headers[i].value),
+				    s->headers[i].value) != 0)) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
 static void
 rc_dispatch_stream(rc_conn_t *c, rc_stream_t *s)
 {
 	rc_http_request_t req;
 
 	memset(&req, 0, sizeof(req));
-	snprintf(req.method, sizeof(req.method), "%s", s->method);
-	snprintf(req.path, sizeof(req.path), "%s", s->path);
-	req.header_count = s->header_count;
-	if (s->headers) {
-		memcpy(req.headers, s->headers,
-			s->header_count * sizeof(rc_http_header_t));
+	if ((rc_materialize_rcbuf(req.method, sizeof(req.method),
+		    s->method_rcbuf) != 0) ||
+	        (rc_materialize_rcbuf(req.path, sizeof(req.path),
+			    s->path_rcbuf) != 0)) {
+		rc_dispatch_uniforme(c, s, 400);
+		return;
 	}
-	req.body = s->body;  /* http-owned — router must not free */
-	req.body_len = s->body_len;
-
 	if ((s->poison != RC_POISON_NONE) || (req.method[0] == '\0') ||
 	        (req.path[0] == '\0')) {
 		int status = (s->poison == RC_POISON_BODY) ? 413 : 400;
@@ -806,6 +898,13 @@ rc_dispatch_stream(rc_conn_t *c, rc_stream_t *s)
 		rc_dispatch_uniforme(c, s, status);
 		return;
 	}
+	if (rc_materialize_headers(s, &req) != 0) {
+		rc_dispatch_uniforme(c, s, 400);
+		return;
+	}
+	req.body = s->body;  /* http-owned — router must not free */
+	req.body_len = s->body_len;
+
 	rc_dispatch_handler(c, s, &req);
 }
 
@@ -931,7 +1030,8 @@ rc_conn_setup_session(rc_conn_t *c)
 	}
 	nghttp2_session_callbacks_set_on_begin_headers_callback(cbs,
 		rc_on_begin_headers);
-	nghttp2_session_callbacks_set_on_header_callback(cbs, rc_on_header);
+	nghttp2_session_callbacks_set_on_header_callback2(cbs,
+		rc_on_header2);
 	nghttp2_session_callbacks_set_on_data_chunk_recv_callback(cbs,
 		rc_on_data_chunk);
 	nghttp2_session_callbacks_set_on_frame_recv_callback(cbs,

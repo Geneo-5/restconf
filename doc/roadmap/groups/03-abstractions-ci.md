@@ -44,7 +44,7 @@ d'une lib.
 | 2026-12-18 | Audit | couches (doc/abstractions.md) : rc_store_session_raw est-il justifié comme point de passage store/nacm — faut-il le supprimer ou le documenter ? | (Agent 2026-12-27) Le garder et le documenter dans `doc/abstractions.md` : seul `nacm` l'appelle, déclaration dans un en-tête interne à `store`/`nacm` pour que `router` ne puisse pas l'inclure. |
 
 ### headers-refcounted — Headers à référence comptée
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -58,6 +58,18 @@ d'une lib.
  `src/http.c` par référence comptée ; aucune copie de chaîne pour les headers.
  Corps : PAS de référence comptée — copie bornée obligatoire ( consigné dans
  doc/architecture.md ).
+
+ **Fini (2026-12-31)** : `on_header_callback2` + `nghttp2_rcbuf` — assembly
+ sans copie (incref à la réception, bornes vérifiées avant incref) ;
+ matérialisation unique bornée à la dispatch ; decref centralisé dans
+ `rc_stream_release()`, toujours avant `nghttp2_session_del()` (le serveur
+ utilise la session à mémoire par défaut, pas la variante `new3` dont la
+ fonction de libération garderait les rcbufs après destruction de la
+ session — la phrase initiale « tant que la session vit » était donc
+ corrigée). Pseudo-headers `:method`/`:path` en rcbuf aussi (last-wins) ;
+ corps inchangé (copie bornée). Tests : intégration fork + client
+ nghttp2 (`test/test_http.c`, dont `nghttp2_submit_settings` explicite
+ requis en nghttp2 1.71) — 163/163, dont ASan.
 
 
 **Q&A**

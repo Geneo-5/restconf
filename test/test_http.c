@@ -1,9 +1,26 @@
 /*
  * Unit tests — http layer bind spec parsing (tcp:/unix:/bare → TCP).
+ * Integration tests — rc_http_serve against a real nghttp2 client:
+ * request headers (method/path/regular) delivered intact, oversize
+ * header values rejected with the uniform 400.
  */
 
-#include <criterion/criterion.h>
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <nghttp2/nghttp2.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <criterion/criterion.h>
 
 #include "http.h"
 
@@ -111,4 +128,424 @@ Test(Http, bind_null)
 	cr_assert_eq(rc_http_parse_bind(NULL, &b), -1, "NULL spec rejected");
 	cr_assert_eq(rc_http_parse_bind("127.0.0.1:8080", NULL), -1,
 		"NULL out rejected");
+}
+
+/* ------------------------------------------------------------------ */
+/* rc_http_serve integration — forked server + nghttp2 client        */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+	int fd;
+	int status;      /* 0 until :status is seen */
+	char body[64];
+	size_t body_len;
+	int closed;      /* on_stream_close fired */
+} http_test_client_t;
+
+static int
+http_test_on_header_cb(nghttp2_session *session, const nghttp2_frame *frame,
+	const uint8_t *name, size_t namelen, const uint8_t *value,
+	size_t valuelen, uint8_t flags, void *user_data)
+{
+	http_test_client_t *c = user_data;
+
+	( void )session;
+	( void )frame;
+	( void )flags;
+	if ((namelen == 7) && (memcmp(name, ":status", 7) == 0)) {
+		char tmp[8];
+
+		if (valuelen < sizeof(tmp)) {
+			memcpy(tmp, value, valuelen);
+			tmp[valuelen] = '\0';
+			c->status = atoi(tmp);
+		}
+	}
+	return 0;
+}
+
+static int
+http_test_on_data_cb(nghttp2_session *session, uint8_t flags,
+	int32_t stream_id, const uint8_t *data, size_t len, void *user_data)
+{
+	http_test_client_t *c = user_data;
+
+	( void )session;
+	( void )flags;
+	( void )stream_id;
+	if (c->body_len + len < sizeof(c->body)) {
+		memcpy(c->body + c->body_len, data, len);
+		c->body_len += len;
+		c->body[c->body_len] = '\0';
+	}
+	return 0;
+}
+
+static int
+http_test_on_stream_close_cb(nghttp2_session *session, int32_t stream_id,
+	uint32_t app_error_code, void *user_data)
+{
+	( void )session;
+	( void )stream_id;
+	( void )app_error_code;
+	(( http_test_client_t * )user_data)->closed = 1;
+	return 0;
+}
+
+static int
+http_test_handler(const rc_http_request_t *req, rc_http_response_t *resp,
+	void *user)
+{
+	FILE *f = fopen(( const char * )user, "w");
+	size_t i;
+
+	if (f) {
+		fprintf(f, "method=%s\npath=%s\ncount=%zu\n", req->method,
+			req->path, req->header_count);
+		for (i = 0; i < req->header_count; i++) {
+			fprintf(f, "%s=%s\n", req->headers[i].name,
+				req->headers[i].value);
+		}
+		fclose(f);
+	}
+	resp->status = 200;
+	resp->body = malloc(2);
+	if (resp->body) {
+		memcpy(resp->body, "ok", 2);
+		resp->body_len = 2;
+	}
+	return 0;
+}
+
+static int
+http_test_start_server(const char *sock_path, const char *out_path,
+	pid_t *pid_out)
+{
+	char spec[320];
+	char bind_spec[340];
+	rc_http_bind_t bind;
+	rc_http_config_t cfg;
+	pid_t pid;
+	int64_t deadline_ms;
+	struct timespec now;
+
+	( void )unlink(sock_path);
+	( void )unlink(out_path);
+	snprintf(spec, sizeof(spec), "unix:%s", sock_path);
+	snprintf(bind_spec, sizeof(bind_spec), "%s", spec);
+	if (rc_http_parse_bind(bind_spec, &bind) != 0) {
+		return -1;
+	}
+	pid = fork();
+	if (pid < 0) {
+		return -1;
+	}
+	if (pid == 0) {
+		memset(&cfg, 0, sizeof(cfg));
+		cfg.bind = bind;
+		cfg.max_body = 0;
+		( void )rc_http_serve(&cfg, http_test_handler,
+			( void * )out_path);
+		_exit(2);
+	}
+	*pid_out = pid;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	deadline_ms = now.tv_sec * 1000 +
+	        (now.tv_nsec / 1000000) + 3000;
+	for ( ;; ) {
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if ((now.tv_sec * 1000 +
+		        (now.tv_nsec / 1000000)) >= deadline_ms) {
+			break;
+		}
+		struct pollfd p;
+
+		if (access(sock_path, F_OK) == 0) {
+			return 0;
+		}
+		p.fd = -1;
+		p.events = 0;
+		p.revents = 0;
+		( void )poll(&p, 0, 20);
+	}
+	return -1;
+}
+
+static void
+http_test_stop_server(pid_t pid, const char *sock_path,
+	const char *out_path)
+{
+	int status = 0;
+
+	if (pid > 0) {
+		( void )kill(pid, SIGKILL);
+		( void )waitpid(pid, &status, 0);
+	}
+	( void )unlink(sock_path);
+	( void )unlink(out_path);
+}
+
+/* Drive one request to completion; returns 0 when the response stream
+ * closed, -1 on transport failure or timeout. */
+static int
+http_test_exchange(int fd, const nghttp2_nv *nva, size_t nva_len,
+	http_test_client_t *c)
+{
+	nghttp2_session_callbacks *cbs = NULL;
+	nghttp2_session *session = NULL;
+	struct timespec now;
+	int64_t deadline_ms;
+	int rc = -1;
+
+	memset(c, 0, sizeof(*c));
+	c->fd = fd;
+	if (nghttp2_session_callbacks_new(&cbs) != 0) {
+		return -1;
+	}
+	nghttp2_session_callbacks_set_on_header_callback(cbs,
+		http_test_on_header_cb);
+	nghttp2_session_callbacks_set_on_data_chunk_recv_callback(cbs,
+		http_test_on_data_cb);
+	nghttp2_session_callbacks_set_on_stream_close_callback(cbs,
+		http_test_on_stream_close_cb);
+	if (nghttp2_session_client_new(&session, cbs, c) != 0) {
+		nghttp2_session_callbacks_del(cbs);
+		return -1;
+	}
+	nghttp2_session_callbacks_del(cbs);
+	/* nghttp2 1.71 no longer sends the client SETTINGS frame
+	 * automatically — submit it explicitly, else the server
+	 * rightly rejects the stream with "SETTINGS expected". */
+	{
+		nghttp2_settings_entry iv[1] = {
+			{NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS, 100}
+		};
+
+		if (nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE,
+			    iv, 1) != 0) {
+			goto out;
+		}
+	}
+	if (nghttp2_submit_request(session, NULL, nva, nva_len, NULL,
+		    NULL) < 0) {
+		goto out;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	deadline_ms = now.tv_sec * 1000 +
+	        (now.tv_nsec / 1000000) + 5000;
+	for ( ;; ) {
+		uint8_t buf[4096];
+		struct pollfd p;
+		ssize_t n;
+		int r;
+
+		if (c->closed) {
+			rc = 0;
+			break;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if ((now.tv_sec * 1000 +
+		        (now.tv_nsec / 1000000)) >= deadline_ms) {
+			break;
+		}
+		for ( ;; ) {
+			const uint8_t *out = NULL;
+			ssize_t sent = nghttp2_session_mem_send(session, &out);
+
+			if (sent == 0) {
+				break;
+			}
+			if (sent < 0) {
+				goto out;
+			}
+			{
+				size_t off = 0;
+
+				while (off < ( size_t )sent) {
+					ssize_t w = write(fd, out + off,
+						    ( size_t )sent - off);
+
+					if (w > 0) {
+						off += ( size_t )w;
+						continue;
+					}
+					if ((w < 0) && (errno == EINTR)) {
+						continue;
+					}
+					goto out;
+				}
+			}
+		}
+		p.fd = fd;
+		p.events = POLLIN;
+		p.revents = 0;
+		r = poll(&p, 1, 200);
+		if (r < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			break;
+		}
+		if (r == 0) {
+			continue;
+		}
+		n = read(fd, buf, sizeof(buf));
+		if (n <= 0) {
+			break;
+		}
+		if ((nghttp2_session_mem_recv(session, buf, ( size_t )n) < 0) &&
+		        !c->closed) {
+			break;
+		}
+	}
+out:
+	nghttp2_session_del(session);
+	return rc;
+}
+
+static int
+http_test_connect(const char *sock_path)
+{
+	struct sockaddr_un addr;
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+
+	if (fd < 0) {
+		return -1;
+	}
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	if (snprintf(addr.sun_path, sizeof(addr.sun_path), "%s",
+		    sock_path) >= ( int )sizeof(addr.sun_path)) {
+		close(fd);
+		return -1;
+	}
+	if (connect(fd, ( struct sockaddr * )&addr, sizeof(addr)) != 0) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+Test(Http, serve_headers_preserved)
+{
+	char sock_path[128];
+	char out_path[128];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[] = {
+		{
+			( uint8_t * )":method", ( uint8_t * )"GET",
+			7, 3, NGHTTP2_NV_FLAG_NONE
+		},
+		{
+			( uint8_t * )":path", ( uint8_t * )"/restconf/data",
+			5, 14, NGHTTP2_NV_FLAG_NONE
+		},
+		{
+			( uint8_t * )":scheme", ( uint8_t * )"http",
+			7, 4, NGHTTP2_NV_FLAG_NONE
+		},
+		{
+			( uint8_t * )":authority", ( uint8_t * )"test",
+			10, 4, NGHTTP2_NV_FLAG_NONE
+		},
+		{
+			( uint8_t * )"x-test-one", ( uint8_t * )"alpha",
+			10, 5, NGHTTP2_NV_FLAG_NONE
+		},
+		{
+			( uint8_t * )"accept", ( uint8_t * )"application/json",
+			6, 16, NGHTTP2_NV_FLAG_NONE
+		},
+		{
+			( uint8_t * )"x-test-two", ( uint8_t * )"beta=gamma",
+			10, 10, NGHTTP2_NV_FLAG_NONE
+		},
+	};
+	FILE *f;
+	char line[256];
+	size_t i;
+	const char *expected[] = {
+		"method=GET",
+		"path=/restconf/data",
+		"count=3",
+		"x-test-one=alpha",
+		"accept=application/json",
+		"x-test-two=beta=gamma",
+	};
+
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server(sock_path, out_path, &pid), 0,
+		"server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_exchange(fd, nva,
+		    sizeof(nva) / sizeof(nva[0]), &c), 0,
+		"request completed");
+	close(fd);
+	cr_assert_eq(c.status, 200, "handler status");
+	cr_assert_str_eq(c.body, "ok", "handler body");
+	f = fopen(out_path, "r");
+	cr_assert_not_null(f, "handler dump written");
+	for (i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+		cr_assert_not_null(fgets(line, sizeof(line), f),
+			"dump line present");
+		line[strcspn(line, "\n")] = '\0';
+		cr_assert_str_eq(line, expected[i], "dump line %zu", i);
+	}
+	cr_assert_null(fgets(line, sizeof(line), f), "no extra dump lines");
+	fclose(f);
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+Test(Http, serve_oversize_header_value_rejected)
+{
+	char sock_path[128];
+	char out_path[128];
+	char big[1025];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[5];
+
+	memset(big, 'x', 1024);
+	big[1024] = '\0';
+	nva[0] = ( nghttp2_nv ) {
+		( uint8_t * )":method",
+		( uint8_t * )"GET", 7, 3, NGHTTP2_NV_FLAG_NONE
+	};
+	nva[1] = ( nghttp2_nv ) {
+		( uint8_t * )":path",
+		( uint8_t * )"/restconf/data", 5, 14, NGHTTP2_NV_FLAG_NONE
+	};
+	nva[2] = ( nghttp2_nv ) {
+		( uint8_t * )":scheme",
+		( uint8_t * )"http", 7, 4, NGHTTP2_NV_FLAG_NONE
+	};
+	nva[3] = ( nghttp2_nv ) {
+		( uint8_t * )":authority",
+		( uint8_t * )"test", 10, 4, NGHTTP2_NV_FLAG_NONE
+	};
+	nva[4] = ( nghttp2_nv ) {
+		( uint8_t * )"x-big", ( uint8_t * )big,
+		5, 1024, NGHTTP2_NV_FLAG_NONE
+	};
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server(sock_path, out_path, &pid), 0,
+		"server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_exchange(fd, nva, 5, &c), 0,
+		"request completed");
+	close(fd);
+	cr_assert_eq(c.status, 400, "oversize header → uniform 400");
+	cr_assert_eq(access(out_path, F_OK), -1, "handler not invoked");
+	http_test_stop_server(pid, sock_path, out_path);
 }
