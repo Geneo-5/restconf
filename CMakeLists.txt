@@ -93,6 +93,7 @@ include(cmake/ANSSI.cmake)
 
 include(FindPkgConfig)
 pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c>=0.16)
+pkg_check_modules(LIBCONFIG REQUIRED IMPORTED_TARGET libconfig)
 pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl>=3.0)
 if(RESTCONF_JWT_KEYRING)
     pkg_check_modules(KEYUTILS REQUIRED IMPORTED_TARGET libkeyutils)
@@ -122,7 +123,7 @@ if(RESTCONF_SYSREPO_SETUP)
     endif()
 endif()
 
-add_executable(restconf src/main.c src/http.c src/auth.c src/nacm.c src/store.c src/encode.c src/router.c)
+add_executable(restconf src/main.c src/config.c src/http.c src/auth.c src/nacm.c src/store.c src/encode.c src/router.c)
 target_compile_definitions(restconf PRIVATE
     RESTCONF_VERSION="${PROJECT_VERSION}"
     RESTCONF_JWT_ALG="${RESTCONF_JWT_ALG}"
@@ -140,7 +141,8 @@ target_link_libraries(restconf PRIVATE
     OpenSSL::SSL
     OpenSSL::Crypto
     Threads::Threads
-    PkgConfig::JSONC)
+    PkgConfig::JSONC
+    PkgConfig::LIBCONFIG)
 if(RESTCONF_JWT_KEYRING)
     target_link_libraries(restconf PRIVATE PkgConfig::KEYUTILS)
 endif()
@@ -212,7 +214,7 @@ if(RESTCONF_TESTS)
     if(CRITERION_FOUND)
         enable_testing()
         file(GLOB RESTCONF_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/test/*.c)
-        add_executable(restconf-test ${RESTCONF_TEST_SOURCES} src/encode.c src/http.c src/auth.c src/nacm.c src/store.c src/router.c)
+        add_executable(restconf-test ${RESTCONF_TEST_SOURCES} src/config.c src/encode.c src/http.c src/auth.c src/nacm.c src/store.c src/router.c)
         target_include_directories(restconf-test PRIVATE src ${JSONC_INCLUDE_DIRS})
         target_compile_definitions(restconf-test PRIVATE
             RESTCONF_VERSION="${PROJECT_VERSION}"
@@ -236,6 +238,7 @@ if(RESTCONF_TESTS)
             OpenSSL::SSL
             PkgConfig::CRITERION
             PkgConfig::JSONC
+            PkgConfig::LIBCONFIG
             Threads::Threads)
         add_test(NAME restconf-test COMMAND restconf-test)
     else()

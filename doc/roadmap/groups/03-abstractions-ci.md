@@ -109,7 +109,7 @@ d'une lib.
 | 2026-12-18 | Audit | drop-body-pre-auth : faut-il désactiver l'assembly du corps pré-auth — quelle réponse uniforme poser à la fin du flux ? | (Agent 2026-12-27) Oui : jeter le corps, puis 401 à la fin du flux avec `WWW-Authenticate: Bearer` sans code d'erreur si aucun token, `error="invalid_token"` si token invalide (RFC 6750 §3.1). Exception à prévoir pour les ressources publiques (voir root-discovery). |
 
 ### config-libconfig — Fichier de config via libconfig
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 

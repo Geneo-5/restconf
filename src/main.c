@@ -18,14 +18,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "config.h"
 #include "http.h"
 #include "router.h"
 
 #ifndef RESTCONF_VERSION
 #define RESTCONF_VERSION "dev"
 #endif
-
-#define RC_CONFIG_MAX_BYTES 4096
 
 /* ------------------------------------------------------------------ */
 /* handler — the router is the request pipeline                          */
@@ -36,120 +35,6 @@ rc_router_handler(const rc_http_request_t *req, rc_http_response_t *resp,
 	void *user)
 {
 	return rc_router_handle(( rc_router_t * )user, req, resp);
-}
-
-/* ------------------------------------------------------------------ */
-/* config file — lines "bind = <spec>", '#' comments, bounded           */
-/* ------------------------------------------------------------------ */
-
-static const char *
-rc_config_skip_ws(const char *p)
-{
-	while (*p == ' ' || *p == '\t') {
-		p++;
-	}
-	return p;
-}
-
-typedef struct {
-	rc_http_bind_t bind;
-	char external_url[RC_HTTP_PATH_MAX];
-} rc_config_t;
-
-/* returns 1 = bind line, 2 = external-url line, 0 = other, -1 = invalid */
-static int
-rc_config_key_kind(const char *p, size_t keylen)
-{
-	if ((keylen == 4) && (memcmp(p, "bind", 4) == 0)) {
-		return 1;
-	}
-	if ((keylen == 13) && (memcmp(p, "external-url", 13) == 0)) {
-		return 2;
-	}
-	return 0;
-}
-
-static int
-rc_config_apply(int kind, const char *value, rc_config_t *out)
-{
-	if (kind == 1) {
-		return rc_http_parse_bind(value, &out->bind) == 0 ? 1 : -1;
-	}
-	if (strlen(value) >= sizeof(out->external_url)) {
-		return -1;
-	}
-	snprintf(out->external_url, sizeof(out->external_url), "%s", value);
-	return 2;
-}
-
-static int
-rc_config_line(const char *line, rc_config_t *out)
-{
-	const char *p = rc_config_skip_ws(line);
-	const char *eq;
-	size_t keylen;
-	int kind;
-
-	if ((*p == '\0') || (*p == '#')) {
-		return 0;
-	}
-	eq = strchr(p, '=');
-	if (!eq) {
-		return 0;
-	}
-	keylen = ( size_t )(eq - p);
-	while ((keylen > 0) && ((p[keylen - 1] == ' ') ||
-	        (p[keylen - 1] == '\t'))) {
-		keylen--;
-	}
-	kind = rc_config_key_kind(p, keylen);
-	if (kind == 0) {
-		return 0;
-	}
-	p = rc_config_skip_ws(eq + 1);
-	if (*p == '\0') {
-		return -1;
-	}
-	return rc_config_apply(kind, p, out);
-}
-
-static int
-rc_load_config(const char *path, rc_config_t *out)
-{
-	FILE *f;
-	char buf[RC_CONFIG_MAX_BYTES];
-	size_t n;
-	char *save = NULL;
-	char *line;
-	int have_bind = 0;
-
-	memset(out, 0, sizeof(*out));
-	f = fopen(path, "r");
-	if (!f) {
-		return -1;
-	}
-	n = fread(buf, 1, sizeof(buf) - 1, f);
-	fclose(f);
-	buf[n] = '\0';
-
-	line = strtok_r(buf, "\n", &save);
-	while (line) {
-		size_t len = strlen(line);
-		int r;
-
-		if ((len > 0) && (line[len - 1] == '\r')) {
-			line[len - 1] = '\0';
-		}
-		r = rc_config_line(line, out);
-		if (r < 0) {
-			return -1;
-		}
-		if (r == 1) {
-			have_bind = 1;
-		}
-		line = strtok_r(NULL, "\n", &save);
-	}
-	return have_bind ? 0 : -1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -165,8 +50,9 @@ rc_usage(FILE *f)
 		"  --bind <spec>    tcp:host:port | unix:/path | host:port\n"
 		"                   (default tcp:127.0.0.1:8080)\n");
 	fprintf(f,
-		"  --config <file>  file with 'bind = <spec>' and\n"
-		"                   'external-url = <url>' lines (# comments)\n");
+		"  --config <file>  libconfig file:\n"
+		"                   bind = \"<spec>\";\n"
+		"                   external-url = \"<url>\";\n");
 	fprintf(f,
 		"  --external-url <url>  public base URL (proxy) for\n"
 		"                   absolute 'location' values (RFC 8040 §6.2)\n");
