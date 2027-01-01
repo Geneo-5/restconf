@@ -25,6 +25,14 @@ PROXY_PORT="${PROXY_PORT:-18443}"
 PYTHON="${E2E_PYTHON:-python3}"
 OVEN_SO="${OVEN_SO:-$ROOT/build-ext/build/sysrepo/examples/oven.so}"
 
+# CI exports BUILD_DIR/PREFIX relative to the repo root; the restconf
+# launch below cd's into the workdir, so resolve every path to absolute
+# first (otherwise "$BUILD_DIR/restconf" is looked up under $WORK).
+abs_path() { (cd "$1" 2>/dev/null && pwd) || printf '%s' "$1"; }
+BUILD_DIR="$(abs_path "$BUILD_DIR")"
+PREFIX="$(abs_path "$PREFIX")"
+OVEN_SO="$(abs_path "$OVEN_SO")"
+
 # Same key material as the Criterion tests (test/test_datastores.c):
 # written as hex to <workdir>/test-keys/issuer-a, read by the server
 # through the file keyring backend (RESTCONF_JWT_KEYRING=OFF).
