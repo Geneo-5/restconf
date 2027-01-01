@@ -14,6 +14,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,16 @@ rc_router_handler(const rc_http_request_t *req, rc_http_response_t *resp,
 	void *user)
 {
 	return rc_router_handle(( rc_router_t * )user, req, resp);
+}
+
+/* Clean shutdown on SIGINT/SIGTERM: flag the serve loop, which then
+ * exits, frees the router and returns from main (flushes gcov data
+ * under --coverage, releases sysrepo sessions). */
+static void
+rc_on_termination_signal(int signo)
+{
+	( void )signo;
+	rc_http_request_stop();
 }
 
 /* ------------------------------------------------------------------ */
@@ -166,6 +177,8 @@ main(int argc, char **argv)
 				"restconf: cannot initialize router (store connect / NACM init failed)\n");
 			return 2;
 		}
+		signal(SIGINT, rc_on_termination_signal);
+		signal(SIGTERM, rc_on_termination_signal);
 		rc_router_configure(router,
 			config.external_url[0] ? config.external_url : NULL);
 		cfg.bind = config.bind;

@@ -30,6 +30,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1451,6 +1452,14 @@ rc_serve_once(rc_conn_t *conns, int listen_fd, size_t max_body,
 		handler, user, cfg->body_gate);
 }
 
+static volatile sig_atomic_t rc_stop_requested;
+
+void
+rc_http_request_stop(void)
+{
+	rc_stop_requested = 1;
+}
+
 int
 rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	void *user)
@@ -1478,5 +1487,11 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 
 	for ( ;; ) {
 		rc_serve_once(conns, listen_fd, max_body, cfg, handler, user);
+		if (rc_stop_requested) {
+			break;
+		}
 	}
+	free(conns);
+	close(listen_fd);
+	return 0;
 }

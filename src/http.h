@@ -111,10 +111,14 @@ typedef struct {
 /// Returns 0 on success, -1 on a malformed spec.
 int rc_http_parse_bind(const char *spec, rc_http_bind_t *out);
 
-/// Blocking accept loop. Returns 0 on clean exit (never in practice), -1 on
-/// setup failure. cfg->max_body bounds the request body; 0 selects the default.
-///
+/// Blocking accept loop. Returns 0 on clean exit (after
+/// rc_http_request_stop()), -1 on setup failure. cfg->max_body bounds
+/// the request body; 0 selects the default.
 int rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	void *user);
+
+/// Ask a running rc_http_serve() to exit at the next poll round.
+/// Async-signal-safe: only sets a flag, safe to call from a handler.
+void rc_http_request_stop(void);
 
 #endif

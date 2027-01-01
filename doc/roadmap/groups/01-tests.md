@@ -200,7 +200,7 @@ des entrées malformées). La couverture de code (point
 | 2027-01-01 | Propriétaire | Fuzzing limité aux chemins de parsing ou partout, par bloc fonctionnel ? En CI ? | Partout, par bloc fonctionnel de désérialisation ; pas nécessairement en CI. Corpus versionné, harnais par surface d'entrée. Priorités guidées par la couverture de code (`coverage-feedback`). |
 
 ### coverage-feedback — Couverture de code et stratégie de tests système
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -215,11 +215,33 @@ Livrable : rapport de couverture horodaté + liste des zones non
 couvertes avec la décision (test e2e, test unitaire, ou accepté avec
 justification).
 
+**Tranche 1 (2027-01-01) — clôture** : option `RESTCONF_COVERAGE`
+(`--coverage`, locale, éteinte par défaut) dans `cmake/ANSSI.cmake` et
+`scripts/coverage.sh` : build instrumenté dédié `build-coverage/`,
+`ctest` puis e2e-gate contre le binaire instrumenté, agrégation gcov
+par fichier dans `doc/coverage-2027-01-01.md`. **68,8 %** global
+pondéré par les lignes : `encode.c` 91,3 %, `config.c` 93,8 %,
+`auth.c` 85,9 %, `store.c` 84,4 %, `http.c` 66,3 %, `main.c` 61,3 %,
+`router.c` 47,1 % (1427 lignes — pipeline de requêtes, pas fichier
+mort). Décisions par zone consignées dans le rapport : SSE/notifications
+→ test e2e (`notification-sse`) ; RPC → correctif d'abord (xfail
+insert-food) ; ETag et DELETE → tests e2e ; chemins d'erreur HTTP →
+fuzzing prioritaire, accepté sinon ; CLI `main.c` → accepté ;
+`rc_sse_buf_grow`/`rc_encode_tree_dup` → test unitaire ciblé.
+Débogage notoire : `gcov` émet le résumé sur stdout (pas dans les
+`.gcov`) ; et le serveur tué par SIGTERM ne flushait pas ses `.gcda` —
+ajout d'un arrêt propre SIGINT/SIGTERM (`rc_http_request_stop()` dans
+`http.c`, handler dans `main.c`), qui flush aussi les sessions sysrepo.
+Gates vertes : build ✓ ; ctest ✓ 198/198 ; complexity ✓ ; format
+CI-form ✓ ; layer-check ✓ ; doxygen ✓ ; gcc16-analyze ✓ ; e2e-gate ✓
+(10 passed, 1 xfailed).
+
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2027-01-01 | Propriétaire | Faut-il mesurer la couverture avec les e2e pour ajuster la stratégie de tests système ? | Oui : couverture Criterion + e2e, rapport + décisions par zone non couverte. Local d'abord, pas de seuil CI bloquant tant que la mesure n'est pas stable. |
+| 2027-01-01 | Agent | Le serveur flush-t-il ses compteurs gcov à l'arrêt ? | Non : tué par SIGTERM (cleanup de l'e2e-gate), aucun handler. Arrêt propre ajouté (`rc_http_request_stop()`), la mesure e2e est désormais réelle (http.c 66,3 % contre 4,5 % sans flush). |
 
 ### sanitizers-gate — Sanitizers en gate
 **Status:** todo

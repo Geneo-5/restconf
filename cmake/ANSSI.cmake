@@ -109,6 +109,12 @@ function(restconf_apply_ansi target)
         target_compile_options(${target} PRIVATE -Werror)
     endif()
 
+    # Coverage instrumentation — local only, never for deployment.
+    if(RESTCONF_COVERAGE)
+        target_compile_options(${target} PRIVATE --coverage)
+        target_link_options(${target} PRIVATE --coverage)
+    endif()
+
     # Sanitizers — dev only, never for deployment.
     if(RESTCONF_SANITIZE)
         check_c_compiler_flag(-fsanitize=address RESTCONF_HAS_ASAN)
