@@ -73,7 +73,7 @@ build ✓ ; ctest ✓ ; complexity ✓ (0 avertissement) ; format CI-form ✓
 | 2027-01-01 | Agent | Quelle couverture reste avant de clore unit-tests ? | Audit exportée par exportée : six fonctions sans test (voir tranche 3). Après ajout, 193/193 verts et toutes les gates locales vertes. |
 
 ### integration-tests — Tests d'intégration
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -89,12 +89,35 @@ service sysrepo fonctionnel pour les tests système ( get, set, rpc, notif, del
 À évaluer pour integration-tests / e2e-gate plutôt que de dépendre uniquement du
 repo de dev vide.
 
+**Tranche 1 (2027-01-01) — clôture** : `test/test_integration.c` (4 tests) —
+le binaire réel `restconf` forké en enfant, bind `unix:` éphémère par pid,
+client nghttp2 réel, JWT frappés in-test contre le keyring fichier
+(`test-keys`, backend fichier forcé par CMake : `RESTCONF_TEST_SERVER_BIN`
++ `RESTCONF_TEST_FILE_BACKEND`) : découverte 200 + 401 sans token ; PUT puis
+GET candidate `enable-nacm` via h2c avec effet datastore vérifié hors bande
+par `sr_get_item` ; PUT sans token → 401 et état inchangé ; écriture
+factory-default → 405 + corps `operation-not-supported` sur le fil. Aucun
+changement de production : l'échec initial venait du client (deux sessions
+nghttp2 sur un même socket re-envoient la préface) et d'une longueur de
+`content-type` erronée dans les tests. Total : **197/197** Criterion. Gates
+vertes : build ✓ ; ctest ✓ ; complexity ✓ (0 avertissement) ; format
+CI-form ✓ ; layer-check ✓ ; doxygen ✓ ; gcc16-analyze ✓. **Oven /
+sysrepo-plugind reportés** : `scripts/bootstrap.sh` (et donc la CI) construit
+sysrepo avec `ENABLE_SYSREPO_PLUGIND=OFF` / `ENABLE_EXAMPLES=OFF` ; activer le
+plugin exige un changement de build, reporté à `e2e-gate` si le service
+plugind s'y révèle nécessaire (les RPC/notifications sont déjà couvertes au
+niveau routeur). Le repo temporaire par exécution
+(`SYSREPO_REPOSITORY_PATH`/`SYSREPO_SHM_DIR`) reste à évaluer dans le même
+cadre : le repo de dev partagé est suffisant pour ces quatre tests, chacun
+établissant l'état qu'il vérifie.
+
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | integration-tests : faut-il utiliser le plugin oven de sysrepo (get/set/rpc/notif/del) ou le repo de dev vide — quelle topologie pour les tests système ? | (Agent 2026-12-27) Dépôt temporaire par exécution (`SYSREPO_REPOSITORY_PATH`, `SYSREPO_SHM_DIR`), YANG et `sysrepo-plugind` avec le plugin `oven` pour RPC et notifications ; serveur réel interrogé en h2c. |
+| 2027-01-01 | Agent | integration-tests : oven/plugind attaquables sans changer le build ? | Non : bootstrap/CI désactivent `ENABLE_SYSREPO_PLUGIND`/`ENABLE_EXAMPLES`. Tranche 1 sur le repo de dev partagé (état établi par chaque test) ; oven + repo temporaire reportés à `e2e-gate`. |
 
 ### e2e-gate — E2E scripté (gate)
 **Status:** todo

@@ -228,7 +228,11 @@ if(RESTCONF_TESTS)
             # Tests read the restconf YANG modules from the source tree,
             # never from the install prefix: CI runs ctest without
             # cmake --install, so the install dir may not exist.
-            RESTCONF_TEST_RC_YANG_DIR="${CMAKE_SOURCE_DIR}/yang")
+            RESTCONF_TEST_RC_YANG_DIR="${CMAKE_SOURCE_DIR}/yang"
+            # Integration tests fork+exec the real server binary over
+            # h2c; only valid with the test-only file keyring backend.
+            RESTCONF_TEST_SERVER_BIN="$<TARGET_FILE:restconf>"
+            RESTCONF_TEST_FILE_BACKEND=$<IF:$<NOT:$<BOOL:${RESTCONF_JWT_KEYRING}>>,1,0>)
         restconf_apply_ansi(restconf-test)
         target_link_libraries(restconf-test PRIVATE
             Sysrepo::sysrepo
