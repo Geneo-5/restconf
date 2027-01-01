@@ -77,6 +77,9 @@ typedef struct {
 	int in_use;
 	int ready;          /* END_STREAM seen — dispatch me */
 	int poison;
+	int gate_done;      /* body_gate evaluated (first DATA chunk) */
+	int drop_body;      /* gate said drop: discard body bytes, no assembly
+	                     */
 	nghttp2_rcbuf *method_rcbuf;
 	nghttp2_rcbuf *path_rcbuf;
 	size_t header_count;
@@ -101,6 +104,7 @@ typedef struct {
 	nghttp2_session *session;
 	rc_http_handler_t handler;
 	void *user;
+	rc_http_body_gate_t body_gate;
 	size_t max_body;
 	int teardown;                /* pool overflow beyond reject list — drop
 	                              */
@@ -384,6 +388,58 @@ rc_assembly_body(rc_stream_t *s, const uint8_t *data, size_t len,
 }
 
 /* ------------------------------------------------------------------ */
+/* materialisation                                                     */
+/* ------------------------------------------------------------------ */
+
+/* Materialise one reference-counted buffer into a bounded string.
+ * A NULL rcbuf materialises as the empty string. */
+static int
+rc_materialize_rcbuf(char *dst, size_t dst_cap, nghttp2_rcbuf *rcbuf)
+{
+	nghttp2_vec v;
+
+	if (!rcbuf) {
+		dst[0] = '\0';
+		return 0;
+	}
+	v = nghttp2_rcbuf_get_buf(rcbuf);
+	return rc_copy_bounded(dst, dst_cap, v.base, v.len);
+}
+
+static int
+rc_materialize_headers(rc_stream_t *s, rc_http_request_t *req)
+{
+	size_t i;
+
+	req->header_count = s->header_count;
+	for (i = 0; i < s->header_count; i++) {
+		if ((rc_materialize_rcbuf(req->headers[i].name,
+			    sizeof(req->headers[i].name),
+			    s->headers[i].name) != 0) ||
+		        (rc_materialize_rcbuf(req->headers[i].value,
+				    sizeof(req->headers[i].value),
+				    s->headers[i].value) != 0)) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+/* Materialise method/path/headers (body untouched — caller fills it).
+ * Used at dispatch and, for the body gate, on the first DATA chunk. */
+static int
+rc_materialize_request(rc_stream_t *s, rc_http_request_t *req)
+{
+	if ((rc_materialize_rcbuf(req->method, sizeof(req->method),
+		    s->method_rcbuf) != 0) ||
+	        (rc_materialize_rcbuf(req->path, sizeof(req->path),
+			    s->path_rcbuf) != 0)) {
+		return -1;
+	}
+	return rc_materialize_headers(s, req);
+}
+
+/* ------------------------------------------------------------------ */
 /* nghttp2 callbacks                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -446,8 +502,28 @@ rc_on_data_chunk(nghttp2_session *session, uint8_t flags, int32_t stream_id,
 	( void )session;
 	( void )flags;
 	s = rc_stream_find(c, stream_id);
-	if (!s || s->ready || (s->poison != RC_POISON_NONE)) {
+	if (!s || s->ready || (s->poison != RC_POISON_NONE) ||
+	        s->drop_body) {
 		return 0;
+	}
+	if (!s->gate_done) {
+		s->gate_done = 1;
+		if (c->body_gate) {
+			rc_http_request_t gate_req;
+
+			/* Headers are complete before the first DATA
+			 * chunk — evaluate the gate on them now, so a
+			 * refused body is never assembled. */
+			memset(&gate_req, 0, sizeof(gate_req));
+			if (rc_materialize_request(s, &gate_req) != 0) {
+				s->poison = RC_POISON_OTHER;
+				return 0;
+			}
+			if (c->body_gate(&gate_req, c->user) == 0) {
+				s->drop_body = 1;
+				return 0;
+			}
+		}
 	}
 	poison = rc_assembly_body(s, data, len, c->max_body);
 	if (poison != RC_POISON_NONE) {
@@ -844,50 +920,13 @@ rc_dispatch_handler(rc_conn_t *c, rc_stream_t *s, const rc_http_request_t *req)
 	}
 }
 
-/* Materialise one reference-counted buffer into a bounded string.
- * A NULL rcbuf materialises as the empty string. */
-static int
-rc_materialize_rcbuf(char *dst, size_t dst_cap, nghttp2_rcbuf *rcbuf)
-{
-	nghttp2_vec v;
-
-	if (!rcbuf) {
-		dst[0] = '\0';
-		return 0;
-	}
-	v = nghttp2_rcbuf_get_buf(rcbuf);
-	return rc_copy_bounded(dst, dst_cap, v.base, v.len);
-}
-
-static int
-rc_materialize_headers(rc_stream_t *s, rc_http_request_t *req)
-{
-	size_t i;
-
-	req->header_count = s->header_count;
-	for (i = 0; i < s->header_count; i++) {
-		if ((rc_materialize_rcbuf(req->headers[i].name,
-			    sizeof(req->headers[i].name),
-			    s->headers[i].name) != 0) ||
-		        (rc_materialize_rcbuf(req->headers[i].value,
-				    sizeof(req->headers[i].value),
-				    s->headers[i].value) != 0)) {
-			return -1;
-		}
-	}
-	return 0;
-}
-
 static void
 rc_dispatch_stream(rc_conn_t *c, rc_stream_t *s)
 {
 	rc_http_request_t req;
 
 	memset(&req, 0, sizeof(req));
-	if ((rc_materialize_rcbuf(req.method, sizeof(req.method),
-		    s->method_rcbuf) != 0) ||
-	        (rc_materialize_rcbuf(req.path, sizeof(req.path),
-			    s->path_rcbuf) != 0)) {
+	if (rc_materialize_request(s, &req) != 0) {
 		rc_dispatch_uniforme(c, s, 400);
 		return;
 	}
@@ -898,12 +937,10 @@ rc_dispatch_stream(rc_conn_t *c, rc_stream_t *s)
 		rc_dispatch_uniforme(c, s, status);
 		return;
 	}
-	if (rc_materialize_headers(s, &req) != 0) {
-		rc_dispatch_uniforme(c, s, 400);
-		return;
-	}
-	req.body = s->body;  /* http-owned — router must not free */
-	req.body_len = s->body_len;
+	/* Dropped pre-auth: handler sees an empty body - it re-validates
+	 * and answers the uniform 401 at END_STREAM. */
+	req.body = s->drop_body ? NULL : s->body; /* http-owned - no free */
+	req.body_len = s->drop_body ? 0 : s->body_len;
 
 	rc_dispatch_handler(c, s, &req);
 }
@@ -1072,7 +1109,7 @@ rc_conn_setup_session(rc_conn_t *c)
 
 static int
 rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
-	rc_http_handler_t handler, void *user)
+	rc_http_handler_t handler, void *user, rc_http_body_gate_t body_gate)
 {
 	struct sockaddr_storage ss;
 	socklen_t sl = sizeof(ss);
@@ -1100,6 +1137,7 @@ rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
 		conns[i].fd = fd;
 		conns[i].handler = handler;
 		conns[i].user = user;
+		conns[i].body_gate = body_gate;
 		conns[i].max_body = max_body;
 		clock_gettime(CLOCK_MONOTONIC, &conns[i].last_activity);
 
@@ -1249,14 +1287,15 @@ rc_build_pfds(rc_conn_t *conns, struct pollfd *pfds, int listen_fd)
 static void
 rc_serve_iteration(rc_conn_t *conns, struct pollfd *pfds, size_t npfds,
 	int listen_fd,
-	size_t max_body, rc_http_handler_t handler, void *user)
+	size_t max_body, rc_http_handler_t handler, void *user,
+	rc_http_body_gate_t body_gate)
 {
 	size_t i;
 	size_t j;
 
 	if (pfds[0].revents & POLLIN) {
 		( void )rc_conn_accept(conns, RC_HTTP_MAX_CONNS, listen_fd,
-			max_body, handler, user);
+			max_body, handler, user, body_gate);
 	}
 	for (i = 0; i < RC_HTTP_MAX_CONNS; i++) {
 		if (conns[i].fd < 0) {
@@ -1409,7 +1448,7 @@ rc_serve_once(rc_conn_t *conns, int listen_fd, size_t max_body,
 	rc_pump_streams(conns, RC_HTTP_MAX_CONNS);
 
 	rc_serve_iteration(conns, pfds, npfds, listen_fd, max_body,
-		handler, user);
+		handler, user, cfg->body_gate);
 }
 
 int

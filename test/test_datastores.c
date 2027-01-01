@@ -301,3 +301,55 @@ Test(Datastores, store_factory_default_rejects_edit)
 	rc_store_session_stop(sess);
 	rc_store_disconnect(store);
 }
+
+static rc_http_request_t
+gate_req(const char *method, const char *path, const char *token)
+{
+	rc_http_request_t req;
+	char auth[1024];
+
+	memset(&req, 0, sizeof(req));
+	snprintf(req.method, sizeof(req.method), "%s", method);
+	snprintf(req.path, sizeof(req.path), "%s", path);
+	if (token) {
+		snprintf(auth, sizeof(auth), "Bearer %s", token);
+		snprintf(req.headers[0].name, sizeof(req.headers[0].name),
+			"authorization");
+		snprintf(req.headers[0].value, sizeof(req.headers[0].value),
+			"%s", auth);
+		req.header_count = 1;
+	}
+	return req;
+}
+
+/* Pre-body gate: public resources assemble without a token; anything
+ * else needs a valid Bearer token. Dispatch re-validates either way. */
+Test(Datastores, body_gate_public_and_authenticated)
+{
+	rc_router_t *r;
+	char *token;
+	rc_http_request_t req;
+
+	ensure_keys();
+	token = mint_token();
+	cr_assert_not_null(token, "mint token");
+	r = rc_router_new("/restconf");
+	cr_assert_not_null(r, "router up");
+
+	req = gate_req("OPTIONS", "/restconf/data", NULL);
+	cr_assert_eq(rc_router_body_gate(&req, r), 1, "OPTIONS is public");
+	req = gate_req("GET", "/.well-known/host-meta", NULL);
+	cr_assert_eq(rc_router_body_gate(&req, r), 1, "host-meta is public");
+	req = gate_req("PUT", "/restconf/data", NULL);
+	cr_assert_eq(rc_router_body_gate(&req, r), 0, "no token → drop");
+	req = gate_req("PUT", "/restconf/data", "not-a-jwt");
+	cr_assert_eq(rc_router_body_gate(&req, r), 0, "bad token → drop");
+	req = gate_req("GET", "/restconf", NULL);
+	cr_assert_eq(rc_router_body_gate(&req, r), 0,
+		"root requires auth");
+	req = gate_req("PUT", "/restconf/data", token);
+	cr_assert_eq(rc_router_body_gate(&req, r), 1, "valid token → keep");
+
+	rc_router_free(r);
+	free(token);
+}

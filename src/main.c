@@ -285,6 +285,7 @@ main(int argc, char **argv)
 		cfg.bind = config.bind;
 		cfg.max_body = 0; /* → RC_HTTP_MAX_BODY */
 		cfg.pump = rc_router_pump;
+		cfg.body_gate = rc_router_body_gate;
 		{
 			int serve_rc = rc_http_serve(&cfg, rc_router_handler,
 				    router);

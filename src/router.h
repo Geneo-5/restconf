@@ -104,6 +104,12 @@ int rc_router_edit_query_allowed(const char *method, const char *query,
  * locations relative. Call once after rc_router_new(), before serving. */
 void rc_router_configure(rc_router_t *r, const char *external_url);
 
+/* Pre-body gate (http body_gate hook): 1 = assemble the body, 0 = drop
+ * it. Public resources need no token; everything else needs a valid
+ * Bearer token. Advisory only — rc_router_handle re-validates at
+ * dispatch. user = the rc_router_t. */
+int rc_router_body_gate(const rc_http_request_t *req, void *user);
+
 /* Drain the no-thread notification subscription (main loop only —
  * wired as the http pump hook). Safe to call with no subscription. */
 void rc_router_pump(void *user);

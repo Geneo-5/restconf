@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -217,9 +218,48 @@ http_test_handler(const rc_http_request_t *req, rc_http_response_t *resp,
 	return 0;
 }
 
+/* Body gate for the gate tests: assemble only when an Authorization
+ * header is present (the router's gate validates the token itself). */
 static int
-http_test_start_server(const char *sock_path, const char *out_path,
-	pid_t *pid_out)
+http_test_gate(const rc_http_request_t *req, void *user)
+{
+	size_t i;
+
+	( void )user;
+	for (i = 0; i < req->header_count; i++) {
+		if (strcasecmp(req->headers[i].name, "authorization") == 0) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static int
+http_test_gate_handler(const rc_http_request_t *req,
+	rc_http_response_t *resp, void *user)
+{
+	FILE *f = fopen(( const char * )user, "w");
+
+	if (f) {
+		fprintf(f, "body_len=%zu\n", req->body_len);
+		if (req->body && (req->body_len > 0)) {
+			fprintf(f, "body=%.*s\n", ( int )req->body_len,
+				req->body);
+		}
+		fclose(f);
+	}
+	resp->status = 200;
+	resp->body = malloc(2);
+	if (resp->body) {
+		memcpy(resp->body, "ok", 2);
+		resp->body_len = 2;
+	}
+	return 0;
+}
+
+static int
+http_test_start_server_ex(const char *sock_path, const char *out_path,
+	pid_t *pid_out, size_t max_body, int use_gate)
 {
 	char spec[320];
 	char bind_spec[340];
@@ -243,9 +283,15 @@ http_test_start_server(const char *sock_path, const char *out_path,
 	if (pid == 0) {
 		memset(&cfg, 0, sizeof(cfg));
 		cfg.bind = bind;
-		cfg.max_body = 0;
-		( void )rc_http_serve(&cfg, http_test_handler,
-			( void * )out_path);
+		cfg.max_body = max_body;
+		if (use_gate) {
+			cfg.body_gate = http_test_gate;
+			( void )rc_http_serve(&cfg, http_test_gate_handler,
+				( void * )out_path);
+		} else {
+			( void )rc_http_serve(&cfg, http_test_handler,
+				( void * )out_path);
+		}
 		_exit(2);
 	}
 	*pid_out = pid;
@@ -269,6 +315,13 @@ http_test_start_server(const char *sock_path, const char *out_path,
 		( void )poll(&p, 0, 20);
 	}
 	return -1;
+}
+
+static int
+http_test_start_server(const char *sock_path, const char *out_path,
+	pid_t *pid_out)
+{
+	return http_test_start_server_ex(sock_path, out_path, pid_out, 0, 0);
 }
 
 static void
@@ -395,6 +448,155 @@ http_test_exchange(int fd, const nghttp2_nv *nva, size_t nva_len,
 		}
 		if ((nghttp2_session_mem_recv(session, buf, ( size_t )n) < 0) &&
 		        !c->closed) {
+			break;
+		}
+	}
+out:
+	nghttp2_session_del(session);
+	return rc;
+}
+
+typedef struct {
+	const uint8_t *data;
+	size_t len;
+	size_t off;
+} http_test_body_t;
+
+static nghttp2_ssize
+http_test_body_read(nghttp2_session *session, int32_t stream_id,
+	uint8_t *buf, size_t length, uint32_t *data_flags,
+	nghttp2_data_source *source, void *user_data)
+{
+	http_test_body_t *b = ( http_test_body_t * )source->ptr;
+	size_t remaining = b->len - b->off;
+	size_t n = (length < remaining) ? length : remaining;
+
+	( void )session;
+	( void )stream_id;
+	( void )user_data;
+	memcpy(buf, b->data + b->off, n);
+	b->off += n;
+	*data_flags = (b->off >= b->len) ? NGHTTP2_DATA_FLAG_EOF :
+	        NGHTTP2_DATA_FLAG_NONE;
+	return ( nghttp2_ssize )n;
+}
+
+/* Drive one request with a body to completion (same loop as
+ * http_test_exchange, but with a data provider). */
+static int
+http_test_exchange_body(int fd, const nghttp2_nv *nva, size_t nva_len,
+	const void *payload, size_t payload_len, http_test_client_t *c)
+{
+	nghttp2_session_callbacks *cbs = NULL;
+	nghttp2_session *session = NULL;
+	nghttp2_data_provider prd;
+	http_test_body_t body;
+	struct timespec now;
+	int64_t deadline_ms;
+	int rc = -1;
+
+	memset(c, 0, sizeof(*c));
+	c->fd = fd;
+	if (nghttp2_session_callbacks_new(&cbs) != 0) {
+		return -1;
+	}
+	nghttp2_session_callbacks_set_on_header_callback(cbs,
+		http_test_on_header_cb);
+	nghttp2_session_callbacks_set_on_data_chunk_recv_callback(cbs,
+		http_test_on_data_cb);
+	nghttp2_session_callbacks_set_on_stream_close_callback(cbs,
+		http_test_on_stream_close_cb);
+	if (nghttp2_session_client_new(&session, cbs, c) != 0) {
+		nghttp2_session_callbacks_del(cbs);
+		return -1;
+	}
+	nghttp2_session_callbacks_del(cbs);
+	{
+		nghttp2_settings_entry iv[1] = {
+			{NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS, 100}
+		};
+
+		if (nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE,
+			    iv, 1) != 0) {
+			goto out;
+		}
+	}
+	body.data = ( const uint8_t * )payload;
+	body.len = payload_len;
+	body.off = 0;
+	prd.source.ptr = &body;
+	prd.read_callback = http_test_body_read;
+	if (nghttp2_submit_request(session, NULL, nva, nva_len, &prd,
+		    NULL) < 0) {
+		goto out;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	deadline_ms = now.tv_sec * 1000 +
+	        (now.tv_nsec / 1000000) + 5000;
+	for ( ;; ) {
+		uint8_t buf[4096];
+		struct pollfd p;
+		ssize_t n;
+		int r;
+
+		if (c->closed) {
+			rc = 0;
+			break;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if ((now.tv_sec * 1000 +
+		        (now.tv_nsec / 1000000)) >= deadline_ms) {
+			break;
+		}
+		for ( ;; ) {
+			const uint8_t *out = NULL;
+			ssize_t sent = nghttp2_session_mem_send(session,
+				    &out);
+
+			if (sent == 0) {
+				break;
+			}
+			if (sent < 0) {
+				goto out;
+			}
+			{
+				size_t off = 0;
+
+				while (off < ( size_t )sent) {
+					ssize_t w = write(fd,
+						    out + off,
+						    ( size_t )sent - off);
+
+					if (w > 0) {
+						off += ( size_t )w;
+						continue;
+					}
+					if ((w < 0) && (errno == EINTR)) {
+						continue;
+					}
+					goto out;
+				}
+			}
+		}
+		p.fd = fd;
+		p.events = POLLIN;
+		p.revents = 0;
+		r = poll(&p, 1, 200);
+		if (r < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			break;
+		}
+		if (r == 0) {
+			continue;
+		}
+		n = read(fd, buf, sizeof(buf));
+		if (n <= 0) {
+			break;
+		}
+		if ((nghttp2_session_mem_recv(session, buf, ( size_t )n) <
+		        0) && !c->closed) {
 			break;
 		}
 	}
@@ -546,6 +748,168 @@ Test(Http, serve_oversize_header_value_rejected)
 		"request completed");
 	close(fd);
 	cr_assert_eq(c.status, 400, "oversize header → uniform 400");
+	cr_assert_eq(access(out_path, F_OK), -1, "handler not invoked");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+/* Read the whole gate-handler dump into a buffer for exact checks. */
+static void
+http_test_read_dump(const char *path, char *buf, size_t cap)
+{
+	FILE *f = fopen(path, "r");
+	size_t n;
+
+	if (!f) {
+		buf[0] = '\0';
+		return;
+	}
+	n = fread(buf, 1, cap - 1, f);
+	buf[n] = '\0';
+	fclose(f);
+}
+
+static void
+http_test_gate_base_nva(nghttp2_nv *nva, size_t n, int authorized)
+{
+	nva[0] = ( nghttp2_nv ) {
+		( uint8_t * )":method",
+		( uint8_t * )"POST", 7, 4, NGHTTP2_NV_FLAG_NONE
+	};
+	nva[1] = ( nghttp2_nv ) {
+		( uint8_t * )":path",
+		( uint8_t * )"/restconf/data", 5, 14, NGHTTP2_NV_FLAG_NONE
+	};
+	nva[2] = ( nghttp2_nv ) {
+		( uint8_t * )":scheme",
+		( uint8_t * )"http", 7, 4, NGHTTP2_NV_FLAG_NONE
+	};
+	nva[3] = ( nghttp2_nv ) {
+		( uint8_t * )":authority",
+		( uint8_t * )"test", 10, 4, NGHTTP2_NV_FLAG_NONE
+	};
+	if (authorized) {
+		nva[4] = ( nghttp2_nv ) {
+			( uint8_t * )"authorization",
+			( uint8_t * )"Bearer x", 13, 8, NGHTTP2_NV_FLAG_NONE
+		};
+	}
+	( void )n;
+}
+
+Test(Http, serve_gate_drops_unauthenticated_body)
+{
+	char sock_path[128];
+	char out_path[128];
+	char dump[256];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[5];
+
+	http_test_gate_base_nva(nva, 4, 0);
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-gate-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-gate-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_ex(sock_path, out_path, &pid,
+		    16, 1), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_exchange_body(fd, nva, 4, "hello-body",
+		    10, &c), 0, "request completed");
+	close(fd);
+	cr_assert_eq(c.status, 200, "handler still answers");
+	http_test_read_dump(out_path, dump, sizeof(dump));
+	cr_assert_str_eq(dump, "body_len=0\n",
+		"unauthenticated body dropped before the handler");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+Test(Http, serve_gate_keeps_authorized_body)
+{
+	char sock_path[128];
+	char out_path[128];
+	char dump[256];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[5];
+
+	http_test_gate_base_nva(nva, 5, 1);
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-gate-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-gate-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_ex(sock_path, out_path, &pid,
+		    16, 1), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_exchange_body(fd, nva, 5, "hello-body",
+		    10, &c), 0, "request completed");
+	close(fd);
+	cr_assert_eq(c.status, 200, "handler status");
+	http_test_read_dump(out_path, dump, sizeof(dump));
+	cr_assert_str_eq(dump, "body_len=10\nbody=hello-body\n",
+		"authorized body assembled");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+Test(Http, serve_gate_drops_oversize_pre_auth)
+{
+	char sock_path[128];
+	char out_path[128];
+	char dump[256];
+	char payload[32];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[5];
+
+	memset(payload, 'x', sizeof(payload));
+	http_test_gate_base_nva(nva, 4, 0);
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-gate-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-gate-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_ex(sock_path, out_path, &pid,
+		    16, 1), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_exchange_body(fd, nva, 4, payload,
+		    sizeof(payload), &c), 0, "request completed");
+	close(fd);
+	cr_assert_eq(c.status, 200,
+		"oversize pre-auth → handler, not 413 poison");
+	http_test_read_dump(out_path, dump, sizeof(dump));
+	cr_assert_str_eq(dump, "body_len=0\n",
+		"oversize pre-auth body dropped");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+Test(Http, serve_gate_oversize_authorized_413)
+{
+	char sock_path[128];
+	char out_path[128];
+	char payload[32];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[5];
+
+	memset(payload, 'x', sizeof(payload));
+	http_test_gate_base_nva(nva, 5, 1);
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-gate-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-gate-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_ex(sock_path, out_path, &pid,
+		    16, 1), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_exchange_body(fd, nva, 5, payload,
+		    sizeof(payload), &c), 0, "request completed");
+	close(fd);
+	cr_assert_eq(c.status, 413, "oversize authorized → 413");
 	cr_assert_eq(access(out_path, F_OK), -1, "handler not invoked");
 	http_test_stop_server(pid, sock_path, out_path);
 }

@@ -84,6 +84,15 @@ typedef struct {
 typedef int (*rc_http_handler_t)(const rc_http_request_t *req,
 	rc_http_response_t *resp, void *user);
 
+/* Pre-body gate — called once, on the first DATA chunk, with the
+ * materialised headers/pseudo-headers (body still empty). Returns 1
+ * to assemble the body, 0 to drop every body byte as it arrives (no
+ * assembly, no max_body check). NULL = assemble always. Dispatch is
+ * unaffected: the handler still runs at END_STREAM (with an empty
+ * body when dropped) and remains authoritative. */
+typedef int (*rc_http_body_gate_t)(const rc_http_request_t *req,
+	void *user);
+
 typedef struct {
 	rc_http_bind_t bind;
 	size_t max_body;   /* request body bound; 0 → RC_HTTP_MAX_BODY */
@@ -92,6 +101,10 @@ typedef struct {
 	 * router drain async events (sysrepo subscriptions) and feed
 	 * open streams before they are resumed. NULL = no hook. */
 	void (*pump)(void *user);
+
+	/* Optional pre-body gate (user = handler user): see
+	 * rc_http_body_gate_t. NULL = assemble every body. */
+	rc_http_body_gate_t body_gate;
 } rc_http_config_t;
 
 /* Parse a bind spec: "tcp:host:port" | "unix:/path" | "host:port" (→ TCP).

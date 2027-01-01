@@ -1845,6 +1845,40 @@ rc_router_auth_only(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
+/* Pre-body gate (http body_gate hook): 1 = assemble the body, 0 = drop
+ * it. Public resources (OPTIONS, host-meta) need no token; everything
+ * else needs a valid Bearer token. Advisory only — rc_router_handle
+ * re-validates authoritatively at dispatch and answers the uniform 401
+ * (with the RFC 6750 challenge) for a dropped request. */
+int
+rc_router_body_gate(const rc_http_request_t *req, void *user)
+{
+	const char *auth;
+	rc_identity_t id;
+
+	if (!req || !user) {
+		return 0;
+	}
+	if (strcmp(req->method, "OPTIONS") == 0) {
+		return 1;
+	}
+	if ((strcmp(req->method, "GET") == 0) &&
+	        (strcmp(req->path, "/.well-known/host-meta") == 0)) {
+		return 1;
+	}
+	auth = rc_router_find_header(req, "authorization");
+	if (!auth) {
+		return 0;
+	}
+	memset(&id, 0, sizeof(id));
+	if (rc_auth_validate(auth, &id) != 0) {
+		rc_identity_free(&id);
+		return 0;
+	}
+	rc_identity_free(&id);
+	return 1;
+}
+
 /* Auth + session on the given datastore + NACM user. Fills resp (401/500)
  * and returns -1 on failure; fills id/session and returns 0 on success. */
 static int

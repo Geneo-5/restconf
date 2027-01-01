@@ -79,7 +79,7 @@ d'une lib.
 | 2026-12-18 | Audit | headers-refcounted (nghttp2 on_header_callback2) : faut-il remplacer l'assembly par copie bornée par référence comptée — quelle stratégie de durée de vie ? | (Agent 2026-12-27) Priorité basse (gain borné par `RC_HTTP_MAX_HEADERS`). Si fait : `nghttp2_rcbuf_incref` à la réception, `decref` à la fermeture du stream et au plus tard avant `nghttp2_session_del`. La phrase actuelle sur la survie après destruction est ambiguë : à vérifier dans la doc nghttp2. |
 
 ### drop-body-pre-auth — Drop du corps avant auth
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -89,6 +89,17 @@ d'une lib.
  l'assembly du corps pré-auth dans `src/http.c` ; la réponse uniforme ( 401 )
  est soumise à la fin du flux ; aucun corps transmis au routeur. Voir
  doc/architecture.md « Flux de requête ».
+
+ **Fini (2026-12-31)** : gate pré-corps `rc_http_body_gate_t`
+ (`rc_http_config_t.body_gate`) évaluée une fois, sur le premier chunk
+ DATA, après matérialisation des headers (complets avant les DATA) —
+ 0 = tous les octets jetés, sans assembly ni contrôle `max_body`
+ (surdimension pré-auth → 401, pas 413) ; le handler tourne toujours à
+ END_STREAM avec un corps vide et revalide (401 uniforme +
+ `WWW-Authenticate` RFC 6750 via `rc_router_body_gate` : OPTIONS et
+ host-meta publics, sinon token Bearer valide requis). Tests d'abord :
+ intégration http (drop/keep/surdimension pré-auth et autorisée, 413
+ conservé) + gate routeur — 168/168.
 
 
 **Q&A**
