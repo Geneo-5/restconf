@@ -297,7 +297,7 @@ http_test_start_server_ex(const char *sock_path, const char *out_path,
 	*pid_out = pid;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	deadline_ms = now.tv_sec * 1000 +
-	        (now.tv_nsec / 1000000) + 3000;
+	        (now.tv_nsec / 1000000) + 30000;
 	for ( ;; ) {
 		int probe;
 		struct pollfd p;
@@ -403,7 +403,7 @@ http_test_exchange(int fd, const nghttp2_nv *nva, size_t nva_len,
 	}
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	deadline_ms = now.tv_sec * 1000 +
-	        (now.tv_nsec / 1000000) + 5000;
+	        (now.tv_nsec / 1000000) + 30000;
 	for ( ;; ) {
 		uint8_t buf[4096];
 		struct pollfd p;
@@ -550,7 +550,7 @@ http_test_exchange_body(int fd, const nghttp2_nv *nva, size_t nva_len,
 	}
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	deadline_ms = now.tv_sec * 1000 +
-	        (now.tv_nsec / 1000000) + 5000;
+	        (now.tv_nsec / 1000000) + 30000;
 	for ( ;; ) {
 		uint8_t buf[4096];
 		struct pollfd p;

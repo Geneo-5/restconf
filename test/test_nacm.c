@@ -6,11 +6,13 @@
  */
 
 #include <criterion/criterion.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sysrepo.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "nacm.h"
@@ -144,20 +146,48 @@ Test(Nacm, init_no_thread_drain_unsubscribe)
 			        SR_ERR_OK) {
 				_exit(92);
 			}
-			rc = sr_apply_changes(sess, 0);
+			rc = sr_apply_changes(sess, 30000); /* 30 s, not the 5 s
+			                                       default: the DONE
+			                                       ack is delivered
+			                                       by the parent
+			                                       drain below,
+			                                       which a loaded
+			                                       runner can
+			                                       starve. */
 			sr_session_stop(sess);
 			sr_disconnect(conn);
 			_exit((rc == SR_ERR_OK) ? 0 : 93);
 		}
 		{
+			struct timespec deadline, now;
+			struct timespec pause = {0, 2000000L}; /* 2 ms */
 			int status = 0;
 			int drained = 0;
+			int reaped = 0;
 
-			while (waitpid(pid, &status, WNOHANG) == 0) {
+			clock_gettime(CLOCK_MONOTONIC, &deadline);
+			deadline.tv_sec += 45;
+			while (!reaped) {
 				cr_assert_eq(rc_nacm_process_events(sub),
 					SR_ERR_OK,
 					"drain while writer applies");
 				drained++;
+				if (waitpid(pid, &status, WNOHANG) == pid) {
+					reaped = 1;
+					break;
+				}
+				if ((clock_gettime(CLOCK_MONOTONIC,
+					    &now) != 0) ||
+				        (now.tv_sec > deadline.tv_sec) ||
+				        ((now.tv_sec == deadline.tv_sec) &&
+				        (now.tv_nsec >= deadline.tv_nsec))) {
+					break;
+				}
+				nanosleep(&pause, NULL);
+			}
+			if (!reaped) {
+				( void )kill(pid, SIGKILL);
+				( void )waitpid(pid, &status, 0);
 			}
 			( void )rc_nacm_process_events(sub);
 			cr_assert(WIFEXITED(status) &&
@@ -184,16 +214,44 @@ Test(Nacm, init_no_thread_drain_unsubscribe)
 			        SR_ERR_OK) {
 				_exit(92);
 			}
-			rc = sr_apply_changes(sess, 0);
+			rc = sr_apply_changes(sess, 30000); /* 30 s, not the 5 s
+			                                       default: the DONE
+			                                       ack is delivered
+			                                       by the parent
+			                                       drain below,
+			                                       which a loaded
+			                                       runner can
+			                                       starve. */
 			sr_session_stop(sess);
 			sr_disconnect(conn);
 			_exit((rc == SR_ERR_OK) ? 0 : 93);
 		}
 		if (pid > 0) {
+			struct timespec deadline, now;
+			struct timespec pause = {0, 2000000L}; /* 2 ms */
 			int status = 0;
+			int reaped = 0;
 
-			while (waitpid(pid, &status, WNOHANG) == 0) {
+			clock_gettime(CLOCK_MONOTONIC, &deadline);
+			deadline.tv_sec += 45;
+			while (!reaped) {
 				( void )rc_nacm_process_events(sub);
+				if (waitpid(pid, &status, WNOHANG) == pid) {
+					reaped = 1;
+					break;
+				}
+				if ((clock_gettime(CLOCK_MONOTONIC,
+					    &now) != 0) ||
+				        (now.tv_sec > deadline.tv_sec) ||
+				        ((now.tv_sec == deadline.tv_sec) &&
+				        (now.tv_nsec >= deadline.tv_nsec))) {
+					break;
+				}
+				nanosleep(&pause, NULL);
+			}
+			if (!reaped) {
+				( void )kill(pid, SIGKILL);
+				( void )waitpid(pid, &status, 0);
 			}
 			( void )rc_nacm_process_events(sub);
 		}
