@@ -66,6 +66,17 @@ if command -v systemd-analyze >/dev/null 2>&1; then
     mkdir -p "$WORK/usr/lib/systemd/system"
     cp "$WORK/usr/share/restconf/systemd/restconf.service" \
         "$WORK/usr/lib/systemd/system/restconf.service"
+    # Older systemd (255, Ubuntu 24.04) resolves the dependency graph
+    # strictly inside --root and fails on the missing basic targets;
+    # newer versions fall back to the host. Stage minimal stubs so
+    # the check is deterministic across versions.
+    for tgt in sysinit.target basic.target multi-user.target \
+            network.target; do
+        printf '[Unit]\nDescription=stub for verify\n' \
+            > "$WORK/usr/lib/systemd/system/$tgt"
+    done
+    printf '[Unit]\nDescription=stub sysrepo-plugind\n\n[Service]\nType=simple\nExecStart=/usr/bin/true\n' \
+        > "$WORK/usr/lib/systemd/system/sysrepo-plugind.service"
     systemd-analyze verify --root="$WORK" restconf.service \
         >/dev/null 2>&1 || fail "systemd-analyze verify rejected the unit"
 fi
