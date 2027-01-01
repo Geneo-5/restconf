@@ -1019,9 +1019,9 @@ rc_store_change_ring_drain(rc_store_sub_t *sub)
 {
 	while (1) {
 		uint64_t head = atomic_load_explicit(&sub->head,
-			memory_order_relaxed);
+			    memory_order_relaxed);
 		uint64_t tail = atomic_load_explicit(&sub->tail,
-			memory_order_acquire);
+			    memory_order_acquire);
 		void *priv;
 
 		if (head == tail) {
@@ -1151,8 +1151,8 @@ rc_store_change_dropped(const rc_store_sub_t *sub)
 	if (!sub) {
 		return 0;
 	}
-	return atomic_load_explicit((_Atomic uint64_t * )&sub->dropped,
-		memory_order_relaxed);
+	return atomic_load_explicit(( _Atomic uint64_t * )&sub->dropped,
+		    memory_order_relaxed);
 }
 
 void

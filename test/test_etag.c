@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <sysrepo.h>
+#include <time.h>
 
 #include "encode.h"
 #include "router.h"
@@ -116,7 +117,7 @@ Test(Etag, external_change_delivered_via_ring)
 	int count = 0;
 
 	if ((rc_store_connect(&store) != 0) ||
-	    (rc_store_connect(&writer_store) != 0)) {
+	        (rc_store_connect(&writer_store) != 0)) {
 		rc_store_disconnect(store);
 		rc_store_disconnect(writer_store);
 		cr_skip("sysrepo unavailable");
@@ -134,7 +135,27 @@ Test(Etag, external_change_delivered_via_ring)
 		    ( sr_session_ctx_t * )rc_store_session_raw(writer), 0),
 		SR_ERR_OK, "apply acked by worker, not OK_CALLBACK_FAILED");
 	rc_store_session_stop(writer);
-	cr_assert_eq(rc_store_process_change_events(sub), 0, "drain ring");
+	/* The worker enqueues into the ring asynchronously after the
+	 * apply ack, so poll the drain until the DONE event lands
+	 * (same discipline as the main loop). */
+	{
+		struct timespec deadline, now;
+		struct timespec pause = {0, 10000000L}; /* 10 ms */
+
+		clock_gettime(CLOCK_MONOTONIC, &deadline);
+		deadline.tv_sec += 5;
+		while ((count == 0) && (clock_gettime(CLOCK_MONOTONIC,
+			    &now) == 0) &&
+		        ((now.tv_sec < deadline.tv_sec) ||
+		        ((now.tv_sec == deadline.tv_sec) &&
+		        (now.tv_nsec < deadline.tv_nsec)))) {
+			cr_assert_eq(rc_store_process_change_events(sub), 0,
+				"drain ring");
+			if (count == 0) {
+				nanosleep(&pause, NULL);
+			}
+		}
+	}
 	cr_assert_neq(count, 0, "external DONE event delivered");
 	cr_assert_eq(rc_store_change_dropped(sub), 0, "nothing dropped");
 	/* Restore the default so the shared dev repo stays sane. */

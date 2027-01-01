@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <sysrepo.h>
@@ -152,8 +153,11 @@ Test(Store, set_orig_propagates_to_change_callback)
 		orig_writer(0xdeadbeefu, "user-1", "false");
 	}
 	while (waitpid(pid, &status, WNOHANG) == 0) {
+		struct timespec pause = {0, 5000000L}; /* 5 ms */
+
 		cr_assert_eq(sr_subscription_process_events(sub, NULL, NULL),
 			SR_ERR_OK, "drain while writer applies");
+		nanosleep(&pause, NULL);
 	}
 	cr_assert_eq(sr_subscription_process_events(sub, NULL, NULL),
 		SR_ERR_OK, "final drain");
