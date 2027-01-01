@@ -208,22 +208,48 @@ Test(Store, set_orig_propagates_to_change_callback)
 	cr_assert_str_eq(cap.name, "netopeer2", "orig_name propagated");
 	cr_assert_eq(cap.nc_id, 0xdeadbeefu, "NCID chunk propagated");
 	cr_assert_str_eq(cap.user, "user-1", "sub chunk propagated");
-	/* Restore the default so the shared dev repo stays sane. */
+	/* Restore the default so the shared dev repo stays sane. Same
+	 * deadline-drain discipline as the writer wait above: a lost
+	 * restore must fail loudly here, not poison later tests that
+	 * read the shared RUNNING datastore. */
 	{
 		pid_t restore = fork();
+		struct timespec deadline, now;
+		struct timespec pause = {0, 2000000L}; /* 2 ms */
+		int st = 0;
+		int reaped = 0;
 
 		if (restore == 0) {
 			orig_writer(0, "restorer", "true");
 		}
 		if (restore > 0) {
-			int st = 0;
-
-			while (waitpid(restore, &st, WNOHANG) == 0) {
-				( void )sr_subscription_process_events(sub,
-					NULL,
-					NULL);
+			clock_gettime(CLOCK_MONOTONIC, &deadline);
+			deadline.tv_sec += 15;
+			while (!reaped) {
+				cr_assert_eq(
+					sr_subscription_process_events(
+					sub, NULL, NULL),
+					SR_ERR_OK,
+					"drain while restorer applies");
+				if (waitpid(restore, &st, WNOHANG) == restore) {
+					reaped = 1;
+					break;
+				}
+				if ((clock_gettime(CLOCK_MONOTONIC,
+					    &now) != 0) ||
+				        (now.tv_sec > deadline.tv_sec) ||
+				        ((now.tv_sec == deadline.tv_sec) &&
+				        (now.tv_nsec >= deadline.tv_nsec))) {
+					break;
+				}
+				nanosleep(&pause, NULL);
 			}
-			( void )sr_subscription_process_events(sub, NULL, NULL);
+			if (!reaped) {
+				( void )kill(restore, SIGKILL);
+				( void )waitpid(restore, &st, 0);
+			}
+			cr_assert(WIFEXITED(st) && (WEXITSTATUS(st) == 0),
+				"restore apply acked via drain");
 		}
 	}
 	sr_unsubscribe(sub);
@@ -231,18 +257,102 @@ Test(Store, set_orig_propagates_to_change_callback)
 	rc_store_disconnect(store);
 }
 
-/* Atomicity (RFC 6241 §7.2): a multi-module edit whose second change is
- * invalid must apply NOTHING — the first, valid change must not persist. */
+/* Set enable-nacm in a fresh RUNNING session and apply it.
+ * Returns 0 on a committed write, -1 otherwise. */
+static int
+atomicity_set_enable_nacm(rc_store_t *store, const char *value)
+{
+	rc_store_session_t *sess = NULL;
+	int rc = -1;
+
+	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) == 0) {
+		sr_session_ctx_t *raw =
+		        ( sr_session_ctx_t * )rc_store_session_raw(sess);
+
+		if (sr_set_item_str(raw,
+			    "/ietf-netconf-acm:nacm/enable-nacm", value, NULL,
+			    SR_EDIT_DEFAULT) == SR_ERR_OK) {
+			rc = (sr_apply_changes(raw, 0) == SR_ERR_OK) ? 0 : -1;
+		}
+		rc_store_session_stop(sess);
+	}
+	return rc;
+}
+
+/* Read enable-nacm in a fresh RUNNING session: 0 with *value set when
+ * the leaf is materialised, 1 when it is absent (YANG default true),
+ * -1 on error. */
+static int
+atomicity_get_enable_nacm(rc_store_t *store, int *value)
+{
+	rc_store_session_t *sess = NULL;
+	sr_val_t *vals = NULL;
+	int rc = -1;
+
+	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) == 0) {
+		int grc = sr_get_item(
+			    ( sr_session_ctx_t * )rc_store_session_raw(sess),
+			    "/ietf-netconf-acm:nacm/enable-nacm", 0, &vals);
+
+		if (grc == SR_ERR_OK) {
+			if (vals && (vals->type == SR_BOOL_T)) {
+				*value = vals->data.bool_val;
+				rc = 0;
+			}
+			sr_free_val(vals);
+		} else if (grc == SR_ERR_NOT_FOUND) {
+			rc = 1; /* absent: default applies */
+		}
+		rc_store_session_stop(sess);
+	}
+	return rc;
+}
+
+/* 0 when the probe interface entry is absent, 1 when it persisted,
+ * -1 on error. */
+static int
+atomicity_probe_state(rc_store_t *store)
+{
+	rc_store_session_t *sess = NULL;
+	sr_val_t *vals = NULL;
+	int rc = -1;
+
+	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) == 0) {
+		int grc = sr_get_item(
+			    ( sr_session_ctx_t * )rc_store_session_raw(sess),
+			    "/ietf-interfaces:interfaces/interface[name='atomicity-probe']/enabled",
+			    0, &vals);
+
+		if (grc == SR_ERR_OK) {
+			rc = vals ? 1 : 0;
+			sr_free_val(vals);
+		} else if (grc == SR_ERR_NOT_FOUND) {
+			rc = 0;
+		}
+		rc_store_session_stop(sess);
+	}
+	return rc;
+}
+
+/* Atomicity (RFC 6241 section 7.2): a multi-module edit whose second
+ * change is invalid must apply NOTHING - the first, valid change must
+ * not persist. The starting value is preset explicitly: the shared dev
+ * repo may hold any value left by earlier tests, so the YANG default
+ * cannot be assumed. */
 Test(Store, failed_multi_module_apply_is_atomic)
 {
 	rc_store_t *store = NULL;
 	rc_store_session_t *sess = NULL;
 	sr_session_ctx_t *raw;
-	sr_val_t *vals = NULL;
 	int rc;
+	int value = -1;
 
 	if (rc_store_connect(&store) != 0) {
 		cr_skip("sysrepo unavailable");
+	}
+	if (atomicity_set_enable_nacm(store, "true") != 0) {
+		rc_store_disconnect(store);
+		cr_skip("enable-nacm preset unavailable");
 	}
 	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) != 0) {
 		rc_store_disconnect(store);
@@ -251,7 +361,8 @@ Test(Store, failed_multi_module_apply_is_atomic)
 	raw = ( sr_session_ctx_t * )rc_store_session_raw(sess);
 	/* Valid change in ietf-netconf-acm + interface in ietf-interfaces
 	 * missing the mandatory `type` leaf: staged fine, rejected at
-	 * apply-time validation. */
+	 * apply-time validation. ietf-interfaces may be absent from some
+	 * sysrepo repos (module not installed): skip visibly then. */
 	if (sr_set_item_str(raw,
 		    "/ietf-netconf-acm:nacm/enable-nacm", "false", NULL,
 		    SR_EDIT_DEFAULT) != SR_ERR_OK) {
@@ -262,52 +373,22 @@ Test(Store, failed_multi_module_apply_is_atomic)
 	if (sr_set_item_str(raw,
 		    "/ietf-interfaces:interfaces/interface[name='atomicity-probe']/enabled",
 		    "true", NULL, SR_EDIT_DEFAULT) != SR_ERR_OK) {
-		/* ietf-interfaces may be absent from some sysrepo repos
-		 * (module not installed): retry once in a fresh session,
-		 * then skip visibly instead of failing the suite. */
-		int rc2;
-
 		rc_store_session_stop(sess);
-		if (rc_store_session_start(store, RC_DS_RUNNING, &sess) != 0) {
-			rc_store_disconnect(store);
-			cr_skip("ietf-interfaces staging unavailable");
-		}
-		raw = ( sr_session_ctx_t * )rc_store_session_raw(sess);
-		rc2 = sr_set_item_str(raw,
-			    "/ietf-netconf-acm:nacm/enable-nacm", "false", NULL,
-			    SR_EDIT_DEFAULT);
-		if (rc2 == SR_ERR_OK) {
-			rc2 = sr_set_item_str(raw,
-				    "/ietf-interfaces:interfaces/interface[name='atomicity-probe']/enabled",
-				    "true", NULL, SR_EDIT_DEFAULT);
-		}
-		if (rc2 != SR_ERR_OK) {
-			rc_store_session_stop(sess);
-			rc_store_disconnect(store);
-			cr_skip("ietf-interfaces staging unavailable");
-		}
+		rc_store_disconnect(store);
+		cr_skip("ietf-interfaces staging unavailable");
 	}
 	rc = sr_apply_changes(raw, 0);
 	cr_assert_neq(rc, SR_ERR_OK, "mixed edit rejected");
 	rc_store_discard_changes(sess);
 	rc_store_session_stop(sess);
 
-	/* Fresh session: enable-nacm must still read true (default). */
-	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) != 0) {
-		rc_store_disconnect(store);
-		cr_skip("verify session unavailable");
-	}
-	rc = sr_get_item(( sr_session_ctx_t * )rc_store_session_raw(sess),
-		    "/ietf-netconf-acm:nacm/enable-nacm", 0, &vals);
-	if (rc != SR_ERR_OK) {
-		/* Leaf absent means default (true) — also atomic. */
-		cr_assert_null(vals, "no value materialised");
-	} else {
-		cr_assert_eq(vals->type, SR_BOOL_T, "bool leaf");
-		cr_assert_eq(vals->data.bool_val, 1,
-			"valid change not persisted after failed apply");
-		sr_free_val(vals);
-	}
-	rc_store_session_stop(sess);
+	/* Fresh sessions: neither the valid change nor the probe entry
+	 * may have persisted. */
+	rc = atomicity_get_enable_nacm(store, &value);
+	cr_assert(rc != -1, "verify enable-nacm readable");
+	cr_assert((rc == 1) || (value == 1),
+		"valid change not persisted after failed apply");
+	cr_assert_eq(atomicity_probe_state(store), 0,
+		"probe entry not persisted after failed apply");
 	rc_store_disconnect(store);
 }
