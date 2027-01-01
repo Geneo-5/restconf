@@ -1,5 +1,7 @@
 # Build directories (CMake out-of-source)
 build/
+# Doxygen generated output (Doxyfile.in target)
+doc/doxygen/
 # local-only GCC 16 hardened build (scripts/gcc16-build.sh)
 build-gcc16/
 build-ext/

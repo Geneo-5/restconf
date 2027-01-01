@@ -1,15 +1,15 @@
-/*
- * http — h2c listener behind the nghttp2 boundary (thread 1 of the 2-thread
- * model). Speaks HTTP/2 Cleartext only; TLS is terminated by the reverse
- * proxy in front of this process — never here.
- *
- * The rest of the server sees plain structs and a function pointer — never
- * nghttp2_*. Remplaçable par h2o/quiche/maison sans toucher au routage.
- *
- * Lifecycle: rc_http_serve() blocks (it IS the accept loop). Handler runs
- * synchronously inside it — a slow handler stalls all connections, which is
- * the accepted price of the 2-thread model.
- */
+///
+/// http — h2c listener behind the nghttp2 boundary (thread 1 of the 2-thread
+/// model). Speaks HTTP/2 Cleartext only; TLS is terminated by the reverse
+/// proxy in front of this process — never here.
+///
+/// The rest of the server sees plain structs and a function pointer — never
+/// nghttp2_*. Remplaçable par h2o/quiche/maison sans toucher au routage.
+///
+/// Lifecycle: rc_http_serve() blocks (it IS the accept loop). Handler runs
+/// synchronously inside it — a slow handler stalls all connections, which is
+/// the accepted price of the 2-thread model.
+///
 
 #ifndef RESTCONF_HTTP_H
 #define RESTCONF_HTTP_H
@@ -54,13 +54,13 @@ typedef struct {
 	size_t body_len;
 } rc_http_request_t;
 
-/* Long-lived (SSE) response provider. next() fills *buf (malloc'd;
- * http takes ownership and frees it after flush) and *len, returns 1
- * when a chunk is ready, 0 when nothing is available yet (the stream
- * defers), -1 when the stream is finished (EOF). next() must be
- * side-effect-free when it returns 0. on_close (optional) runs once
- * when the stream closes for any reason; http frees user after it.
- * The provider itself is router-malloc'd; http owns it after submit. */
+/// Long-lived (SSE) response provider. next() fills *buf (malloc'd;
+/// http takes ownership and frees it after flush) and *len, returns 1
+/// when a chunk is ready, 0 when nothing is available yet (the stream
+/// defers), -1 when the stream is finished (EOF). next() must be
+/// side-effect-free when it returns 0. on_close (optional) runs once
+/// when the stream closes for any reason; http frees user after it.
+/// The provider itself is router-malloc'd; http owns it after submit.
 typedef struct rc_http_stream {
 	void *user;
 
@@ -84,12 +84,12 @@ typedef struct {
 typedef int (*rc_http_handler_t)(const rc_http_request_t *req,
 	rc_http_response_t *resp, void *user);
 
-/* Pre-body gate — called once, on the first DATA chunk, with the
- * materialised headers/pseudo-headers (body still empty). Returns 1
- * to assemble the body, 0 to drop every body byte as it arrives (no
- * assembly, no max_body check). NULL = assemble always. Dispatch is
- * unaffected: the handler still runs at END_STREAM (with an empty
- * body when dropped) and remains authoritative. */
+/// Pre-body gate — called once, on the first DATA chunk, with the
+/// materialised headers/pseudo-headers (body still empty). Returns 1
+/// to assemble the body, 0 to drop every body byte as it arrives (no
+/// assembly, no max_body check). NULL = assemble always. Dispatch is
+/// unaffected: the handler still runs at END_STREAM (with an empty
+/// body when dropped) and remains authoritative.
 typedef int (*rc_http_body_gate_t)(const rc_http_request_t *req,
 	void *user);
 
@@ -97,23 +97,23 @@ typedef struct {
 	rc_http_bind_t bind;
 	size_t max_body;   /* request body bound; 0 → RC_HTTP_MAX_BODY */
 
-	/* Optional per-iteration hook (user = handler user): lets the
-	 * router drain async events (sysrepo subscriptions) and feed
-	 * open streams before they are resumed. NULL = no hook. */
+/// Optional per-iteration hook (user = handler user): lets the
+/// router drain async events (sysrepo subscriptions) and feed
+/// open streams before they are resumed. NULL = no hook.
 	void (*pump)(void *user);
 
-	/* Optional pre-body gate (user = handler user): see
-	 * rc_http_body_gate_t. NULL = assemble every body. */
+/// Optional pre-body gate (user = handler user): see
+/// rc_http_body_gate_t. NULL = assemble every body.
 	rc_http_body_gate_t body_gate;
 } rc_http_config_t;
 
-/* Parse a bind spec: "tcp:host:port" | "unix:/path" | "host:port" (→ TCP).
- * Returns 0 on success, -1 on a malformed spec. */
+/// Parse a bind spec: "tcp:host:port" | "unix:/path" | "host:port" (→ TCP).
+/// Returns 0 on success, -1 on a malformed spec.
 int rc_http_parse_bind(const char *spec, rc_http_bind_t *out);
 
-/* Blocking accept loop. Returns 0 on clean exit (never in practice), -1 on
- * setup failure. cfg->max_body bounds the request body; 0 selects the default.
- */
+/// Blocking accept loop. Returns 0 on clean exit (never in practice), -1 on
+/// setup failure. cfg->max_body bounds the request body; 0 selects the default.
+///
 int rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	void *user);
 

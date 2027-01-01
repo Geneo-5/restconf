@@ -127,7 +127,7 @@ d'une lib.
 | 2026-12-18 | Audit | config-libconfig : faut-il remplacer le parser maison de bind par libconfig — quelle priorité conserver (--bind > --config > défaut) ? | (Agent 2026-12-27) Oui, libconfig, priorité `--bind` > `--config` > `127.0.0.1:8080`. Choix local, aucune RFC concernée. Le format `bind = <spec>` doit devenir `bind = "<spec>";`. |
 
 ### doxygen — Documentation doxygen
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -135,6 +135,12 @@ d'une lib.
  les en-têtes et fonctions publiques ; sortie dans `doc/doxygen/` ; wrapée à 80
  colonnes. **Programmé** : ajouter Doxyfile + cible `doxygen` ; vérifier que la
  sortie est générée ; ne pas committer la sortie générée ( gitignorer ).
+
+Fini (2026-12-31) : `Doxyfile.in` généré par CMake (`configure_file`), sortie
+`doc/doxygen/` gitignorée, commentaires `///` sur tous les en-têtes publics
+(src/*.h), cible `doxygen` + gate CI (static, `WARN_AS_ERROR=YES`, sans
+graphviz). Vérifié : `cmake --build build --target doxygen` sans warning,
+`doc/doxygen/html/index.html` généré.
 
 
 **Q&A**
