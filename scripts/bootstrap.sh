@@ -55,6 +55,10 @@ cmake -G Ninja -B "$BUILD/libjwt" -S "$SRC/libjwt" \
 && cmake --install "$BUILD/libjwt"
 
 log sysrepo
+# Start from a clean repository: a cached install (CI) may carry repo/SHM
+# state from previous test runs, and setup_repo_shm.sh (sysrepoctl -L)
+# does not reset it — stale SHM makes sysrepoctl fail on fresh installs.
+rm -rf "$PREFIX/sysrepo-repo" "$PREFIX/shm"
 cmake -G Ninja -B "$BUILD/sysrepo" -S "$SRC/sysrepo" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \

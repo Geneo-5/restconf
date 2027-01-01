@@ -4,6 +4,7 @@ build/
 doc/doxygen/
 # local-only GCC 16 hardened build (scripts/gcc16-build.sh)
 build-gcc16/
+build-ci/
 build-ext/
 
 # Editor swap/backup files

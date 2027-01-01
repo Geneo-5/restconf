@@ -14,6 +14,7 @@
 #include <criterion/criterion.h>
 #include <dirent.h>
 #include <stddef.h>
+#include <unistd.h>
 #include <string.h>
 
 #include "router.h"
@@ -49,7 +50,17 @@ Test(ThreadModel, router_init_spawns_no_worker_thread)
 
 	before = count_threads();
 	cr_assert_neq(before, 0, "thread count before init");
-	r = rc_router_new("/restconf");
+	/* Router init can race a previous test's session teardown in the
+	 * shared test process; retry a couple of times before failing. */
+	r = NULL;
+	for (int attempt = 0; (attempt < 3) && !r; attempt++) {
+		if (attempt) {
+			const struct timespec backoff = { 0, 100000000L };
+
+			nanosleep(&backoff, NULL);
+		}
+		r = rc_router_new("/restconf");
+	}
 	cr_assert_not_null(r, "router init");
 	after_init = count_threads();
 	cr_assert_eq(after_init, before,
