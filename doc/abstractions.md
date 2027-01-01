@@ -103,21 +103,42 @@ routeur n'inclut aucun en-tête externe et n'appelle aucun symbole externe.
 
 ## Modèle de threads (objectif 1, maximum 2)
 
-Le serveur tourne en **un seul thread** : la boucle `poll` de `http` fait
-l'acceptation, le dispatch, la validation JWT, l'application NACM et les
-réponses. Aucun `pthread_create` dans le code. La preuve est testée
-(`ThreadModel::router_init_spawns_no_worker_thread` compte
-`/proc/self/task` avant/après `rc_router_new()` : aucune croissance, aucun
-fuite à `rc_router_free()`).
+Le serveur tourne en **1 thread principal + 1 worker sysrepo** : la boucle
+`poll` de `http` fait l'acceptation, le dispatch, la validation JWT,
+l'application NACM et les réponses. Aucun `pthread_create` dans le code —
+le worker est créé par sysrepo. La preuve est testée
+(`ThreadModel::router_init_spawns_one_sysrepo_worker` compte
+`/proc/self/task` avant/après `rc_router_new()` : croissance d'exactement
+1, joinée à `rc_router_free()`). La contrainte n'est pas « no thread »
+mais **« no lock »** entre les deux threads.
 
-Toutes les souscriptions sysrepo utilisent `SR_SUBSCR_NO_THREAD` et sont
-vidangées depuis la boucle principale :
+Contraintes sysrepo vérifiées dans les sources (`build-ext/src/sysrepo`,
+v5.5.2) et la doc (`doc/subs.dox`, `src/sysrepo_types.h`, `src/sysrepo.c`) :
 
-| Souscription | API | Vidange |
-|---|---|---|
-| NACM | `sr_nacm_init` (n'accepte que `NO_THREAD`) | `rc_nacm_process_events` en tête de `rc_router_handle` |
-| Changements RUNNING (ETag) | `sr_module_change_subscribe` (`NO_THREAD \| PASSIVE \| DONE_ONLY`) | `rc_store_process_change_events` en tête de `rc_router_handle` |
-| Notifications NETCONF | `sr_notif_subscribe_tree` (`NO_THREAD`) | `rc_store_process_notif_events` via le hook `pump` de `http` à chaque tour de `poll` |
+- `SR_SUBSCR_NO_THREAD` : « events can occur but they are not being
+  handled so they can time out … unless processed manually » — un
+  `DONE_ONLY` non drainé fait attendre chaque `sr_apply_changes()` le
+  timeout de callback de 5 s (`SR_CHANGE_CB_TIMEOUT`) et renvoie
+  `SR_ERR_OK_CALLBACK_FAILED` (16) après l'écriture, parce que la
+  seule boucle capable de drainer est bloquée dans l'apply. C'est
+  exactement le bug corrigé ici.
+- Une structure de souscription = un seul thread (`sr_subscr_new` :
+  un `pthread_create` par structure, tous les modules partagent la
+  même structure ; `sr_unsubscribe` fait `pthread_join`). Un worker
+  par souscription, pas par module.
+- `sr_nacm_init` rejette tout drapeau autre que `SR_SUBSCR_NO_THREAD`
+  et le propage à ses deux souscriptions internes (module-change
+  `ietf-netconf-acm` + oper get `sysrepo-monitoring`). NACM ne peut
+  donc pas avoir de worker propre.
+- `oper get` (pull) exige d'être activement drainé pendant que les
+  données opérationnelles sont demandées — impossible dans la boucle
+  unique ; d'où la priorité oper push ci-dessous.
+
+| Souscription | API | Thread | Vidange |
+|---|---|---|---|
+| NACM | `sr_nacm_init` (n'accepte que `NO_THREAD`) | — | `rc_nacm_process_events` en tête de `rc_router_handle` |
+| Changements RUNNING (ETag) | `sr_module_change_subscribe` (`PASSIVE \| DONE_ONLY`) | **1 worker sysrepo** | callback enqueue dans un anneau SPSC borné 256 sans mutex ; `rc_store_process_change_events` en tête de `rc_router_handle` |
+| Notifications NETCONF | `sr_notif_subscribe_tree` (`NO_THREAD`) | — | `rc_store_process_notif_events` via le hook `pump` de `http` à chaque tour de `poll` |
 
 L'état opérationnel est poussé, jamais lu par `oper get` synchrone :
 `rc_store_push_oper` retient une session OPERATIONAL et `sr_push_oper_data`
@@ -125,10 +146,12 @@ alimente le monitoring. Un `oper get` sous `SR_SUBSCR_NO_THREAD` serait
 bloqué jusqu'au timeout (la boucle attendrait l'appel `sr_get_data()` qui
 attend le callback) — il imposerait un worker sysrepo, donc un second
 thread, et resterait hors de portée tant que les profils qui l'exigent
-(dynamiques/configurés, YANG-Push) ne sont pas livrés. La file bornée de
-256 éléments ne sert que si un second thread apparaît ; elle n'existe pas
-aujourd'hui. Tout troisième thread exige une décision explicite du
-propriétaire.
+(dynamiques/configurés, YANG-Push) ne sont pas livrés. L'anneau SPSC
+borné de 256 éléments entre le worker de changements et la boucle
+principale existe : plein, l'événement est droppé et compté
+(`rc_store_change_dropped`) — la fraîcheur des ETags dégrade, jamais la
+correction des données. Tout troisième thread exige une décision
+explicite du propriétaire.
 
 ## Matrice risque → atténuation (revue EBIOS, point `ebios-review`)
 

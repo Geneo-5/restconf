@@ -144,23 +144,33 @@ void rc_store_data_free(rc_store_data_t *data);
 /// rc_store_subscribe_running_changes().
 typedef void (*rc_store_change_cb)(void *priv);
 
-/// Opaque handle of a RUNNING module-change subscription (no-thread).
+/// Opaque handle of a RUNNING module-change subscription (threaded).
 typedef struct rc_store_sub rc_store_sub_t;
 
 /// Subscribe to RUNNING changes of every implemented module, passive and
-/// done-only (SR_SUBSCR_NO_THREAD | SR_SUBSCR_PASSIVE | SR_SUBSCR_DONE_ONLY):
-/// callbacks fire only after a batch is applied and never block the writer
-/// (no sysrepo worker thread). The callback is delivered only when the
-/// caller drains the subscription with rc_store_process_change_events() —
-/// never from a sysrepo thread. Returns 0 on success, a sysrepo error code
-/// otherwise (non-fatal for the router: it keeps serving, only the ETag
-/// freshness for external writes is lost).
+/// done-only (SR_SUBSCR_PASSIVE | SR_SUBSCR_DONE_ONLY). Threaded on
+/// purpose: a NO_THREAD DONE_ONLY subscription would make every
+/// sr_apply_changes() wait out the 5 s callback timeout, because the
+/// only loop able to drain it is blocked inside the apply itself. All
+/// modules share one subscription structure, so sysrepo starts exactly
+/// one worker thread for the whole subscription; its callback only
+/// enqueues into a lock-free SPSC ring (bounded 256, drop + counter).
+/// The callback itself runs only when the caller drains the ring with
+/// rc_store_process_change_events() — never from the worker thread.
+/// Returns 0 on success, a sysrepo error code otherwise (non-fatal for
+/// the router: it keeps serving, only the ETag freshness for external
+/// writes is lost).
 int rc_store_subscribe_running_changes(rc_store_t *store,
 	rc_store_change_cb cb, void *priv, rc_store_sub_t **out);
 
-/// Drain pending RUNNING change events (sr_subscription_process_events,
-/// non-blocking). Returns 0 on success, a sysrepo error code otherwise.
+/// Drain pending RUNNING change events from the ring and invoke the
+/// callback (main loop only). Returns 0 on success, -1 for NULL.
 int rc_store_process_change_events(rc_store_sub_t *sub);
+
+/// Number of change events dropped because the ring was full (0 for
+/// NULL). Dropped events only delay ETag freshness; they never affect
+/// the datastore.
+uint64_t rc_store_change_dropped(const rc_store_sub_t *sub);
 
 /// Unsubscribe and free the subscription (NULL-safe).
 void rc_store_sub_free(rc_store_sub_t *sub);

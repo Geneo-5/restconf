@@ -10,10 +10,12 @@
 #include <criterion/criterion.h>
 #include <stdint.h>
 #include <string.h>
+#include <sysrepo.h>
 
 #include "encode.h"
 #include "router.h"
 #include "store.h"
+#include "store_internal.h"
 
 Test(Etag, format_running_json)
 {
@@ -96,6 +98,58 @@ Test(Etag, running_subscription_and_lock_probe)
 	cr_assert_eq(rc_store_process_change_events(sub), 0,
 		"drain with no pending events");
 	cr_assert_eq(count, 0, "no spurious change event");
+	cr_assert_eq(rc_store_change_dropped(sub), 0, "nothing dropped");
 	rc_store_sub_free(sub);
 	rc_store_disconnect(store);
+}
+
+/* An external RUNNING edit from a second session must be acked by the
+ * sysrepo worker thread (no SR_ERR_OK_CALLBACK_FAILED from the 5 s DONE
+ * timeout) and delivered to the main loop through the SPSC ring when
+ * drained. */
+Test(Etag, external_change_delivered_via_ring)
+{
+	rc_store_t *store = NULL;
+	rc_store_t *writer_store = NULL;
+	rc_store_session_t *writer = NULL;
+	rc_store_sub_t *sub = NULL;
+	int count = 0;
+
+	if ((rc_store_connect(&store) != 0) ||
+	    (rc_store_connect(&writer_store) != 0)) {
+		rc_store_disconnect(store);
+		rc_store_disconnect(writer_store);
+		cr_skip("sysrepo unavailable");
+	}
+	cr_assert_eq(rc_store_subscribe_running_changes(store, etag_change_cb,
+		    &count, &sub), 0, "subscribe all implemented modules");
+	cr_assert_eq(rc_store_session_start(writer_store, RC_DS_RUNNING,
+		    &writer), 0, "writer session");
+	cr_assert_eq(sr_set_item_str(
+		    ( sr_session_ctx_t * )rc_store_session_raw(writer),
+		    "/ietf-netconf-acm:nacm/enable-nacm", "false", NULL,
+		    SR_EDIT_DEFAULT),
+		SR_ERR_OK, "stage external change");
+	cr_assert_eq(sr_apply_changes(
+		    ( sr_session_ctx_t * )rc_store_session_raw(writer), 0),
+		SR_ERR_OK, "apply acked by worker, not OK_CALLBACK_FAILED");
+	rc_store_session_stop(writer);
+	cr_assert_eq(rc_store_process_change_events(sub), 0, "drain ring");
+	cr_assert_neq(count, 0, "external DONE event delivered");
+	cr_assert_eq(rc_store_change_dropped(sub), 0, "nothing dropped");
+	/* Restore the default so the shared dev repo stays sane. */
+	cr_assert_eq(rc_store_session_start(writer_store, RC_DS_RUNNING,
+		    &writer), 0, "restore session");
+	cr_assert_eq(sr_set_item_str(
+		    ( sr_session_ctx_t * )rc_store_session_raw(writer),
+		    "/ietf-netconf-acm:nacm/enable-nacm", "true", NULL,
+		    SR_EDIT_DEFAULT),
+		SR_ERR_OK, "stage restore");
+	cr_assert_eq(sr_apply_changes(
+		    ( sr_session_ctx_t * )rc_store_session_raw(writer), 0),
+		SR_ERR_OK, "restore apply");
+	rc_store_session_stop(writer);
+	rc_store_sub_free(sub);
+	rc_store_disconnect(store);
+	rc_store_disconnect(writer_store);
 }

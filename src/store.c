@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <libyang/libyang.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -969,15 +970,71 @@ rc_store_uri_to_xpath(rc_store_t *store, const char *uri_path, char *out,
 }
 
 /* ------------------------------------------------------------------ */
-/* RUNNING module-change subscription (no thread)                      */
+/* RUNNING module-change subscription (one sysrepo worker thread)      */
 /* ------------------------------------------------------------------ */
+
+/* Lock-free SPSC ring between the sysrepo worker thread (producer,
+ * sysrepo's single listen thread for the whole subscription structure)
+ * and the main loop (consumer). The worker only enqueues; it never
+ * touches router state, so no mutex is needed and the writer is never
+ * blocked by us. When full, events are dropped and counted — ETag
+ * freshness degrades, correctness never depends on the ring. */
+#define RC_STORE_CHANGE_RING_CAP 256
+#define RC_STORE_CHANGE_RING_MASK (RC_STORE_CHANGE_RING_CAP - 1)
 
 struct rc_store_sub {
 	sr_session_ctx_t *session; /* retained RUNNING session */
 	sr_subscription_ctx_t *subscription;
 	rc_store_change_cb cb;
 	void *priv;
+	_Atomic uint64_t head; /* consumer index (main loop only) */
+	_Atomic uint64_t tail; /* producer index (worker thread only) */
+	void *slots[RC_STORE_CHANGE_RING_CAP];
+	_Atomic uint64_t dropped;
 };
+
+/* Producer: publish one DONE event. Never blocks, never fails. */
+static void
+rc_store_change_ring_push(rc_store_sub_t *sub)
+{
+	uint64_t tail = atomic_load_explicit(&sub->tail,
+		    memory_order_relaxed);
+	uint64_t head = atomic_load_explicit(&sub->head,
+		    memory_order_acquire);
+
+	if ((tail - head) >= RC_STORE_CHANGE_RING_CAP) {
+		atomic_fetch_add_explicit(&sub->dropped, 1,
+			memory_order_relaxed);
+		return;
+	}
+	sub->slots[tail & RC_STORE_CHANGE_RING_MASK] = sub->priv;
+	atomic_store_explicit(&sub->tail, tail + 1, memory_order_release);
+}
+
+/* Consumer: drain every queued event and invoke the callback in the
+ * main loop. The release store on head publishes the freed slot to the
+ * producer's next acquire load. */
+static void
+rc_store_change_ring_drain(rc_store_sub_t *sub)
+{
+	while (1) {
+		uint64_t head = atomic_load_explicit(&sub->head,
+			memory_order_relaxed);
+		uint64_t tail = atomic_load_explicit(&sub->tail,
+			memory_order_acquire);
+		void *priv;
+
+		if (head == tail) {
+			return;
+		}
+		priv = sub->slots[head & RC_STORE_CHANGE_RING_MASK];
+		atomic_store_explicit(&sub->head, head + 1,
+			memory_order_release);
+		if (sub->cb) {
+			sub->cb(priv);
+		}
+	}
+}
 
 static int
 rc_store_change_done_cb(sr_session_ctx_t *session, uint32_t sub_id,
@@ -991,8 +1048,8 @@ rc_store_change_done_cb(sr_session_ctx_t *session, uint32_t sub_id,
 	( void )module_name;
 	( void )xpath;
 	( void )operation_id;
-	if ((event == SR_EV_DONE) && sub && sub->cb) {
-		sub->cb(sub->priv);
+	if ((event == SR_EV_DONE) && sub) {
+		rc_store_change_ring_push(sub);
 	}
 	return SR_ERR_OK;
 }
@@ -1000,10 +1057,15 @@ rc_store_change_done_cb(sr_session_ctx_t *session, uint32_t sub_id,
 static int
 rc_store_subscribe_one_module(rc_store_sub_t *sub, const char *module_name)
 {
+	/* Threaded on purpose: a NO_THREAD DONE_ONLY subscription would
+	 * make every sr_apply_changes() wait out the 5 s callback timeout
+	 * (SR_CHANGE_CB_TIMEOUT), since the only loop able to drain it is
+	 * blocked inside the apply itself. Every module shares one
+	 * subscription structure, so sysrepo starts exactly one worker
+	 * thread for all of them. */
 	return sr_module_change_subscribe(sub->session, module_name, NULL,
 		    rc_store_change_done_cb, sub, 0,
-		    SR_SUBSCR_NO_THREAD | SR_SUBSCR_PASSIVE |
-		    SR_SUBSCR_DONE_ONLY,
+		    SR_SUBSCR_PASSIVE | SR_SUBSCR_DONE_ONLY,
 		    &sub->subscription);
 }
 
@@ -1076,13 +1138,21 @@ rc_store_subscribe_running_changes(rc_store_t *store, rc_store_change_cb cb,
 int
 rc_store_process_change_events(rc_store_sub_t *sub)
 {
-	struct timespec wake_up_in;
-
-	if (!sub || !sub->subscription) {
+	if (!sub) {
 		return -1;
 	}
-	return sr_subscription_process_events(sub->subscription, NULL,
-		    &wake_up_in);
+	rc_store_change_ring_drain(sub);
+	return 0;
+}
+
+uint64_t
+rc_store_change_dropped(const rc_store_sub_t *sub)
+{
+	if (!sub) {
+		return 0;
+	}
+	return atomic_load_explicit((_Atomic uint64_t * )&sub->dropped,
+		memory_order_relaxed);
 }
 
 void
@@ -1091,6 +1161,8 @@ rc_store_sub_free(rc_store_sub_t *sub)
 	if (!sub) {
 		return;
 	}
+	/* sr_unsubscribe() joins the worker thread: after this point no
+	 * producer can enqueue into the ring. */
 	if (sub->subscription) {
 		sr_unsubscribe(sub->subscription);
 	}

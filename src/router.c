@@ -76,7 +76,7 @@ struct rc_router {
 	                                   changement de configuration,
 	                                       initialisee
 	                                   au demarrage du service (§3.4.1.1) */
-	rc_store_sub_t *change_sub;    /* RUNNING module-change, no thread */
+	rc_store_sub_t *change_sub;    /* RUNNING module-change (1 worker) */
 	rc_store_notif_sub_t *notif_sub; /* published notifications, no thread
 	                                  */
 	rc_sse_sub_t *sse_subs[RC_SSE_MAX_SUBS];
@@ -2391,14 +2391,10 @@ rc_router_edit_apply(rc_router_t *r, const rc_http_request_t *req,
 	if (ret == 0) {
 		ret = rc_store_apply_changes(session, 0);
 	}
-	/* SR_ERR_OK_CALLBACK_FAILED (16) on RUNNING: the batch applied, but
-	 * the no-thread DONE_ONLY change subscription was not drained while
-	 * sr_apply_changes waited (the main loop is busy here). Drain it
-	 * now so the ETag callback runs, then treat the edit as success. */
-	if ((ret == 16) && r->change_sub) {
-		( void )rc_store_process_change_events(r->change_sub);
-		ret = 0;
-	}
+	/* The RUNNING change subscription is threaded, so the DONE ack
+	 * comes from sysrepo's worker independently of this apply — no
+	 * SR_ERR_OK_CALLBACK_FAILED for our own subscription, and no
+	 * drain here: the ring is fed at the top of rc_router_handle. */
 	( void )rc_store_discard_changes(session);  /* netopeer pattern — always
 	                                             */
 	if (ret != 0) {
@@ -3948,8 +3944,8 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req,
 	memset(resp, 0, sizeof(*resp));
 	/* Drain external RUNNING changes before serving: ETags and
 	 * Last-Modified must be current for preconditions (§3.4.1). The
-	 * subscription is no-thread — this is the only place it is fed, in
-	 * the main loop, never inside sr_apply_changes. */
+	 * worker thread enqueues DONE events into a lock-free ring; this
+	 * is the only place the ring is drained, in the main loop. */
 	if (r->change_sub) {
 		( void )rc_store_process_change_events(r->change_sub);
 	}

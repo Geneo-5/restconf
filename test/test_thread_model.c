@@ -1,12 +1,18 @@
 /*
- * Thread-model proof (roadmap point `thread-model`): the server runs in a
- * single thread. rc_router_new() connects to sysrepo and attaches every
- * subscription (NACM, RUNNING change, notifications) — all with
- * SR_SUBSCR_NO_THREAD, drained from the main loop. This test counts the
- * process threads (/proc/self/task) before and after router init: no
- * sysrepo worker may appear, and none may leak on rc_router_free().
+ * Thread-model proof (roadmap point `thread-model`): the server loop
+ * stays single-threaded. rc_router_new() connects to sysrepo and attaches
+ * every subscription: NACM and notifications are SR_SUBSCR_NO_THREAD
+ * (drained from the main loop), but the RUNNING change subscription is
+ * deliberately threaded — a NO_THREAD DONE_ONLY subscription would make
+ * every sr_apply_changes() wait out the 5 s callback timeout, because
+ * the only loop that could drain it is blocked inside the apply. All
+ * modules share one subscription structure, so sysrepo creates exactly
+ * one worker; its callback only enqueues into a lock-free SPSC ring.
+ * This test counts the process threads (/proc/self/task) before and
+ * after router init: exactly one worker may appear, and it must be
+ * joined on rc_router_free().
  * (Criterion itself runs one harness thread, so the invariant is
- * "no growth across init/free", not an absolute count of one.)
+ * "delta across init/free", not an absolute count of one.)
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -42,7 +48,7 @@ count_threads(void)
 
 #endif
 
-Test(ThreadModel, router_init_spawns_no_worker_thread)
+Test(ThreadModel, router_init_spawns_one_sysrepo_worker)
 {
 #if defined (__linux__)
 	rc_router_t *r;
@@ -63,10 +69,10 @@ Test(ThreadModel, router_init_spawns_no_worker_thread)
 	}
 	cr_assert_not_null(r, "router init");
 	after_init = count_threads();
-	cr_assert_eq(after_init, before,
-		"router init must not spawn a sysrepo worker thread "
-		"(NACM, RUNNING change and notification subscriptions are "
-		"all SR_SUBSCR_NO_THREAD)");
+	cr_assert_eq(after_init, before + 1,
+		"router init must spawn exactly one sysrepo worker thread "
+		"(RUNNING change subscription; NACM and notifications stay "
+		"SR_SUBSCR_NO_THREAD)");
 	rc_router_free(r);
 	after_free = count_threads();
 	cr_assert_eq(after_free, before,
