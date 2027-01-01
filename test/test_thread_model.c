@@ -14,8 +14,8 @@
 #include <criterion/criterion.h>
 #include <dirent.h>
 #include <stddef.h>
-#include <unistd.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "router.h"
 
@@ -55,7 +55,7 @@ Test(ThreadModel, router_init_spawns_no_worker_thread)
 	r = NULL;
 	for (int attempt = 0; (attempt < 3) && !r; attempt++) {
 		if (attempt) {
-			const struct timespec backoff = { 0, 100000000L };
+			const struct timespec backoff = {0, 100000000L};
 
 			nanosleep(&backoff, NULL);
 		}

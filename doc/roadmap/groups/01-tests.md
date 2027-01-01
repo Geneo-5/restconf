@@ -11,7 +11,7 @@ Sanitizers en gate. Objectif : repérer les problèmes tôt.
 ## Items
 
 ### unit-tests — Tests unitaires
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -47,11 +47,30 @@ cppcheck ✓ ; clang-tidy ✓ ; format-check ✓. JWT/NACM/sérialisation : tran
 couverte ; sérialisation/désérialisation YANG↔JSON : restant.
 
 
+**Tranche 3 (2027-01-01) — clôture** : audit de couverture exportée par
+exportée : toutes les fonctions publiques de `encode.h`, `router.h`,
+`store.h`, `auth.h`, `nacm.h`, `http.h` et `config.h` sont désormais
+exercées, sauf les entrées sysrepo/libyang réelles (couvertes par les
+tests routeur/store contre le repo de dev). Nouvel `test/test_encode_coverage.c`
+(15 tests) pour les six dernières non couvertes :
+`rc_encode_wd_is_report_all` (modes report-all uniquement),
+`rc_encode_materialize_defaults` (défauts implicites ajoutés, idempotent,
+valeurs explicites préservées, NULL → -1),
+`rc_encode_error_body` (JSON/XML, avec/sans `error-message`, arguments
+NULL rejetés), `rc_encode_api_resource` / `rc_encode_api_resource_tree`
+(révision explicite et récupérée depuis `ietf-yang-library`,
+`print_api`) et `rc_store_uri_to_xpath`
+(feuille, instance de liste avec clé décodée en pourcent, module inconnu
+rejeté, chemin vide → `/`). Total : **193/193** Criterion. Gates verts :
+build ✓ ; ctest ✓ ; complexity ✓ (0 avertissement) ; format CI-form ✓
+(26 fichiers) ; layer-check ✓ ; doxygen ✓ ; gcc16-analyze ✓.
+
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | unit-tests (criterion) : quelle couverture viser — sérialisation YANG↔JSON reste — et faut-il ajouter des tests store/router ? | (Agent 2026-12-27) Oui : YANG↔JSON/XML aller-retour (RFC 7950, RFC 7951, RFC 7952), tests router (statuts, query) et store (URI→XPath, RFC 8040 §3.5.3). Corriger dans la couverture NACM « PUT operation → UPDATE » : sans mapping, POST operation → exec (RFC 8341 §3.2.3). |
+| 2027-01-01 | Agent | Quelle couverture reste avant de clore unit-tests ? | Audit exportée par exportée : six fonctions sans test (voir tranche 3). Après ajout, 193/193 verts et toutes les gates locales vertes. |
 
 ### integration-tests — Tests d'intégration
 **Status:** todo
