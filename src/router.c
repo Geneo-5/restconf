@@ -2391,6 +2391,14 @@ rc_router_edit_apply(rc_router_t *r, const rc_http_request_t *req,
 	if (ret == 0) {
 		ret = rc_store_apply_changes(session, 0);
 	}
+	/* SR_ERR_OK_CALLBACK_FAILED (16) on RUNNING: the batch applied, but
+	 * the no-thread DONE_ONLY change subscription was not drained while
+	 * sr_apply_changes waited (the main loop is busy here). Drain it
+	 * now so the ETag callback runs, then treat the edit as success. */
+	if ((ret == 16) && r->change_sub) {
+		( void )rc_store_process_change_events(r->change_sub);
+		ret = 0;
+	}
 	( void )rc_store_discard_changes(session);  /* netopeer pattern — always
 	                                             */
 	if (ret != 0) {

@@ -104,6 +104,39 @@ jobs:
           cmake --install $BUILD_DIR --prefix $PREFIX
           cd $BUILD_DIR && ctest -V
 
+  e2e:
+    name: E2E gate (pytest, HAProxy, oven)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev \
+            haproxy openssl python3-venv
+      - name: Cache bootstrapped dependencies
+        uses: actions/cache@v6
+        with:
+          path: build-ext/install
+          key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}
+      - name: Bootstrap dependencies
+        run: scripts/bootstrap.sh
+      - name: Configure
+        run: |
+          PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
+            cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX \
+              -DRESTCONF_JWT_KEYRING=OFF
+      - name: Build + install modules + run e2e gate
+        env:
+          LD_LIBRARY_PATH: ${{ env.PREFIX }}/lib
+        run: |
+          cmake --build $BUILD_DIR
+          cmake --install $BUILD_DIR --prefix $PREFIX
+          python3 -m venv build-ext/e2e-venv
+          build-ext/e2e-venv/bin/pip install --quiet -r test/e2e/requirements.txt
+          E2E_PYTHON="$PWD/build-ext/e2e-venv/bin/python" scripts/e2e-gate.sh
+
   static:
     name: Static analysis (cppcheck, clang-tidy)
     runs-on: ubuntu-latest

@@ -73,3 +73,6 @@ dkms.conf
 .DS_Store
 build.log
 .help/
+
+__pycache__/
+*.pyc

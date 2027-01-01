@@ -120,7 +120,7 @@ cadre : le repo de dev partagé est suffisant pour ces quatre tests, chacun
 | 2027-01-01 | Agent | integration-tests : oven/plugind attaquables sans changer le build ? | Non : bootstrap/CI désactivent `ENABLE_SYSREPO_PLUGIND`/`ENABLE_EXAMPLES`. Tranche 1 sur le repo de dev partagé (état établi par chaque test) ; oven + repo temporaire reportés à `e2e-gate`. |
 
 ### e2e-gate — E2E scripté (gate)
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -129,12 +129,44 @@ statuts + corps + effets sur le repo, nettoie. Gate avant tout merge — pas de
 "ça compile" seul. **Ajout en CI dès que integration passe** (validé
 propriétaire, 2026-12-16). Bloqué par integration-tests.
 
+**Tranche 1 (2027-01-01) — clôture** : topologie pytest + reverse proxy +
+plugind, sur le modèle de `geneo/h2c` (mais sans Docker, en local et en CI) :
+`scripts/e2e-gate.sh` (trap de nettoyage) démarre `sysrepo-plugind` avec le
+plugin **oven** (module installé via `sysrepoctl`, `oven.so` copié dans le
+répertoire SRPD), valide le payload PUT avec `sysrepocfg -d candidate -f json
+--edit` avant tout curl, génère un keyring fichier (`test-keys/issuer-a`,
+même secret que les tests C, `sub=root`), démarre `restconf` puis HAProxy
+(TLS auto-signé, ALPN `h2`, backend `proto h2` → h2c) et lance
+`test/e2e/` (JWT HS256 frappés en stdlib Python). 11 tests : host-meta
+public, découverte 401/200, défauts oven (`with-defaults=report-all`),
+PUT/GET candidat et running, état plugin, lecture seule de l'état,
+découverte des opérations, RPC insert-food (xfail strict — voir ci-dessous),
+RPC remove-food, PUT sans token → 401 et état inchangé. **Bug serveur
+trouvé et corrigé** : toute écriture `running` répondait 500 alors que
+l'édition s'appliquait — `sr_apply_changes` renvoyait
+`SR_ERR_OK_CALLBACK_FAILED` (16) car la souscription de changements
+`DONE_ONLY`/`SR_SUBSCR_NO_THREAD` n'était drainée qu'en tête de
+`rc_router_handle`, jamais pendant l'`apply` qui attend le callback.
+`rc_router_edit_apply` draine désormais `change_sub` et traite ce code
+comme un succès. **Restant connu** : l'invocation RPC répond 400 (le corps
+est parsé comme un arbre de données, pas comme un RPC) — un seul test
+`xfail(strict)` le consigne ; un correctif doit faire échouer la gate
+jusqu'à suppression du marqueur. Le repo temporaire par exécution
+(`SYSREPO_REPOSITORY_PATH`/`SYSREPO_SHM_DIR`) reste à évaluer (les tests
+établissent l'état qu'ils vérifient). `scripts/bootstrap.sh` active
+désormais `ENABLE_EXAMPLES`/`ENABLE_SYSREPO_PLUGIND`/`ENABLE_SYSREPOCFG`
+(unité systemd redirigée dans le préfixe, sans root). Job CI `e2e`
+ajouté. Gates vertes : build ✓ ; ctest ✓ 197/197 ; complexity ✓ ;
+format CI-form ✓ (27 fichiers) ; layer-check ✓ ; doxygen ✓ ;
+gcc16-analyze ✓ ; e2e-gate ✓ **10 passed, 1 xfailed**.
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | e2e-gate : quel script faut-il retenir — démarrage, requêtes h2c, statuts+corps+effets, nettoyage — et faut-il l'ajouter en CI dès que integration passe ? | (Agent 2026-12-27) Oui (déjà validé le 2026-12-16) : un script POSIX qui démarre, envoie les requêtes, vérifie statuts, en-têtes, corps et contenu du datastore, puis nettoie avec `trap`. |
+| 2027-01-01 | Agent | e2e-gate : topologie — proxy TLS (HAProxy/Caddy), plugind + oven, JWT depuis Python ? | (Agent 2027-01-01) HAProxy 3.4 (ALPN h2 frontend, `proto h2` backend) + plugind + oven + JWT HS256 stdlib contre le keyring fichier. HAProxy ne connaît ni `http2` (frontend) ni `proto h2c` : ALPN et `proto h2` sont les mots-clés acceptés. |
+| 2027-01-01 | Agent | e2e-gate : écritures `running` → 500 alors que l'édition s'applique ? | `SR_ERR_OK_CALLBACK_FAILED` (16) : souscription `DONE_ONLY`/`NO_THREAD` non drainée pendant `sr_apply_changes`. Corrigé dans `rc_router_edit_apply` (drain + succès). RPC → 400 restant, consigné en `xfail(strict)`. |
 
 ### fuzz-serialization — Fuzzing sérialisation/désérialisation
 **Status:** todo
@@ -147,12 +179,47 @@ propriétaire, 2026-12-16). Bloqué par integration-tests.
  indisponible. **Après media-types vert** (validé propriétaire, 2026-12-16).
  Bloqué par media-types-encoding.
 
+**Extension (propriétaire, 2027-01-01)** : fuzzing **partout** et **par
+bloc fonctionnel de désérialisation** — un harnais par surface d'entrée
+distincte (en-têtes HTTP/bind, JWT/Bearer, URI→XPath, query/fields,
+corps JSON/XML edit-config, corps RPC, en-têtes conditionnels),
+indépendamment de l'ordre de la roadmap ; **pas nécessairement en CI**
+(peut rester local / campagne manuelle, corpus versionné dans le dépôt).
+Chaque harnais documente son bloc, son corpus de graines (exemples
+RFC 8040 Appendix B + cas extraits des tests unitaires/e2e) et les
+invariant à vérifier (pas de crash, pas de fuite ASan/UBSan, rejet propre
+des entrées malformées). La couverture de code (point
+`coverage-feedback`) doit guider le choix des blocs prioritaires.
+
 
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | fuzz-serialization : libFuzzer via clang ou harnais maison — quelle cible viser (YANG↔JSON, Bearer/JWT, edit-config) et quel corpus ? | (Agent 2026-12-27) libFuzzer. Cibles : URI→XPath, parser `fields`, query, Bearer/JWT, corps edit-config. Corpus : exemples RFC 8040 Appendix B et cas de `rc-uri-harness`. |
+| 2027-01-01 | Propriétaire | Fuzzing limité aux chemins de parsing ou partout, par bloc fonctionnel ? En CI ? | Partout, par bloc fonctionnel de désérialisation ; pas nécessairement en CI. Corpus versionné, harnais par surface d'entrée. Priorités guidées par la couverture de code (`coverage-feedback`). |
+
+### coverage-feedback — Couverture de code et stratégie de tests système
+**Status:** todo
+**Complexity:** simple
+**Export:** non
+
+Avec les tests e2e en place, mesurer la couverture de code (Criterion +
+e2e) pour affiner la stratégie de tests système : quels chemins du
+serveur restent jamais exercés en bout de chaîne (flux `ds/*` peu
+couverts, RPC, notifications SSE, erreurs 4xx/5xx…), et faut-il des
+tests e2e supplémentaires ou des tests unitaires ciblés. Lancer la
+couverture en local d'abord (build instrumenté `--coverage`), sans
+imposer un seuil bloquant en CI tant que la mesure n'est pas stable.
+Livrable : rapport de couverture horodaté + liste des zones non
+couvertes avec la décision (test e2e, test unitaire, ou accepté avec
+justification).
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2027-01-01 | Propriétaire | Faut-il mesurer la couverture avec les e2e pour ajuster la stratégie de tests système ? | Oui : couverture Criterion + e2e, rapport + décisions par zone non couverte. Local d'abord, pas de seuil CI bloquant tant que la mesure n'est pas stable. |
 
 ### sanitizers-gate — Sanitizers en gate
 **Status:** todo

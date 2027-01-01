@@ -76,7 +76,7 @@ static char *
 it_mint_token(void)
 {
 	jwk_set_t *ring = jwks_create_fromkey(( const char * )TEST_KEY,
-	    sizeof(TEST_KEY), JWK_KEY_TRY_HMAC);
+		    sizeof(TEST_KEY), JWK_KEY_TRY_HMAC);
 	const jwk_item_t *item;
 	jwt_builder_t *b;
 	jwt_value_t issv;
@@ -130,7 +130,7 @@ it_start_server(const char *sock_path, pid_t *pid_out)
 
 	( void )unlink(sock_path);
 	if (snprintf(spec, sizeof(spec), "unix:%s", sock_path) >=
-	    ( int )sizeof(spec)) {
+	        ( int )sizeof(spec)) {
 		return -1;
 	}
 	pid = fork();
@@ -138,14 +138,14 @@ it_start_server(const char *sock_path, pid_t *pid_out)
 		return -1;
 	}
 	if (pid == 0) {
-		(void)execl(RESTCONF_TEST_SERVER_BIN, "restconf",
+		( void )execl(RESTCONF_TEST_SERVER_BIN, "restconf",
 			"--bind", spec, ( char * )NULL);
 		_exit(127);
 	}
 	*pid_out = pid;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 5000;
-	for (;;) {
+	for ( ;; ) {
 		struct pollfd p;
 
 		if (access(sock_path, F_OK) == 0) {
@@ -153,7 +153,7 @@ it_start_server(const char *sock_path, pid_t *pid_out)
 		}
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		if ((now.tv_sec * 1000 + (now.tv_nsec / 1000000)) >=
-		    deadline_ms) {
+		        deadline_ms) {
 			return -1;
 		}
 		p.fd = -1;
@@ -199,7 +199,7 @@ it_on_header_cb(nghttp2_session *session, const nghttp2_frame *frame,
 	( void )frame;
 	( void )flags;
 	if ((namelen == 7) && (memcmp(name, ":status", 7) == 0) &&
-	    (valuelen < 8)) {
+	        (valuelen < 8)) {
 		char tmp[8];
 
 		memcpy(tmp, value, valuelen);
@@ -258,7 +258,7 @@ it_body_read(nghttp2_session *session, int32_t stream_id, uint8_t *buf,
 	memcpy(buf, b->data + b->off, n);
 	b->off += n;
 	*data_flags = (b->off >= b->len) ? NGHTTP2_DATA_FLAG_EOF :
-	    NGHTTP2_DATA_FLAG_NONE;
+	        NGHTTP2_DATA_FLAG_NONE;
 	return ( nghttp2_ssize )n;
 }
 
@@ -271,7 +271,7 @@ it_pump(int fd, nghttp2_session *session, it_client_t *c)
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 5000;
-	for (;;) {
+	for ( ;; ) {
 		uint8_t buf[4096];
 		struct pollfd p;
 		ssize_t n;
@@ -283,13 +283,13 @@ it_pump(int fd, nghttp2_session *session, it_client_t *c)
 		}
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		if ((now.tv_sec * 1000 + (now.tv_nsec / 1000000)) >=
-		    deadline_ms) {
+		        deadline_ms) {
 			break;
 		}
-		for (;;) {
+		for ( ;; ) {
 			const uint8_t *out = NULL;
 			ssize_t sent = nghttp2_session_mem_send(session,
-			    &out);
+				    &out);
 
 			if (sent == 0) {
 				break;
@@ -302,7 +302,7 @@ it_pump(int fd, nghttp2_session *session, it_client_t *c)
 
 				while (off < ( size_t )sent) {
 					ssize_t w = write(fd, out + off,
-						( size_t )sent - off);
+						    ( size_t )sent - off);
 
 					if (w > 0) {
 						off += ( size_t )w;
@@ -333,7 +333,7 @@ it_pump(int fd, nghttp2_session *session, it_client_t *c)
 			break;
 		}
 		if ((nghttp2_session_mem_recv(session, buf, ( size_t )n) <
-		    0) && !c->closed) {
+		        0) && !c->closed) {
 			break;
 		}
 	}
@@ -533,7 +533,7 @@ it_candidate_set_enable_nacm(int value)
 	int rc = -1;
 
 	if ((sr_connect(0, &conn) == 0) &&
-	    (sr_session_start(conn, SR_DS_CANDIDATE, &sess) == 0)) {
+	        (sr_session_start(conn, SR_DS_CANDIDATE, &sess) == 0)) {
 		if (sr_set_item_str(sess,
 			    "/ietf-netconf-acm:nacm/enable-nacm",
 			    value ? "true" : "false", NULL, 0) == 0) {
@@ -570,13 +570,13 @@ Test(Integration, discovery_and_unauthenticated_401)
 	cr_assert_eq(it_start_server(sock_path, &pid), 0,
 		"real server started");
 	disc_rc = it_request(sock_path, "GET", "/restconf", token, NULL,
-		0, &disc);
+		    0, &disc);
 	snprintf(disc_body, sizeof(disc_body), "%s", disc.body);
 	/* No token: the body gate drops the body and the router
 	 * answers 401. */
 	unauth_rc = it_request(sock_path, "GET",
-		"/restconf/data/ietf-netconf-acm:nacm/enable-nacm", NULL,
-		NULL, 0, &unauth);
+		    "/restconf/data/ietf-netconf-acm:nacm/enable-nacm", NULL,
+		    NULL, 0, &unauth);
 	it_stop_server(pid, sock_path);
 	free(token);
 	cr_assert_eq(disc_rc, 0, "discovery request completed");
@@ -590,7 +590,7 @@ Test(Integration, discovery_and_unauthenticated_401)
 Test(Integration, write_then_read_candidate_via_h2c)
 {
 	static const char payload[] =
-		"{\"ietf-netconf-acm:nacm\":{\"enable-nacm\":true}}";
+	        "{\"ietf-netconf-acm:nacm\":{\"enable-nacm\":true}}";
 	char sock_path[128];
 	char *token;
 	pid_t pid = -1;
@@ -611,12 +611,12 @@ Test(Integration, write_then_read_candidate_via_h2c)
 	cr_assert_eq(it_start_server(sock_path, &pid), 0,
 		"real server started");
 	put_rc = it_request(sock_path, "PUT",
-		"/restconf/ds/ietf-datastores:candidate/ietf-netconf-acm:nacm/enable-nacm",
-		token, payload, sizeof(payload) - 1, &put_c);
+		    "/restconf/ds/ietf-datastores:candidate/ietf-netconf-acm:nacm/enable-nacm",
+		    token, payload, sizeof(payload) - 1, &put_c);
 	put_status = put_c.status;
 	get_rc = it_request(sock_path, "GET",
-		"/restconf/ds/ietf-datastores:candidate/ietf-netconf-acm:nacm/enable-nacm",
-		token, NULL, 0, &get_c);
+		    "/restconf/ds/ietf-datastores:candidate/ietf-netconf-acm:nacm/enable-nacm",
+		    token, NULL, 0, &get_c);
 	get_status = get_c.status;
 	snprintf(get_body, sizeof(get_body), "%s", get_c.body);
 	it_stop_server(pid, sock_path);
@@ -640,7 +640,7 @@ Test(Integration, write_then_read_candidate_via_h2c)
 Test(Integration, write_without_token_401_and_no_effect)
 {
 	static const char payload[] =
-		"{\"ietf-netconf-acm:nacm\":{\"enable-nacm\":true}}";
+	        "{\"ietf-netconf-acm:nacm\":{\"enable-nacm\":true}}";
 	char sock_path[128];
 	char *token;
 	pid_t pid = -1;
@@ -664,8 +664,8 @@ Test(Integration, write_without_token_401_and_no_effect)
 	cr_assert_eq(it_start_server(sock_path, &pid), 0,
 		"real server started");
 	rc = it_request(sock_path, "PUT",
-		"/restconf/ds/ietf-datastores:candidate/ietf-netconf-acm:nacm/enable-nacm",
-		NULL, payload, sizeof(payload) - 1, &c);
+		    "/restconf/ds/ietf-datastores:candidate/ietf-netconf-acm:nacm/enable-nacm",
+		    NULL, payload, sizeof(payload) - 1, &c);
 	status = c.status;
 	it_stop_server(pid, sock_path);
 	cr_assert_eq(it_candidate_enable_nacm(&after), 0,
@@ -679,7 +679,7 @@ Test(Integration, write_without_token_401_and_no_effect)
 Test(Integration, factory_default_write_405_error_body)
 {
 	static const char payload[] =
-		"{\"ietf-netconf-acm:nacm\":{\"enable-nacm\":false}}";
+	        "{\"ietf-netconf-acm:nacm\":{\"enable-nacm\":false}}";
 	char sock_path[128];
 	char *token;
 	pid_t pid = -1;
@@ -696,8 +696,8 @@ Test(Integration, factory_default_write_405_error_body)
 	cr_assert_eq(it_start_server(sock_path, &pid), 0,
 		"real server started");
 	rc = it_request(sock_path, "PUT",
-		"/restconf/ds/ietf-factory-default:factory-default/ietf-netconf-acm:nacm/enable-nacm",
-		token, payload, sizeof(payload) - 1, &c);
+		    "/restconf/ds/ietf-factory-default:factory-default/ietf-netconf-acm:nacm/enable-nacm",
+		    token, payload, sizeof(payload) - 1, &c);
 	status = c.status;
 	snprintf(body, sizeof(body), "%s", c.body);
 	it_stop_server(pid, sock_path);

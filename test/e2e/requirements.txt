@@ -1,0 +1,3 @@
+pytest>=7.0.0
+# Client HTTP/2 behind the TLS-terminating reverse proxy (HAProxy).
+httpx[http2]>=0.27.0

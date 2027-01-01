@@ -59,20 +59,26 @@ log sysrepo
 # state from previous test runs, and setup_repo_shm.sh (sysrepoctl -L)
 # does not reset it — stale SHM makes sysrepoctl fail on fresh installs.
 rm -rf "$PREFIX/sysrepo-repo" "$PREFIX/shm"
+# Examples + plugind: oven plugin for the e2e gate (test/e2e,
+# scripts/e2e-gate.sh). sysrepocfg: payload validation against the
+# sysrepo repo before curling (see AGENTS.md / roadmap 01-tests).
+# SYSTEMD_UNIT_DIR: plugind systemd unit stays inside the prefix
+# (no root in dev/CI).
 cmake -G Ninja -B "$BUILD/sysrepo" -S "$SRC/sysrepo" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DCMAKE_PREFIX_PATH="$PREFIX" \
-  -DENABLE_EXAMPLES=OFF \
+  -DENABLE_EXAMPLES=ON \
   -DENABLE_TESTS=OFF \
-  -DENABLE_SYSREPOCFG=OFF \
-  -DENABLE_SYSREPO_PLUGIND=OFF \
+  -DENABLE_SYSREPOCFG=ON \
+  -DENABLE_SYSREPO_PLUGIND=ON \
   -DENABLE_SYSREPO_NOTIFD=OFF \
   -DENABLE_DS_MONGO=OFF \
   -DENABLE_DS_REDIS=OFF \
   -DREPO_SHM_SETUP=ON \
   -DNOTIFD_SETUP=OFF \
   -DINSTALL_SYSCTL_CONF=OFF \
+  -DSYSTEMD_UNIT_DIR="$PREFIX/lib/systemd/system" \
   -DREPO_PATH="$PREFIX/sysrepo-repo" \
   -DSHM_DIR="$PREFIX/shm" \
 && cmake --build "$BUILD/sysrepo" \
