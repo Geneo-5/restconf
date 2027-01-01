@@ -1,8 +1,8 @@
 # rfc8040-core — RFC 8040 cœur (transport, routage, erreurs)
 
-**Status:** active
+**Status:** archived
 **Created:** 2026-12-16
-**Archived:** —
+**Archived:** 2027-01-01
 
 Attentes issues de RFC 8040 (lu directement — ne pas réinventer). Transport :
 h2c uniquement dans le processus, TLS terminé par le proxy ; ce choix est à
@@ -692,7 +692,7 @@ vide en édition, posé par `rc_router_edit_prepare_tree`).
 `rc_router_error_pose` retombe sur la table quand le site n’a pas
 de tag explicite. Tension §12 vs §§4.3–4.7 consignée ci-dessus ;
 le détail `error-app-tag`/`error-info` relève de `error-contract`
-(groupe 06).
+(groupe rfc8040-audit).
 
 ### read-query-params — Query params lecture
 **Status:** done
@@ -896,7 +896,7 @@ exige un module publié par un émetteur (le serveur ne publie rien) et
 `SR_SUBSCR_NO_THREAD` + `sr_get_event_pipe`/`sr_subscription_process_events`
 dans la boucle `poll` (250 ms) — API confirmée dans `sysrepo.h` — mais le
 drainage n’est câblé nulle part. **Options réelles :** A) découper en
-`notification-sse` (groupe 09, `simple`) : stream NETCONF publié via
+`notification-sse` (groupe notification-actions, `simple`) : stream NETCONF publié via
 `sr_module_change_subscribe` NO_THREAD + SSE minimal (header 200
 `text/event-stream`, chunks DATA, pas de replay) ; B) abandonner le
 stream NETCONF, SSE uniquement pour les abonnements RFC 8650 (dépend de
@@ -908,8 +908,8 @@ profil de démarrage (A/B) changent toute l’architecture du point.
 
 > Contexte : serveur RESTCONF C/h2c, sysrepo 5.5.2, 1 thread objectif
 > (asynchrone, oper push prioritaire, `SR_SUBSCR_NO_THREAD` pour change/
-> notif). Lecture préalable : `doc/roadmap/groups/01-rfc8040-core.md`
-> (point `notifications`), `doc/roadmap/groups/09-notification-actions.md`
+> notif). Lecture préalable : `doc/roadmap/archive/rfc8040-core.md`
+> (point `notifications`), `doc/roadmap/groups/07-notification-actions.md`
 > (`notification-sse`), `AGENTS.md` (Modèle de threads), `src/http.c`
 > (dispatch synchrone, poll 250 ms), `src/store.c` (`rc_store_push_oper`).
 > Question précise : quelle source de notification retenir pour le premier

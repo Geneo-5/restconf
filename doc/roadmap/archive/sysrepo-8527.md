@@ -1,8 +1,8 @@
 # sysrepo-8527 — sysrepo & RFC 8527 (NMDA datastores)
 
-**Status:** active
+**Status:** archived
 **Created:** 2026-12-16
-**Archived:** —
+**Archived:** 2027-01-01
 
 Attentes issues de RFC 8527 (extensions RESTCONF pour NMDA, RFC 8342) et de
 l’API sysrepo réelle. Chaque point cite la section exacte du RFC ; les choix

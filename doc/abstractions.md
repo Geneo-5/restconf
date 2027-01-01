@@ -101,6 +101,35 @@ couche sans dépendances, mais il ne doit pas appeler directement `nghttp2_*`,
 `jwt_*`, `sr_*` ou `lyd_*`. Vérifié par `layer-check` (point `couches`) : le
 routeur n'inclut aucun en-tête externe et n'appelle aucun symbole externe.
 
+## Modèle de threads (objectif 1, maximum 2)
+
+Le serveur tourne en **un seul thread** : la boucle `poll` de `http` fait
+l'acceptation, le dispatch, la validation JWT, l'application NACM et les
+réponses. Aucun `pthread_create` dans le code. La preuve est testée
+(`ThreadModel::router_init_spawns_no_worker_thread` compte
+`/proc/self/task` avant/après `rc_router_new()` : aucune croissance, aucun
+fuite à `rc_router_free()`).
+
+Toutes les souscriptions sysrepo utilisent `SR_SUBSCR_NO_THREAD` et sont
+vidangées depuis la boucle principale :
+
+| Souscription | API | Vidange |
+|---|---|---|
+| NACM | `sr_nacm_init` (n'accepte que `NO_THREAD`) | `rc_nacm_process_events` en tête de `rc_router_handle` |
+| Changements RUNNING (ETag) | `sr_module_change_subscribe` (`NO_THREAD \| PASSIVE \| DONE_ONLY`) | `rc_store_process_change_events` en tête de `rc_router_handle` |
+| Notifications NETCONF | `sr_notif_subscribe_tree` (`NO_THREAD`) | `rc_store_process_notif_events` via le hook `pump` de `http` à chaque tour de `poll` |
+
+L'état opérationnel est poussé, jamais lu par `oper get` synchrone :
+`rc_store_push_oper` retient une session OPERATIONAL et `sr_push_oper_data`
+alimente le monitoring. Un `oper get` sous `SR_SUBSCR_NO_THREAD` serait
+bloqué jusqu'au timeout (la boucle attendrait l'appel `sr_get_data()` qui
+attend le callback) — il imposerait un worker sysrepo, donc un second
+thread, et resterait hors de portée tant que les profils qui l'exigent
+(dynamiques/configurés, YANG-Push) ne sont pas livrés. La file bornée de
+256 éléments ne sert que si un second thread apparaît ; elle n'existe pas
+aujourd'hui. Tout troisième thread exige une décision explicite du
+propriétaire.
+
 ## Matrice risque → atténuation
 
 | Dépendance | Gravité sans abstraction | Atténuation | Probabilité ↓ |

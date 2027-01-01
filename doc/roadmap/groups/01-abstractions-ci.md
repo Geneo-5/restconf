@@ -150,7 +150,7 @@ graphviz). Vérifié : `cmake --build build --target doxygen` sans warning,
 | 2026-12-18 | Audit | doxygen : quelle structure deDoxyfile retenir — sortie gitignorée, commentaires /// dans les en-têtes — et faut-il une cible CI ? | (Agent 2026-12-27) `Doxyfile.in` généré par CMake, sortie `doc/doxygen/` ignorée par git, `///` sur les en-têtes publics. CI : oui, avec `WARN_AS_ERROR` une fois la base documentée. |
 
 ### thread-model — Modèle de threads (objectif 1, maximum 2)
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -187,10 +187,13 @@ ce get. Mesurer les threads et les risques de réentrée/de blocage par type de
 souscription. La file 256 ne sert qu’avec un second thread.
 
 
+**Fini (2027-01-01) :** un seul thread prouvé par `ThreadModel::router_init_spawns_no_worker_thread` (`test/test_thread_model.c`, compte `/proc/self/task` avant/après `rc_router_new()` : aucune croissance, aucune fuite à `rc_router_free()`). Toutes les souscriptions sont `SR_SUBSCR_NO_THREAD` et vidangées dans la boucle principale (NACM et changement RUNNING en tête de `rc_router_handle`, notifications via le hook `pump` de `http`) ; l'état opérationnel passe par `rc_store_push_oper`, aucun `oper get` synchrone. Verdict par souscription et garde-fou `oper get` documentés dans `doc/abstractions.md` (§ Modèle de threads). La file bornée 256 n'est pas créée : elle n'a de sens qu'avec un second thread. Préalable : `format-check` local sur les en-têtes est non-idempotent avec uncrustify 0.78.1 sur les commentaires `///` (préexistant, indépendant de ce point) ; la gate CI `uncrustify --check src/*.c test/*.c` passe.
+
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
+| 2027-01-01 | Agent | thread-model : un thread suffit-il, sans worker ? | Oui — prouvé par test (compte `/proc/self/task` inchangé à l'init). Garde-fou : aucun `oper get` sous `SR_SUBSCR_NO_THREAD` ; le second thread reste réservé aux profils futurs qui l'exigeraient. |
 | 2026-12-18 | Audit | thread-model : sysrepo démarre-t-il réellement un thread à l'attache operational — faut-il vérifier le nombre réel et la file bornée 256 ? | (Agent 2026-12-27) Mesurer (`/proc/<pid>/task`) après chaque type de souscription. `SR_SUBSCR_NO_THREAD` + `sr_get_event_pipe` + `sr_subscription_process_events` dans `poll` peut éviter un worker pour certains callbacks, avec un risque de réentrée si ce thread applique un changement auquel il est abonné. La file 256 ne sert qu'avec un second thread. |
 | 2026-12-27 | Propriétaire | Quelle limite faut-il consigner pour le callback `oper get` sans thread ? | `sr_get_data()` est synchrone. Avec `SR_SUBSCR_NO_THREAD`, s'il attend un callback `oper get` que la boucle principale ne peut pas traiter pendant l'appel, le get reste bloqué jusqu'au timeout. Ne pas retenir ce mode pour ce chemin synchrone ; le worker sysrepo peut être nécessaire. |
 
