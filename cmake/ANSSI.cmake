@@ -116,14 +116,33 @@ function(restconf_apply_ansi target)
     endif()
 
     # Sanitizers — dev only, never for deployment.
+    # Probed with a real compile+link: check_c_compiler_flag only adds the
+    # flag to the compile step, so the ASan runtime is missing at link
+    # time and the probe always fails (observed with CMake 4.3 / GCC 16),
+    # which silently turned the sanitizer gate into a plain build.
+    # RESTCONF_SANITIZE=ON with an unsupported toolchain must fail the
+    # configure instead of building unsanitized binaries.
     if(RESTCONF_SANITIZE)
-        check_c_compiler_flag(-fsanitize=address RESTCONF_HAS_ASAN)
-        check_c_compiler_flag(-fsanitize=undefined RESTCONF_HAS_UBSAN)
-        if(RESTCONF_HAS_ASAN AND RESTCONF_HAS_UBSAN)
+        if(NOT DEFINED RESTCONF_SANITIZE_SUPPORTED)
+            set(_san_probe_src "${CMAKE_CURRENT_BINARY_DIR}/sanitize-probe.c")
+            file(WRITE "${_san_probe_src}" "int main(void) { return 0; }\n")
+            try_compile(RESTCONF_SANITIZE_SUPPORTED
+                "${CMAKE_CURRENT_BINARY_DIR}"
+                "${_san_probe_src}"
+                CMAKE_FLAGS
+                    "-DCMAKE_C_FLAGS=-fsanitize=address,undefined"
+                    "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined")
+            set(RESTCONF_SANITIZE_SUPPORTED "${RESTCONF_SANITIZE_SUPPORTED}"
+                CACHE INTERNAL "ASan+UBSan compile+link probe result")
+        endif()
+        if(RESTCONF_SANITIZE_SUPPORTED)
             target_compile_options(${target} PRIVATE -fsanitize=address,undefined)
             target_link_options(${target} PRIVATE -fsanitize=address,undefined)
         else()
-            message(WARNING "RESTCONF_SANITIZE=ON but ASan/UBSan unsupported — ignored")
+            message(FATAL_ERROR
+                "RESTCONF_SANITIZE=ON but -fsanitize=address,undefined "
+                "does not compile+link with ${CMAKE_C_COMPILER} — refusing "
+                "to build an unsanitized 'sanitizer' gate")
         endif()
     endif()
 endfunction()

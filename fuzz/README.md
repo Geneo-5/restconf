@@ -1,7 +1,7 @@
 # Fuzzing — deserialization surfaces
 
 libFuzzer harnesses, one per deserialization block (roadmap point
-`fuzz-serialization`, group `01-tests`). Local only: **not in CI**
+`fuzz-serialization`, group `tests`). Local only: **not in CI**
 (owner decision, 2027-01-01) — run manually before merging changes
 to a covered parser, and on a schedule. Build: `scripts/fuzz.sh`.
 

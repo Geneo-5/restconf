@@ -753,6 +753,7 @@ rc_encode_patch_collect_body(const struct lyd_node *root,
 
 	for (child = lyd_child(root); child; child = child->next) {
 		const char *v;
+		int written;
 
 		if (!lysc_is_key(child->schema)) {
 			continue;
@@ -764,12 +765,15 @@ rc_encode_patch_collect_body(const struct lyd_node *root,
 		if (!v) {
 			return -1;
 		}
-		if (snprintf(pairs[count].key, RC_ENCODE_KEY_MAX, "%s",
-			    child->schema->name) < 0) {
+		/* Troncature : comparer des valeurs tronquées serait faux. */
+		written = snprintf(pairs[count].key, RC_ENCODE_KEY_MAX, "%s",
+			    child->schema->name);
+		if ((written < 0) || (written >= RC_ENCODE_KEY_MAX)) {
 			return -1;
 		}
-		if (snprintf(pairs[count].value, RC_ENCODE_PRED_MAX, "%s",
-			    v) < 0) {
+		written = snprintf(pairs[count].value, RC_ENCODE_PRED_MAX, "%s",
+			    v);
+		if ((written < 0) || (written >= RC_ENCODE_PRED_MAX)) {
 			return -1;
 		}
 		count++;
@@ -802,6 +806,35 @@ rc_encode_patch_collect_uri(char groups[][RC_ENCODE_PRED_MAX],
 	return 0;
 }
 
+/* Bounded string equality over a fixed-size char[N] member: stops at
+ * the first NUL (both strings must terminate within cap) or at cap.
+ * Safer than strcmp on struct members, and avoids GCC 16's spurious
+ * -Wstringop-overread on arrays of structs passed by pointer. */
+static int
+rc_encode_pair_str_equal(const char *a, const char *b, size_t cap)
+{
+	size_t i;
+
+	for (i = 0; i < cap; i++) {
+		if (a[i] != b[i]) {
+			return 0;
+		}
+		if (a[i] == '\0') {
+			return 1;
+		}
+	}
+	return 0; /* ni l'une ni l'autre ne se termine dans cap */
+}
+
+static int
+rc_encode_pair_equal(const struct rc_encode_pair *a,
+	const struct rc_encode_pair *b)
+{
+	return rc_encode_pair_str_equal(a->key, b->key, RC_ENCODE_KEY_MAX) &&
+	       rc_encode_pair_str_equal(a->value, b->value,
+		    RC_ENCODE_PRED_MAX);
+}
+
 /* Every URI pair must appear in the body with the same value. */
 static int
 rc_encode_patch_compare(const struct rc_encode_pair *uri, size_t uri_count,
@@ -817,8 +850,7 @@ rc_encode_patch_compare(const struct rc_encode_pair *uri, size_t uri_count,
 		int found = 0;
 
 		for (j = 0; j < body_count; j++) {
-			if ((strcmp(uri[i].key, body[j].key) == 0) &&
-			        (strcmp(uri[i].value, body[j].value) == 0)) {
+			if (rc_encode_pair_equal(&uri[i], &body[j])) {
 				found = 1;
 				break;
 			}
@@ -876,8 +908,8 @@ rc_encode_patch_compatible(const void *tree, const char *xpath)
 		return rc_encode_patch_leaf_list(root, groups, group_count);
 	}
 	if (schema->nodetype & LYS_LIST) {
-		struct rc_encode_pair body[RC_ENCODE_PAIR_MAX];
-		struct rc_encode_pair uri[RC_ENCODE_PAIR_MAX];
+		struct rc_encode_pair body[RC_ENCODE_PAIR_MAX] = {0};
+		struct rc_encode_pair uri[RC_ENCODE_PAIR_MAX] = {0};
 		size_t body_count = 0;
 		size_t uri_count = 0;
 
@@ -2397,8 +2429,8 @@ static int
 rc_encode_pred_list_match(const struct lyd_node *child,
 	char groups[][RC_ENCODE_PRED_MAX], size_t group_count)
 {
-	struct rc_encode_pair body[RC_ENCODE_PAIR_MAX];
-	struct rc_encode_pair uri[RC_ENCODE_PAIR_MAX];
+	struct rc_encode_pair body[RC_ENCODE_PAIR_MAX] = {0};
+	struct rc_encode_pair uri[RC_ENCODE_PAIR_MAX] = {0};
 	size_t body_count = 0;
 	size_t uri_count = 0;
 	size_t i;
@@ -2416,8 +2448,7 @@ rc_encode_pred_list_match(const struct lyd_node *child,
 		int found = 0;
 
 		for (j = 0; j < body_count; j++) {
-			if ((strcmp(uri[i].key, body[j].key) == 0) &&
-			        (strcmp(uri[i].value, body[j].value) == 0)) {
+			if (rc_encode_pair_equal(&uri[i], &body[j])) {
 				found = 1;
 				break;
 			}

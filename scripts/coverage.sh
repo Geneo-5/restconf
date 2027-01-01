@@ -1,5 +1,5 @@
 #!/bin/bash
-# Code coverage, local only (roadmap 01-tests, point coverage-feedback).
+# Code coverage, local only (roadmap tests, point coverage-feedback).
 #
 # Builds a dedicated instrumented tree (build-coverage/, gitignored) with
 # -DRESTCONF_COVERAGE=ON, runs the Criterion suite and then the e2e gate

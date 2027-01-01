@@ -1,6 +1,6 @@
 name: CI
 
-# Strategy: format -> build -> unit tests -> static analysis -> sanitizer build.
+# Strategy: format -> build -> unit tests -> static analysis -> sanitizer gate (ctest + e2e under ASan/UBSan).
 # Keyring is kernel-backed and unavailable in CI: every configure passes
 # -DRESTCONF_JWT_KEYRING=OFF (test-only file backend, doc/jwt-profile.md).
 on:
@@ -174,7 +174,11 @@ jobs:
         run: cmake --build $BUILD_DIR --target doxygen
 
   sanitize:
-    name: Build (ASan/UBSan)
+    # Gate: the sanitizer build must RUN the unit tests and the e2e gate,
+    # not just compile. RESTCONF_SANITIZE=ON fails the configure if the
+    # ASan/UBSan probe does not compile+link (cmake/ANSSI.cmake). Never
+    # shipped: production builds keep RESTCONF_SANITIZE=OFF.
+    name: Sanitizers (ASan/UBSan, ctest + e2e)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -182,7 +186,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
-            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev \
+            libcriterion-dev haproxy openssl python3-venv
       - name: Cache bootstrapped dependencies
         uses: actions/cache@v6
         with:
@@ -194,7 +199,29 @@ jobs:
         run: |
           PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig \
             cmake -B $BUILD_DIR -S . -DCMAKE_PREFIX_PATH=$PREFIX \
-              -DRESTCONF_SANITIZE=ON -DRESTCONF_WERROR=OFF \
-              -DRESTCONF_JWT_KEYRING=OFF
-      - name: Build (sanitizers)
-        run: cmake --build $BUILD_DIR
+              -DRESTCONF_SANITIZE=ON -DRESTCONF_JWT_KEYRING=OFF
+      - name: Build + install modules + run unit tests (sanitizers)
+        env:
+          LD_LIBRARY_PATH: ${{ env.PREFIX }}/lib
+          # UBSan only prints by default: make any report fatal so the
+          # gate cannot pass on a silent UB hit. LeakSanitizer is off:
+          # its only hits are indirect, allocated inside the prebuilt
+          # (non-instrumented) libyang, and they flip the exit code
+          # nondeterministically. Memory-error and UB detection stay
+          # fatal; leaks in our own code are covered by the fuzzers
+          # (ASan on, local campaigns).
+          UBSAN_OPTIONS: halt_on_error=1:abort_on_error=1
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=0
+        run: |
+          cmake --build $BUILD_DIR
+          cmake --install $BUILD_DIR --prefix $PREFIX
+          cd $BUILD_DIR && ctest -V
+      - name: Run e2e gate (sanitizers)
+        env:
+          LD_LIBRARY_PATH: ${{ env.PREFIX }}/lib
+          UBSAN_OPTIONS: halt_on_error=1:abort_on_error=1
+          ASAN_OPTIONS: abort_on_error=1:detect_leaks=0
+        run: |
+          python3 -m venv build-ext/e2e-venv
+          build-ext/e2e-venv/bin/pip install --quiet -r test/e2e/requirements.txt
+          E2E_PYTHON="$PWD/build-ext/e2e-venv/bin/python" scripts/e2e-gate.sh

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e gate (roadmap 01-tests, point e2e-gate).
+# e2e gate (roadmap tests, point e2e-gate).
 #
 # Topology (started here, torn down by trap on exit):
 #

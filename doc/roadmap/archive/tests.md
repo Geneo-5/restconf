@@ -1,8 +1,8 @@
 # tests — Stratégie de tests
 
-**Status:** active
+**Status:** archived
 **Created:** 2026-12-16
-**Archived:** —
+**Archived:** 2027-01-01
 
 Décision propriétaire (2026-12-16) : **multiplier les stratégies** — unitaires +
 intégration + e2e dès le départ + fuzzing sur la sérialisation/désérialisation.
@@ -311,15 +311,40 @@ CI-form ✓ ; layer-check ✓ ; doxygen ✓ ; gcc16-analyze ✓ ; e2e-gate ✓
 | 2027-01-01 | Agent | Le serveur flush-t-il ses compteurs gcov à l'arrêt ? | Non : tué par SIGTERM (cleanup de l'e2e-gate), aucun handler. Arrêt propre ajouté (`rc_http_request_stop()`), la mesure e2e est désormais réelle (http.c 66,3 % contre 4,5 % sans flush). |
 
 ### sanitizers-gate — Sanitizers en gate
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
 Build `-DRESTCONF_SANITIZE=ON` (ASan/UBSan) comme gate de vérification en plus
 des niveaux ci-dessus. Ne jamais embarquer en production.
 
+**Tranche 1 (2027-01-01) — clôture** : le job CI `sanitize` ne faisait que
+compiler — pire, la sonde `check_c_compiler_flag(-fsanitize=address)` dans
+`cmake/ANSSI.cmake` n'ajoutait le flag qu'à la compilation (runtime ASan
+absent au lien), donc la sonde échouait toujours et le job était vert sans
+sanitizer. Remplacée par un vrai compile+lien `try_compile` de
+`-fsanitize=address,undefined` (une fois, en cache) ; `RESTCONF_SANITIZE=ON`
+avec une chaîne d'outils non supportée échoue désormais au configure au
+lieu de produire des binaires non sanitizés. Job CI `sanitize` étendu :
+build + install + `ctest` + e2e-gate, sans plus le `-DRESTCONF_WERROR=OFF`
+inutile. Deux vrais gains de code révélés par le build sanitizer :
+`rc_encode_patch_collect_body` rejette maintenant les troncatures
+`snprintf` (comparer des valeurs tronquées serait faux) et la comparaison
+des paires passe par une égalité bornée `rc_encode_pair_str_equal`
+(`strcmp` sur membres `char[N]` déclenchait le faux positif
+`-Wstringop-overread` de GCC 16 sur les tableaux de structs). En CI,
+`UBSAN_OPTIONS=halt_on_error=1:abort_on_error=1` (UBSan GCC ne fait que
+signaler par défaut) et `ASAN_OPTIONS=abort_on_error=1:detect_leaks=0` :
+les seuls hits LeakSanitizer sont indirects, alloués dans la libyang
+pré-compilée, et faisaient basculer le code de sortie de façon
+non déterministe. Gates vertes : build sanitizer ✓ ; ctest ✓ **199/199**
+(avec les options strictes) ; e2e-gate ✓ (10 passed, 1 xfailed) sous
+sanitizers ; format CI-form ✓ ; complexity ✓ ; layer-check ✓ ; doxygen ✓ ;
+gcc16-analyze ✓.
+
 **Q&A**
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | sanitizers-gate : faut-il garder ASan/UBSan en gate CI — quelle configuration (RESTCONF_SANITIZE=ON) et faut-il couvrir les tests ? | (Agent 2026-12-27) Oui : ASan/UBSan avec `-DRESTCONF_SANITIZE=ON`, `ctest` et e2e inclus, jamais en production. |
+| 2027-01-01 | Agent | La sonde ASan passe-t-elle, et les fuites signalées viennent-elles de notre code ? | Non : `check_c_compiler_flag` ne teste que la compilation — sonde remplacée par `try_compile` compile+lien, échec de configure si non supporté. Les fuites sont indirectes, dans la libyang pré-compilée ; `detect_leaks=0` en CI, ASan/UBSan restent fatals. |

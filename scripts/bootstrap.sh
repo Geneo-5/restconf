@@ -61,7 +61,7 @@ log sysrepo
 rm -rf "$PREFIX/sysrepo-repo" "$PREFIX/shm"
 # Examples + plugind: oven plugin for the e2e gate (test/e2e,
 # scripts/e2e-gate.sh). sysrepocfg: payload validation against the
-# sysrepo repo before curling (see AGENTS.md / roadmap 01-tests).
+# sysrepo repo before curling (see AGENTS.md / roadmap tests).
 # SYSTEMD_UNIT_DIR: plugind systemd unit stays inside the prefix
 # (no root in dev/CI).
 cmake -G Ninja -B "$BUILD/sysrepo" -S "$SRC/sysrepo" \

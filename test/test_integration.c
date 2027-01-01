@@ -9,7 +9,7 @@
  * The plugin oven / sysrepo-plugind route from the point description
  * needs a sysrepo rebuild with ENABLE_SYSREPO_PLUGIND=ON, which
  * scripts/bootstrap.sh (and therefore CI) disables; deferred until
- * that build change lands. See doc/roadmap/groups/01-tests.md.
+ * that build change lands. See doc/roadmap/archive/tests.md.
  *
  * Only built for the file-backend configuration: the production
  * keyring backend has no keys in the test environment.
