@@ -178,6 +178,10 @@ install(FILES ${CMAKE_SOURCE_DIR}/packaging/restconf.conf
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/restconf.service
     DESTINATION ${RESTCONF_DATA_DIR}/systemd
     PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+# HAProxy example (TLS termination in front of the h2c server).
+install(FILES ${CMAKE_SOURCE_DIR}/packaging/haproxy/restconf.cfg
+    DESTINATION ${RESTCONF_DATA_DIR}/haproxy
+    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
 if(RESTCONF_INSTALL_SYSTEMD)
     install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/restconf.service
         DESTINATION ${CMAKE_INSTALL_SYSTEMD_SYSTEMUNITDIR}

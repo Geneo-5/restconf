@@ -45,6 +45,7 @@ need "$WORK/usr/share/restconf/scripts/setup.sh"
     || fail "setup.sh not executable"
 need "$WORK/usr/share/restconf/scripts/common.sh"
 need "$WORK/usr/share/restconf/systemd/restconf.service"
+need "$WORK/usr/share/restconf/haproxy/restconf.cfg"
 need "$WORK/etc/restconf/restconf.conf"
 grep -q '^bind = "tcp:127.0.0.1:8080";' "$WORK/etc/restconf/restconf.conf" \
     || fail "default config missing bind"
@@ -66,6 +67,26 @@ if command -v systemd-analyze >/dev/null 2>&1; then
         >/dev/null 2>&1 || fail "systemd-analyze verify rejected the unit"
 fi
 
+# 2b. HAProxy example: TLS-termination contract, and syntax when
+#     haproxy is available (generate a throwaway self-signed cert).
+HP="$SRC_DIR/packaging/haproxy/restconf.cfg"
+grep -q 'ssl crt .* alpn h2,http/1.1' "$HP" || fail "haproxy example missing TLS+ALPN bind"
+grep -q 'proto h2' "$HP" || fail "haproxy example missing h2c backend"
+grep -q 'early-data' "$HP" && grep -q 'never add' "$HP" \
+    || fail "haproxy example must warn against 0-RTT"
+if command -v haproxy >/dev/null 2>&1; then
+    HPWORK="$WORK/haproxy-check"
+    mkdir -p "$HPWORK"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+        -keyout "$HPWORK/key.pem" -out "$HPWORK/cert.pem" \
+        -subj "/CN=restconf.example.com" >/dev/null 2>&1
+    cat "$HPWORK/key.pem" "$HPWORK/cert.pem" > "$HPWORK/combined.pem"
+    sed "s|/etc/haproxy/certs/restconf.pem|$HPWORK/combined.pem|" "$HP" \
+        > "$HPWORK/restconf.cfg"
+    haproxy -c -f "$HPWORK/restconf.cfg" >/dev/null 2>&1 \
+        || fail "haproxy -c rejected the shipped example"
+fi
+
 # 3. Script syntax and .deb assembly.
 bash -n "$SRC_DIR/scripts/make-deb.sh"
 bash -n "$SRC_DIR/packaging/debian/postinst"
@@ -79,6 +100,7 @@ for path in ./usr/sbin/restconf \
             ./usr/share/yang/modules/restconf/ietf-restconf-monitoring@2017-01-26.yang \
             ./usr/share/restconf/scripts/setup.sh \
             ./usr/share/restconf/systemd/restconf.service \
+            ./usr/share/restconf/haproxy/restconf.cfg \
             ./etc/restconf/restconf.conf \
             ./var/lib/restconf; do
     grep -qF "$path" <<<"$CONTENTS" || fail "deb missing $path"

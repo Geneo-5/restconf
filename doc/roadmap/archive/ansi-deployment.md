@@ -1,8 +1,8 @@
 # ansi-deployment — ANSSI traceability & déploiement
 
-**Status:** active
+**Status:** archived
 **Created:** 2026-12-16
-**Archived:** —
+**Archived:** 2027-01-01
 
 ## Items
 
@@ -113,7 +113,7 @@ verify --root`, contenu du deb, postinst/conffiles.
 | 2026-12-18 | Audit | install-packaging : quel utilisateur de service retenir — même que netconf/sysrepo — et faut-il un paquet deb + systemd optionnel ? | (Agent 2026-12-27) Paquet deb et systemd optionnel (déjà actés). Utilisateur configurable, par défaut celui de sysrepo, jamais root ; avec un user keyring, son UID doit être celui qui provisionne les clés (keyrings(7), à vérifier en container). |
 
 ### reverse-proxy — Reverse proxy & déploiement
-**Status:** todo
+**Status:** done
 **Complexity:** simple
 **Export:** non
 
@@ -126,3 +126,14 @@ proxy retenu (2026-12-16). Bloqué par install-packaging.
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | reverse-proxy : quelle topologie haproxy retenir — quel contrat (HTTPS terminal, transfert sans altérer les URI) et faut-il documenter le profil ? | (Agent 2026-12-27) Oui, documenter : HAProxy termine TLS (RFC 8040 §2.1), backend `proto h2` sur loopback ou socket unix, 0-RTT désactivé (§12), `Authorization` transmis, URI non normalisées (`%2C`, `%2F`, §3.5.3), taille de corps bornée (§12). |
+
+**Progress (2027-01-01):** profil livré. `doc/reverse-proxy.md`
+(contrat RFC 8040 §2.1/§12/§3.5.3, topologie, anti-patterns) et
+exemple installable `packaging/haproxy/restconf.cfg` (frontend
+`ssl crt … alpn h2,http/1.1`, backend `proto h2` loopback 127.0.0.1:8080
+ou socket unix, `timeout tunnel 1h`, aucun `early-data` ni
+normalisation d'URI, `Authorization` intact, borne de corps = 1 Mio
+du serveur). `haproxy -c` validé sur les deux variantes (HAProxy
+3.4.9). Installé dans `${RESTCONF_DATA_DIR}/haproxy/` ; contrôlé
+dans `test/test_packaging.sh` (présence, contrat, `haproxy -c` si
+l'outil est présent).
