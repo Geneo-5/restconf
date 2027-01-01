@@ -103,6 +103,19 @@ jobs:
           # responses degrade to status-only (NULL body).
           cmake --install $BUILD_DIR --prefix $PREFIX
           cd $BUILD_DIR && ctest -V
+      - name: Summarize test failures
+        if: failure()
+        run: |
+          # Surface the failing assertions in the run summary (visible
+          # without log access): ctest -V writes them to LastTest.log.
+          {
+            echo "## Unit test failures"
+            echo '```'
+            grep -E '^[0-9]+: (\[FAIL\]|\[----\]|\[====\])' \
+              "$BUILD_DIR/Testing/Temporary/LastTest.log" \
+              | grep -vE 'libyang\[1\]' | head -80 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   e2e:
     name: E2E gate (pytest, HAProxy, oven)
