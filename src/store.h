@@ -65,7 +65,8 @@ void rc_store_session_stop(rc_store_session_t *session);
 int rc_store_session_set_orig(rc_store_session_t *session,
 	const char *identity, uint32_t nc_id);
 
-/// Retrieve a subtree via sr_get_data with an optional max_depth (0 = unlimited,
+/// Retrieve a subtree via sr_get_data with an optional max_depth (0 =
+/// unlimited,
 /// 1 = no descendants; list keys are always returned) and operational flags
 /// (SR_OPER_* — e.g. SR_OPER_WITH_ORIGIN, SR_OPER_NO_STATE, SR_OPER_NO_CONFIG;
 /// 0 = defaults). *out holds a CONTEXT READ LOCK until rc_store_data_free().
@@ -99,13 +100,15 @@ int rc_store_rpc(rc_store_session_t *session, const void *input,
 	rc_store_data_t **out);
 
 /// Provide a prepared edit tree to be applied later. edit is an opaque libyang
-/// tree borrowed by sysrepo — ownership stays with the caller. default_operation
+/// tree borrowed by sysrepo — ownership stays with the caller.
+/// default_operation
 /// is "merge", "replace" or "none". Returns 0 on success, a sysrepo error code.
 ///
 int rc_store_edit_batch(rc_store_session_t *session, const void *edit,
 	const char *default_operation);
 
-/// Push a prepared operational tree (capabilities announcement — owner conseil).
+/// Push a prepared operational tree (capabilities announcement — owner
+/// conseil).
 /// edit is an opaque libyang tree borrowed by sysrepo — ownership passes to the
 /// store, which frees it on every path. Stages via sr_edit_batch("merge") on a
 /// dedicated OPERATIONAL session and applies. The session is RETAINED for the
@@ -123,6 +126,14 @@ int rc_store_push_oper(rc_store_t *store, const void *tree);
 /// quoting impossible, schema resolution failure, capacity exceeded).
 int rc_store_uri_to_xpath(rc_store_t *store, const char *uri_path, char *out,
 	size_t cap);
+
+/// True when @p yang_path (a libyang XPath as produced by
+/// rc_store_uri_to_xpath, e.g. "/interfaces/interface[name='eth0']/reset")
+/// names an RPC or action node. Returns 1 when it is an operation,
+/// 0 when it resolves to a data node (or does not resolve), -1 on
+/// context failure. Used to route POSTs on operation URIs
+/// (RFC 8040 §3.6) instead of editing data.
+int rc_store_xpath_is_operation(rc_store_t *store, const char *yang_path);
 
 /// Percent-decode a §4.8.6 point value and require it to be a path starting
 /// with '/' (and at least 2 bytes). out is NUL-terminated with cap. Returns

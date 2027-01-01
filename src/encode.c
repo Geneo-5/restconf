@@ -254,6 +254,93 @@ rc_encode_parse(const void *ctx, const char *body, size_t len,
 	return 0;
 }
 
+int
+rc_encode_new_operation(const void *ctx, const char *op_xpath,
+	void **tree_out)
+{
+	struct lyd_node *tree = NULL;
+
+	if (!ctx || !op_xpath || !tree_out) {
+		return -1;
+	}
+	if (lyd_new_path(NULL, ( const struct ly_ctx * )ctx, op_xpath, NULL,
+		    0, &tree) != LY_SUCCESS) {
+		return 1;
+	}
+	*tree_out = tree;
+	return 0;
+}
+
+/* Resolve the RPC/action node inside a tree built by lyd_new_path:
+ * the function returns the RPC node itself, but for an action under
+ * a data parent it returns the parent and the action is its child —
+ * lyd_parse_op wants the action node. Returns 0 on success. */
+static int
+rc_encode_operation_node(struct lyd_node *root, struct lyd_node **op_out)
+{
+	struct lyd_node *op = root;
+
+	if (!(op->schema->nodetype & (LYS_RPC | LYS_ACTION))) {
+		op = lyd_child_no_keys(root);
+		if (!op || !(op->schema->nodetype & (LYS_RPC | LYS_ACTION))) {
+			return -1;
+		}
+	}
+	*op_out = op;
+	return 0;
+}
+
+/* Parse the module-namespaced "input" envelope into @p op. */
+static int
+rc_encode_parse_op_input(const void *ctx, struct lyd_node *op,
+	const char *body, size_t len, rc_encode_format_t fmt)
+{
+	struct lyd_node *envp = NULL;
+	struct ly_in *in = NULL;
+	int ret = -1;
+
+	if (ly_in_new_memory_chunk(body, ( uint32_t )len, &in) !=
+	        LY_SUCCESS) {
+		return -1;
+	}
+	if (lyd_parse_op(( const struct ly_ctx * )ctx, op, in,
+		    (fmt == RC_ENCODE_XML) ? LYD_XML : LYD_JSON,
+		    LYD_TYPE_RPC_RESTCONF, LYD_PARSE_STRICT, &envp, NULL) ==
+	        LY_SUCCESS) {
+		ret = 0;
+	}
+	ly_in_free(in, 0);
+	if (envp) {
+		lyd_free_all(envp);
+	}
+	return ret;
+}
+
+int
+rc_encode_parse_operation(const void *ctx, const char *body, size_t len,
+	rc_encode_format_t fmt, const char *op_xpath, void **tree_out)
+{
+	struct lyd_node *root = NULL;
+	struct lyd_node *op = NULL;
+
+	if (!ctx || !body || !op_xpath || !tree_out) {
+		return -1;
+	}
+	if (rc_encode_new_operation(ctx, op_xpath, ( void * )&root) != 0) {
+		return 1;
+	}
+	if (rc_encode_operation_node(root, &op) != 0) {
+		lyd_free_all(root);
+		return 1;
+	}
+	if (rc_encode_parse_op_input(ctx, op, body, len, fmt) != 0) {
+		lyd_free_all(root);
+		return -1;
+	}
+	*tree_out = root;
+	return 0;
+}
+
 void
 rc_encode_tree_free(void *tree)
 {

@@ -969,6 +969,26 @@ rc_store_uri_to_xpath(rc_store_t *store, const char *uri_path, char *out,
 	return ret;
 }
 
+int
+rc_store_xpath_is_operation(rc_store_t *store, const char *yang_path)
+{
+	const struct ly_ctx *ctx;
+	const struct lysc_node *node;
+	int ret = -1;
+
+	if (!store || !yang_path || (yang_path[0] != '/')) {
+		return -1;
+	}
+	ctx = rc_store_acquire_context(store);
+	if (!ctx) {
+		return -1;
+	}
+	node = lys_find_path(ctx, NULL, yang_path, 0);
+	ret = node ? ((node->nodetype & (LYS_RPC | LYS_ACTION)) != 0) : 0;
+	rc_store_release_context(store);
+	return ret;
+}
+
 /* ------------------------------------------------------------------ */
 /* RUNNING module-change subscription (one sysrepo worker thread)      */
 /* ------------------------------------------------------------------ */

@@ -18,6 +18,7 @@
 
 static const char *YANG =
         "module test-encode-tree {\n"
+        "  yang-version 1.1;\n"
         "  namespace \"urn:test:encode-tree\";\n"
         "  prefix te;\n"
         "  revision 2026-12-29;\n"
@@ -35,6 +36,11 @@ static const char *YANG =
         "    key \"name\";\n"
         "    leaf name { type string; }\n"
         "    leaf speed { type uint32; }\n"
+        "    action reset {\n"
+        "      input {\n"
+        "        leaf delay { type uint32; }\n"
+        "      }\n"
+        "    }\n"
         "  }\n"
         "  leaf-list tags {\n"
         "    type string;\n"
@@ -263,6 +269,65 @@ Test(EncodeTree, root_is_operation)
 		"NULL rejected");
 	lyd_free_tree(rpc);
 	lyd_free_tree(album);
+	et_teardown(ctx, dir, yang);
+}
+
+Test(EncodeTree, parse_operation_json_input)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	void *tree = NULL;
+	const char *body = "{\"test-encode-tree:input\": "
+	        "{\"target-name\": \"eth0\"}}";
+
+	cr_assert_not_null(ctx, "setup");
+	cr_assert_eq(rc_encode_parse_operation(ctx, body, strlen(body),
+		    RC_ENCODE_JSON, "/test-encode-tree:netconf-check",
+		    &tree), 0, "module-namespaced input parses");
+	cr_assert_not_null(tree, "operation tree built");
+	cr_assert_eq(rc_encode_root_is_operation(tree), 1,
+		"parsed root is an operation");
+	rc_encode_tree_free(tree);
+	tree = NULL;
+	/* A data-shaped body (operation name wrapping the input) is
+	 * not the §3.6.1 form and must be rejected. */
+	{
+		const char *wrapped = "{\"test-encode-tree:netconf-check\": "
+		        "{\"input\": {\"target-name\": \"eth0\"}}}";
+
+		cr_assert_eq(rc_encode_parse_operation(ctx, wrapped,
+			    strlen(wrapped), RC_ENCODE_JSON,
+			    "/test-encode-tree:netconf-check", &tree), -1,
+			"wrapped input rejected");
+	}
+	cr_assert_null(tree, "no tree on failure");
+	et_teardown(ctx, dir, yang);
+}
+
+Test(EncodeTree, parse_operation_action_path)
+{
+	char dir[256] = "", yang[512] = "";
+	struct ly_ctx *ctx = et_setup(dir, sizeof(dir), yang, sizeof(yang));
+	void *tree = NULL;
+	const char *body = "{\"test-encode-tree:input\": "
+	        "{\"delay\": 5}}";
+
+	cr_assert_not_null(ctx, "setup");
+	cr_assert_eq(rc_encode_parse_operation(ctx, body, strlen(body),
+		    RC_ENCODE_JSON,
+		    "/test-encode-tree:interfaces[name='eth0']"
+		    "/reset", &tree), 0, "action under list instance parses");
+	cr_assert_not_null(tree, "action tree built");
+	rc_encode_tree_free(tree);
+	tree = NULL;
+	cr_assert_eq(rc_encode_new_operation(ctx,
+		    "/test-encode-tree:interfaces[name='eth0']"
+		    "/reset", &tree), 0, "empty action node created");
+	rc_encode_tree_free(tree);
+	tree = NULL;
+	cr_assert_eq(rc_encode_new_operation(ctx, "/test-encode-tree:nope",
+		    &tree), 1, "unknown operation distinguished");
+	cr_assert_null(tree, "no tree for unknown operation");
 	et_teardown(ctx, dir, yang);
 }
 

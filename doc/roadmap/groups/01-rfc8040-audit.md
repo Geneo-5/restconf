@@ -58,7 +58,9 @@ Tu es un architecte RESTCONF/HTTP. Audit en lecture seule, sans modifier le code
 | 2026-12-18 | Audit | transport-profile (RFC 8040 §§2.1–2.5/§12) : quel contrat proxy faut-il retenir — certificat client SHOULD, identité dérivée, 0-RTT désactivé, limitation POST/PUT/PATCH ? | (Agent 2026-12-27) TLS au proxy (RFC 8040 §2.1), h2c en loopback ou socket unix. Certificat client non exigé : authentification Bearer (§2.5, MAY), dérogation au SHOULD ; identité NACM = `sub` du JWT. 0-RTT désactivé (§12, RECOMMENDED). Limite de corps et de connexions au proxy et au serveur (§12, SHOULD). |
 
 ### operation-uri — Distinction RPC, actions et datastores
-**Status:** todo
+**Status:** done
+
+**Fait (2026-12-31)** — matrice implémentée : `POST {+restconf}/operations/<module:rpc>` (§3.6), `POST {+restconf}/data/<data-resource-identifier>/<action>` et `POST {+restconf}/ds/ietf-datastores:operational/<data-resource-identifier>/<action>` (RFC 8527 §3.2, actions operational uniquement — le segment `operations/` sous `/ds` des anciens tests e2e, non normatif, est abandonné). L'URI, pas le corps, nomme l'opération : `rc_store_xpath_is_operation` (store) route vers `rc_router_operation_flux`, qui ancre le corps `{"<module>:input": …}` (§3.6.1) via `rc_encode_parse_operation` (`lyd_parse_op` `LYD_TYPE_RPC_RESTCONF`) ; corps absent → nœud vide (`rc_encode_new_operation`) ; sortie vide → 204 (§3.6.2). Query rejetée (400). Tests : `EncodeTree::parse_operation_*` (RPC + action sous instance de liste, forme enveloppée rejetée, opération inconnue distinguée) et e2e oven (insert-food → state, remove-food sans corps → 204, xfail supprimé). Le nœud d'action doit exister dans operational (RFC 8342 §6.2) — vérifié par la résolution du schéma.
 
 **Complexity:** complex
 

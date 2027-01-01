@@ -3201,6 +3201,13 @@ rc_router_rpc_pose(rc_router_t *r, rc_http_response_t *resp,
 		rc_store_data_free(data);
 		return -1;
 	}
+	if (!data) {
+		/* No output tree: the operation has no output section
+		 * (or an empty one) -- 204 with no body (RFC 8040 SS3.6.2). */
+		rc_store_release_context(r->store);
+		resp->status = 204;
+		return 0;
+	}
 	out_tree = rc_store_data_tree(data);
 	if (!out_tree || (rc_encode_print(out_tree, fmt, 0, &out) != 0)) {
 		rc_store_data_free(data);
@@ -3224,9 +3231,57 @@ rc_router_rpc_pose(rc_router_t *r, rc_http_response_t *resp,
 	return 0;
 }
 
+/* Parse the invocation body anchored at @p op_xpath. No body
+ * (RFC 8040 SS3.6.1: the operation has no input section) -> empty
+ * operation node. Returns 0 on success, 404 (unknown operation),
+ * 415 (bad Content-Type), 400 (parse failure) or 500. */
+static int
+rc_router_operation_prepare(rc_router_t *r, const rc_http_request_t *req,
+	const char *op_xpath, rc_encode_format_t *fmt_out, void **tree_out)
+{
+	rc_encode_format_t fmt;
+	const void *ctx;
+	int prep;
+
+	if (req->body_len == 0) {
+		*fmt_out = RC_ENCODE_JSON;
+		ctx = rc_store_acquire_context(r->store);
+		if (!ctx) {
+			return 500;
+		}
+		prep = rc_encode_new_operation(ctx, op_xpath, tree_out);
+		rc_store_release_context(r->store);
+		return (prep == 1) ? 404 : (prep == 0) ? 0 : 500;
+	}
+	if (rc_encode_select_input(rc_router_find_header(req,
+		    "content-type"), &fmt) != 0) {
+		return 415;
+	}
+	ctx = rc_store_acquire_context(r->store);
+	if (!ctx) {
+		return 500;
+	}
+	prep = rc_encode_parse_operation(ctx, ( const char * )req->body,
+		    req->body_len, fmt, op_xpath, tree_out);
+	rc_store_release_context(r->store);
+	if (prep == 1) {
+		return 404;
+	}
+	if (prep != 0) {
+		return 400;
+	}
+	*fmt_out = fmt;
+	return 0;
+}
+
+/* Operation invocation (RFC 8040 SS3.6): the URI -- not the body --
+ * names the RPC/action, so the invocation is anchored at @p op_xpath
+ * ("/module:rpc" for /operations, the converted data path for
+ * /data/<...>/<action> and /ds/...:operational/<...>/<action>).
+ * Fills resp and returns nothing. */
 static void
-rc_router_rpc_flux(rc_router_t *r, const rc_http_request_t *req,
-	rc_http_response_t *resp)
+rc_router_operation_flux(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, const char *query, const char *op_xpath)
 {
 	rc_identity_t id;
 	rc_store_session_t *session = NULL;
@@ -3237,28 +3292,28 @@ rc_router_rpc_flux(rc_router_t *r, const rc_http_request_t *req,
 	int prep;
 	int ret;
 
+	if (query[0] != '\0') {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return;
+	}
 	memset(&id, 0, sizeof(id));
 	if (rc_router_flux_begin(r, req, RC_DS_OPERATIONAL, &id, &session,
 		    resp) != 0) {
 		return;
 	}
-	prep = rc_router_edit_prepare(r, req, &fmt, &tree);
+	prep = rc_router_operation_prepare(r, req, op_xpath, &fmt, &tree);
 	if (prep != 0) {
-		rc_router_rpc_fail(r, req, resp, &id, session, prep,
-			"invalid-value");
+		const char *tag = (prep == 404) ? "unknown-element" :
+		        "invalid-value";
+
+		rc_router_rpc_fail(r, req, resp, &id, session, prep, tag);
 		return;
 	}
-	/* Sélection de sortie (§5.2) — voir helper. Échec → 406. */
+	/* Selection de sortie (SS5.2) -- voir helper. Echec -> 406. */
 	if (rc_router_rpc_select_output(req, fmt, &out_fmt) != 0) {
 		rc_encode_tree_free(tree);
 		rc_router_rpc_fail(r, req, resp, &id, session, 406,
 			"invalid-value");
-		return;
-	}
-	if (!rc_encode_root_is_operation(tree)) {
-		rc_encode_tree_free(tree);
-		rc_router_rpc_fail(r, req, resp, &id, session, 405,
-			"operation-not-supported");
 		return;
 	}
 	ret = rc_nacm_check_operation(session, tree);
@@ -3300,23 +3355,99 @@ rc_router_mutation_data_query(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
-/* Operational flux (actions YANG only, POST without query) or a 405/400
- * refusal. Returns 1 when handled. */
+/* Match "{root}/operations/<segment>" -- exactly one segment, no
+ * further '/'. Fills @p seg with the raw (still percent-encoded)
+ * segment. Returns 1 on a shape match, 0 otherwise. */
 static int
-rc_router_mutation_operational(rc_router_t *r, const rc_http_request_t *req,
-	rc_http_response_t *resp, const char *query, int is_delete)
+rc_router_match_operations_uri(rc_router_t *r, const char *path,
+	char *seg, size_t seg_cap)
 {
-	if (query[0] != '\0') {
-		rc_router_error(r, req, resp, 400, "invalid-value", 0);
-		return 1;
+	size_t root_len = strlen(r->root);
+	const char *rem;
+	size_t len;
+
+	if (strncmp(path, r->root, root_len) != 0) {
+		return 0;
 	}
-	if ((!is_delete) && (strcmp(req->method, "POST") == 0)) {
-		rc_router_rpc_flux(r, req, resp);
-		return 1;
+	rem = path + root_len;
+	if (strncmp(rem, "/operations/", 12) != 0) {
+		return 0;
 	}
-	/* Lecture seule — RFC 8527 §3.1/§3.2 (actions only). */
-	rc_router_error(r, req, resp, 405, "operation-not-supported", 0);
+	rem += 12;
+	len = strlen(rem);
+	if ((len == 0) || (len >= seg_cap) || (strchr(rem, '/') != NULL)) {
+		return 0;
+	}
+	memcpy(seg, rem, len + 1);
 	return 1;
+}
+
+/* Handle a POST on {root}/operations/<rpc>. Returns 1 when the URI
+ * has the shape (answer posed, success or 404), 0 otherwise. */
+static int
+rc_router_try_operations_uri(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, const char *path, const char *query,
+	char *xpath, size_t xpath_cap)
+{
+	char seg[RC_HTTP_PATH_MAX];
+	char seg_uri[RC_HTTP_PATH_MAX + 2];
+
+	if (rc_router_match_operations_uri(r, path, seg, sizeof(seg)) == 0) {
+		return 0;
+	}
+	snprintf(seg_uri, sizeof(seg_uri), "/%s", seg);
+	if (rc_store_uri_to_xpath(r->store, seg_uri, xpath, xpath_cap) != 0) {
+		rc_router_error(r, req, resp, 404, "unknown-element", 0);
+		return 1;
+	}
+	if (rc_store_xpath_is_operation(r->store, xpath) != 1) {
+		rc_router_error(r, req, resp, 404, "unknown-element", 0);
+		return 1;
+	}
+	rc_router_operation_flux(r, req, resp, query, xpath);
+	return 1;
+}
+
+/* Handle a POST whose converted target is an action (RFC 8040
+ * SS3.6 / RFC 8527 SS3.2). Returns 1 when @p xpath names an
+ * operation (answer posed, success or 405), 0 when it names data. */
+static int
+rc_router_try_action(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, const char *query, rc_flux_t flux,
+	const char *xpath)
+{
+	if (rc_store_xpath_is_operation(r->store, xpath) != 1) {
+		return 0;
+	}
+	if ((strcmp(req->method, "POST") != 0) ||
+	        ((flux != RC_FLUX_DATA) &&
+	        (flux != RC_FLUX_DS_OPERATIONAL))) {
+		rc_router_error(r, req, resp, 405,
+			"operation-not-supported", 0);
+		return 1;
+	}
+	rc_router_operation_flux(r, req, resp, query, xpath);
+	return 1;
+}
+
+/* Resolve the write datastore for a data edit, or pose 405 for
+ * read-only fluxes (operational — RFC 8527 §3.1/§3.2; factory-default
+ * — RFC 8808 §3). Returns 0 with *ds set, 1 when the answer was posed. */
+static int
+rc_router_mutation_write_ds(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, rc_flux_t flux, rc_store_ds_t *ds)
+{
+	if (flux == RC_FLUX_DS_OPERATIONAL) {
+		rc_router_error(r, req, resp, 405, "operation-not-supported",
+			0);
+		return 1;
+	}
+	if (rc_router_flux_write_ds(flux, ds) != 0) {
+		rc_router_error(r, req, resp, 405, "operation-not-supported",
+			0);
+		return 1;
+	}
+	return 0;
 }
 
 /* Mutation dispatch — édition (datastore writable) ou RPC (operational,
@@ -3336,34 +3467,32 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 
 	rc_router_split_path(req->path, path, sizeof(path), query,
 		sizeof(query));
+	if ((strcmp(req->method, "POST") == 0) &&
+	        (rc_router_try_operations_uri(r, req, resp, path, query,
+			    xpath, sizeof(xpath)) != 0)) {
+		return;
+	}
 	if (rc_router_ds_path(r, path, &flux, yang_path,
 		    sizeof(yang_path)) != 0) {
 		rc_router_error(r, req, resp, 404, "unknown-element", 0);
-		return;
-	}
-	if (flux == RC_FLUX_DS_OPERATIONAL) {
-		( void )rc_router_mutation_operational(r, req, resp, query,
-			is_delete);
 		return;
 	}
 	if ((flux == RC_FLUX_DS_INTENDED) || (flux == RC_FLUX_OTHER)) {
 		rc_router_error(r, req, resp, 404, "unknown-element", 0);
 		return;
 	}
-	if (rc_router_flux_write_ds(flux, &ds) != 0) {
-		/* Read-only by nature (factory-default — RFC 8808 §3;
-		 * operational handled above) : 405 operation-not-supported
-		 * (RFC 8527 §3.2). */
-		rc_router_error(r, req, resp, 405, "operation-not-supported",
-			0);
-		return;
-	}
-	/* URI → XPath : même politique que la lecture — la conversion possède
-	 * le décodage, la validation ABNF et la construction des prédicats.
-	 * Échec → 400 invalid-value. */
+	/* URI -> XPath : meme politique que la lecture -- la conversion
+	 * possede le decodage, la validation ABNF et la construction des
+	 * predicats. Echec -> 400 invalid-value. */
 	if (rc_store_uri_to_xpath(r->store, yang_path, xpath,
 		    sizeof(xpath)) != 0) {
 		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return;
+	}
+	if (rc_router_try_action(r, req, resp, query, flux, xpath) != 0) {
+		return;
+	}
+	if (rc_router_mutation_write_ds(r, req, resp, flux, &ds) != 0) {
 		return;
 	}
 	if (rc_router_mutation_data_query(r, req, resp, query, insert,

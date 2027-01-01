@@ -5,10 +5,6 @@ AGENTS.md). The oven module (urn:sysrepo:oven) is served by the sysrepo
 plugin under sysrepo-plugind; reads go through /data (RFC 8527 §3.1,
 read-only), writes through /ds/ietf-datastores:<datastore>.
 
-One test is xfail(strict): it encodes the correct RFC behaviour for a
-path where the server currently misbehaves (recorded in
-doc/roadmap/groups/01-tests.md, point e2e-gate). A fix turns it into a
-strict XPASS failure, forcing the marker to be dropped.
 """
 
 import pytest
@@ -19,12 +15,8 @@ OVEN_STATE = "/data/oven:oven-state"
 RUNNING_OVEN = "/ds/ietf-datastores:running/oven:oven"
 CANDIDATE_OVEN = "/ds/ietf-datastores:candidate/oven:oven"
 OPERATIONS = "/operations"
-OP_INSERT_FOOD = (
-    "/ds/ietf-datastores:operational/operations/oven:insert-food"
-)
-OP_REMOVE_FOOD = (
-    "/ds/ietf-datastores:operational/operations/oven:remove-food"
-)
+OP_INSERT_FOOD = "/operations/oven:insert-food"
+OP_REMOVE_FOOD = "/operations/oven:remove-food"
 
 
 def _node(body: dict, name: str) -> dict:
@@ -109,29 +101,27 @@ def test_operations_discovery_lists_oven_rpcs(client, api_url, auth):
     assert "oven:remove-food" in resp.text
 
 
-@pytest.mark.xfail(
-    reason="RPC invocation answers 400: the body is parsed as a data "
-    "tree, not as an RPC (probe: e2e-gate tranche 1)",
-    strict=True,
-)
 def test_insert_food_rpc_then_state(client, api_url, auth):
+    # RFC 8040 §3.6.1: the body is the module-namespaced "input"
+    # object, not a tree wrapping the operation name.
     resp = client.post(
         f"{api_url}{OP_INSERT_FOOD}",
         headers={**auth, "Content-Type": YANG_JSON, "Accept": YANG_JSON},
-        json={"oven:insert-food": {"input": {"oven:time": "now"}}},
+        json={"oven:input": {"oven:time": "now"}},
     )
     assert resp.status_code in (200, 204), resp.text
     state = _get(client, auth, f"{api_url}{OVEN_STATE}")
     assert _node(state.json(), "oven:oven-state")["food-inside"] is True
 
 
-def test_remove_food_rpc_is_reachable(client, api_url, auth):
-    """remove-food has no input; dispatch must not answer 404/405."""
+def test_remove_food_rpc_no_body(client, api_url, auth):
+    """remove-food has no input section: no message-body (§3.6.1),
+    and no output either, so the server answers 204."""
     resp = client.post(
         f"{api_url}{OP_REMOVE_FOOD}",
         headers={**auth, "Content-Type": YANG_JSON, "Accept": YANG_JSON},
     )
-    assert resp.status_code not in (404, 405), resp.text
+    assert resp.status_code == 204, resp.text
 
 
 def test_unauthenticated_put_rejected_and_state_unchanged(

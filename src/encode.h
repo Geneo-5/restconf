@@ -48,7 +48,7 @@ int rc_encode_wd_flag(const char *rfc_value, unsigned int *flag);
 
 /// RFC 8040 §3.5.4 — leaf/leaf-list with a default MUST be returned even
 /// when not instantiated, ignoring basic-mode. When the target of a
-/// /data GET is a leaf or leaf-list, force LYD_PRINT_WD_ALL so the
+////data GET is a leaf or leaf-list, force LYD_PRINT_WD_ALL so the
 /// implicit default node is printed regardless of the requested
 /// with-defaults mode; other targets keep @p wd_flags. Returns the
 /// effective print flags.
@@ -88,6 +88,25 @@ int rc_encode_parse(const void *ctx, const char *body, size_t len,
 
 /// Free a tree from rc_encode_parse. NULL-safe.
 void rc_encode_tree_free(void *tree);
+
+/// Create an empty operation node anchored at @p op_xpath (e.g.
+/// "/oven:insert-food" or "/interfaces/interface[name='eth0']/reset")
+/// via lyd_new_path, for an invocation with no message-body
+/// (RFC 8040 §3.6.1: no body when the operation has no input section).
+/// Caller frees with rc_encode_tree_free(). Returns 0 on success,
+/// 1 when @p op_xpath does not resolve to a node, -1 on other errors.
+int rc_encode_new_operation(const void *ctx, const char *op_xpath,
+	void **tree_out);
+
+/// Parse an operation invocation body anchored at @p op_xpath, using
+/// the RESTCONF operation parser (lyd_parse_op, LYD_TYPE_RPC_RESTCONF):
+/// the body is the module-namespaced "input" object (§3.6.1), not a
+/// data tree — a plain data parse rejects RPC/action roots. Caller
+/// frees with rc_encode_tree_free(). Returns 0 on success, 1 when
+/// @p op_xpath does not resolve, -1 on parse failure.
+int rc_encode_parse_operation(const void *ctx, const char *body,
+	size_t len, rc_encode_format_t fmt, const char *op_xpath,
+	void **tree_out);
 
 /// True if the tree's root node is an RPC or action (schema-backed — the tree
 /// must have been parsed with schema resolution, not OPAQ). False otherwise.
@@ -149,7 +168,7 @@ int rc_encode_error_body(const void *ctx, const char *error_type,
 const char *rc_encode_error_tag(int status);
 
 /// Build the capabilities tree (RFC 8040 §9.1):
-/// /ietf-restconf-monitoring:restconf-state > capabilities > capability
+////ietf-restconf-monitoring:restconf-state > capabilities > capability
 /// (leaf-list, inet:uri). ctx is an opaque libyang context. uris is an array
 /// of capability URI strings (ownership stays with the caller). The built tree
 /// is owned by the caller — free with rc_encode_tree_free(). Returns 0 on
@@ -187,7 +206,7 @@ int rc_encode_tree_dup(const void *tree, void **tree_out);
 
 /// Build + print the conceptual API resource (RFC 8040 §3.3, Appendix B.1.1):
 /// {ietf-restconf:restconf: {data: {}, operations: {}, yang-library-version:
-///   rev}}.
+/// rev}}.
 /// ctx is an opaque libyang context (cast to const struct ly_ctx * here).
 /// If revision is NULL, the implemented ietf-yang-library revision is fetched
 /// from ctx. fmt selects JSON/XML. Returns a malloc'd string — caller frees.
