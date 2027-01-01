@@ -147,9 +147,27 @@ it_start_server(const char *sock_path, pid_t *pid_out)
 	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 5000;
 	for ( ;; ) {
 		struct pollfd p;
+		int probe;
 
-		if (access(sock_path, F_OK) == 0) {
-			return 0;
+		/* Socket-file existence alone is not readiness: the file
+		 * can be a leftover or the child may still be binding.
+		 * Only a successful connect proves the accept loop is up. */
+		probe = socket(AF_UNIX, SOCK_STREAM, 0);
+		if (probe >= 0) {
+			struct sockaddr_un addr;
+
+			memset(&addr, 0, sizeof(addr));
+			addr.sun_family = AF_UNIX;
+			if ((snprintf(addr.sun_path, sizeof(addr.sun_path),
+				    "%s",
+				    sock_path) <
+			        ( int )sizeof(addr.sun_path)) &&
+			        (connect(probe, ( struct sockaddr * )&addr,
+					    sizeof(addr)) == 0)) {
+				close(probe);
+				return 0;
+			}
+			close(probe);
 		}
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		if ((now.tv_sec * 1000 + (now.tv_nsec / 1000000)) >=
@@ -524,25 +542,71 @@ it_request(const char *sock_path, const char *method, const char *path,
 	return rc;
 }
 
-/* Set the candidate enable-nacm leaf directly through sysrepo. */
+/* Poll the out-of-band candidate leaf until it reads @p expected or
+ * the 5 s deadline passes. A fresh sysrepo connection can briefly
+ * see the pre-write snapshot (SHM propagation lag, amplified by the
+ * SIGKILLed server child), so a single read is not proof of a lost
+ * write. Returns 0 when the expected value is observed. */
+static int
+it_candidate_wait_enable_nacm(int expected, int *value_out)
+{
+	struct timespec now, deadline;
+	struct timespec pause = {0, 50000000L}; /* 50 ms */
+
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += 5;
+	for ( ;; ) {
+		int value = -1;
+
+		if ((it_candidate_enable_nacm(&value) == 0) &&
+		        (value == expected)) {
+			*value_out = value;
+			return 0;
+		}
+		if ((clock_gettime(CLOCK_MONOTONIC, &now) != 0) ||
+		        (now.tv_sec > deadline.tv_sec) ||
+		        ((now.tv_sec == deadline.tv_sec) &&
+		        (now.tv_nsec >= deadline.tv_nsec))) {
+			return -1;
+		}
+		nanosleep(&pause, NULL);
+	}
+}
+
+/* Set the candidate enable-nacm leaf directly through sysrepo, then
+ * verify by reading back: an apply can return OK while a fresh
+ * connection still sees the previous value briefly (SHM staleness
+ * after a killed server), so retry the whole write once. */
 static int
 it_candidate_set_enable_nacm(int value)
 {
 	sr_conn_ctx_t *conn = NULL;
 	sr_session_ctx_t *sess = NULL;
 	int rc = -1;
+	int attempt;
 
-	if ((sr_connect(0, &conn) == 0) &&
-	        (sr_session_start(conn, SR_DS_CANDIDATE, &sess) == 0)) {
-		if (sr_set_item_str(sess,
-			    "/ietf-netconf-acm:nacm/enable-nacm",
-			    value ? "true" : "false", NULL, 0) == 0) {
-			rc = sr_apply_changes(sess, 0);
+	for (attempt = 0; attempt < 2; attempt++) {
+		int got = -1;
+
+		if ((sr_connect(0, &conn) == 0) &&
+		        (sr_session_start(conn, SR_DS_CANDIDATE, &sess) == 0)) {
+			if (sr_set_item_str(sess,
+				    "/ietf-netconf-acm:nacm/enable-nacm",
+				    value ? "true" : "false", NULL, 0) == 0) {
+				rc = sr_apply_changes(sess, 0);
+			}
+			sr_session_stop(sess);
 		}
-		sr_session_stop(sess);
-	}
-	if (conn) {
-		sr_disconnect(conn);
+		if (conn) {
+			sr_disconnect(conn);
+			conn = NULL;
+		}
+		if (rc != 0) {
+			break;
+		}
+		if ((it_candidate_enable_nacm(&got) == 0) && (got == value)) {
+			return 0;
+		}
 	}
 	return rc;
 }
@@ -621,8 +685,8 @@ Test(Integration, write_then_read_candidate_via_h2c)
 	snprintf(get_body, sizeof(get_body), "%s", get_c.body);
 	it_stop_server(pid, sock_path);
 	/* Datastore effect, verified out of band through sysrepo. */
-	cr_assert_eq(it_candidate_enable_nacm(&value), 0,
-		"candidate leaf readable via sysrepo");
+	cr_assert_eq(it_candidate_wait_enable_nacm(1, &value), 0,
+		"candidate leaf persisted as true");
 	/* Restore the previous state (candidate default: false). */
 	cr_assert_eq(it_candidate_set_enable_nacm(0), 0,
 		"candidate restore to false");
@@ -634,7 +698,6 @@ Test(Integration, write_then_read_candidate_via_h2c)
 	cr_assert_eq(get_status, 200, "GET candidate status");
 	cr_assert_not_null(strstr(get_body, "true"),
 		"enable-nacm=true read back over h2c");
-	cr_assert_eq(value, 1, "candidate leaf persisted as true");
 }
 
 Test(Integration, write_without_token_401_and_no_effect)
@@ -668,12 +731,11 @@ Test(Integration, write_without_token_401_and_no_effect)
 		    NULL, payload, sizeof(payload) - 1, &c);
 	status = c.status;
 	it_stop_server(pid, sock_path);
-	cr_assert_eq(it_candidate_enable_nacm(&after), 0,
-		"candidate state after");
+	cr_assert_eq(it_candidate_wait_enable_nacm(before, &after), 0,
+		"unauthenticated write had no effect");
 	free(token);
 	cr_assert_eq(rc, 0, "unauthenticated PUT completed");
-	cr_assert_eq(status, 401, "no token → 401");
-	cr_assert_eq(after, before, "unauthenticated write had no effect");
+	cr_assert_eq(status, 401, "no token \u2192 401");
 }
 
 Test(Integration, factory_default_write_405_error_body)

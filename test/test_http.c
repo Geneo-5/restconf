@@ -299,15 +299,33 @@ http_test_start_server_ex(const char *sock_path, const char *out_path,
 	deadline_ms = now.tv_sec * 1000 +
 	        (now.tv_nsec / 1000000) + 3000;
 	for ( ;; ) {
+		int probe;
+		struct pollfd p;
+
 		clock_gettime(CLOCK_MONOTONIC, &now);
 		if ((now.tv_sec * 1000 +
 		        (now.tv_nsec / 1000000)) >= deadline_ms) {
 			break;
 		}
-		struct pollfd p;
+		/* Socket-file existence is not readiness: probe with a
+		 * real connect so a stale file or a not-yet-bound socket
+		 * does not make the client dial a dead endpoint. */
+		probe = socket(AF_UNIX, SOCK_STREAM, 0);
+		if (probe >= 0) {
+			struct sockaddr_un addr;
 
-		if (access(sock_path, F_OK) == 0) {
-			return 0;
+			memset(&addr, 0, sizeof(addr));
+			addr.sun_family = AF_UNIX;
+			if ((snprintf(addr.sun_path, sizeof(addr.sun_path),
+				    "%s",
+				    sock_path) <
+			        ( int )sizeof(addr.sun_path)) &&
+			        (connect(probe, ( struct sockaddr * )&addr,
+					    sizeof(addr)) == 0)) {
+				close(probe);
+				return 0;
+			}
+			close(probe);
 		}
 		p.fd = -1;
 		p.events = 0;

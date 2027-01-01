@@ -169,7 +169,7 @@ gcc16-analyze ✓ ; e2e-gate ✓ **10 passed, 1 xfailed**.
 | 2027-01-01 | Agent | e2e-gate : écritures `running` → 500 alors que l'édition s'applique ? | `SR_ERR_OK_CALLBACK_FAILED` (16) : souscription `DONE_ONLY`/`NO_THREAD` non drainée pendant `sr_apply_changes`. Corrigé dans `rc_router_edit_apply` (drain + succès). RPC → 400 restant, consigné en `xfail(strict)`. |
 
 ### fuzz-serialization — Fuzzing sérialisation/désérialisation
-**Status:** todo
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -191,6 +191,33 @@ invariant à vérifier (pas de crash, pas de fuite ASan/UBSan, rejet propre
 des entrées malformées). La couverture de code (point
 `coverage-feedback`) doit guider le choix des blocs prioritaires.
 
+
+**Tranche 1 (2027-01-01) — clôture** : 5 harnais libFuzzer (clang 21,
+ASan+UBSan) dans `fuzz/`, un par bloc de désérialisation, corpus
+versionné dans `fuzz/corpus/` (36 graines, octet sélecteur d'entrée
+par harnais) et documentation dans `fuzz/README.md` : `fuzz_bind`
+(`rc_http_parse_bind`), `fuzz_media` (sélection Content-Type/Accept +
+`with-defaults`), `fuzz_query` (query API/mutation, `point`,
+matchers If-Match/If-None-Match — exportés de `router.c` pour la
+fuzzabilité), `fuzz_auth` (`rc_auth_validate`, backend fichier),
+`fuzz_parse` (corps JSON/XML via `rc_encode_parse` sur un vrai
+contexte libyang — le parse strict vit dans libyang pré-compilée,
+la couverture compte donc notre enveloppe). `scripts/fuzz.sh`
+compile les sources (hors `main.c`) et lance chaque harnais ;
+campagne initiale : 5 × 20000 runs, **zéro crash, zéro rapport
+ASan/UBSan**. Local uniquement, pas en CI (décision propriétaire).
+La campagne a aussi débouché sur des durcissements de tests
+indépendants du fuzzing : sonde de connectivité réelle dans
+`it_start_server`/`http_test_start_server` (l'existence du fichier
+socket n'est pas une disponibilité), lecture hors bande pollée
+(5 s) pour le candidat (retard de propagation SHM après SIGKILL du
+serveur enfant), preset d'état dans
+`Store::set_orig_propagates_to_change_callback` (une écriture
+`false` sur une valeur déjà `false` est un no-op sans événement
+DONE), et boucle de drain bornée à 15 s. Gates vertes : build ✓ ;
+ctest ✓ **199/199 ×6** ; complexity ✓ ; format CI-form ✓ ;
+layer-check ✓ ; doxygen ✓ ; gcc16-analyze ✓ ; e2e-gate ✓
+(10 passed, 1 xfailed).
 
 **Q&A**
 

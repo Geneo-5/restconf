@@ -1378,16 +1378,18 @@ rc_router_etag_matches_kind(const char *inm, const char *etag, int strong)
 }
 
 /* Weak comparison (If-None-Match) — opaque tags match regardless of weak
- * prefixes. '*' matches any existing representation. */
-static int
+ * prefixes. '*' matches any existing representation. Exported so the
+ * conditional-header surface is fuzzable (fuzz/fuzz_query.c). */
+int
 rc_router_etag_matches(const char *inm, const char *etag)
 {
 	return rc_router_etag_matches_kind(inm, etag, 0);
 }
 
 /* RFC 9110 §8.8.3.2 — strong comparison (If-Match): both tags must be
- * strong and their opaque tags must match character-by-character. */
-static int
+ * strong and their opaque tags must match character-by-character.
+ * Exported for fuzzing, as above. */
+int
 rc_router_etag_matches_strong(const char *inm, const char *etag)
 {
 	return rc_router_etag_matches_kind(inm, etag, 1);

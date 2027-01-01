@@ -75,6 +75,12 @@ const char * const *rc_router_capability_uris(size_t *count);
 void rc_router_ds_etag(rc_store_ds_t ds, uint64_t version,
 	rc_encode_format_t fmt, char *buf, size_t cap);
 
+/// Conditional-header matching (RFC 9110 §8.8): weak comparison for
+/// If-None-Match, strong for If-Match. Returns 1 on match, 0 otherwise
+/// (including NULL, oversize or unparseable input).
+int rc_router_etag_matches(const char *inm, const char *etag);
+int rc_router_etag_matches_strong(const char *inm, const char *etag);
+
 /// Map a sysrepo error code (sr_error_t) to status + error-tag (RFC 8040
 /// §7 table). Returns the status; *tag_out is a static string or NULL for
 /// 500s (rc_router_error falls back to the §7 table by status).

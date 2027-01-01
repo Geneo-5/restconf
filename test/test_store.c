@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <criterion/criterion.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,6 +134,21 @@ Test(Store, set_orig_propagates_to_change_callback)
 		    SR_SUBSCR_DONE_ONLY, &sub),
 		SR_ERR_INVAL_ARG, "NULL session rejected by sysrepo");
 
+	/* Establish a known starting state first: the writer writes
+	 * "false", which is a no-op (and emits no DONE event) if the
+	 * shared dev repo already holds false. */
+	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) != 0) {
+		rc_store_disconnect(store);
+		cr_skip("preset session unavailable");
+	}
+	cr_assert_eq(sr_set_item_str(( sr_session_ctx_t * )
+		    rc_store_session_raw(sess),
+		    "/ietf-netconf-acm:nacm/enable-nacm", "true", NULL,
+		    SR_EDIT_DEFAULT), SR_ERR_OK, "preset enable-nacm=true");
+	cr_assert_eq(sr_apply_changes(( sr_session_ctx_t * )
+		    rc_store_session_raw(sess), 0), SR_ERR_OK, "preset apply");
+	rc_store_session_stop(sess);
+
 	/* Subscribe on a real session held for the drain loop. */
 	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) != 0) {
 		rc_store_disconnect(store);
@@ -152,12 +168,37 @@ Test(Store, set_orig_propagates_to_change_callback)
 	if (pid == 0) {
 		orig_writer(0xdeadbeefu, "user-1", "false");
 	}
-	while (waitpid(pid, &status, WNOHANG) == 0) {
-		struct timespec pause = {0, 5000000L}; /* 5 ms */
+	/* Drain until the writer exits, with a deadline well past the
+	 * 5 s sysrepo callback timeout: a single waitpid-then-drain
+	 * pass can race the writer's apply if this process is
+	 * descheduled between the two. */
+	{
+		struct timespec deadline, now;
+		struct timespec pause = {0, 2000000L}; /* 2 ms */
+		int reaped = 0;
 
-		cr_assert_eq(sr_subscription_process_events(sub, NULL, NULL),
-			SR_ERR_OK, "drain while writer applies");
-		nanosleep(&pause, NULL);
+		clock_gettime(CLOCK_MONOTONIC, &deadline);
+		deadline.tv_sec += 15;
+		while (!reaped) {
+			cr_assert_eq(sr_subscription_process_events(sub, NULL,
+				    NULL), SR_ERR_OK,
+				"drain while writer applies");
+			if (waitpid(pid, &status, WNOHANG) == pid) {
+				reaped = 1;
+				break;
+			}
+			if ((clock_gettime(CLOCK_MONOTONIC, &now) != 0) ||
+			        (now.tv_sec > deadline.tv_sec) ||
+			        ((now.tv_sec == deadline.tv_sec) &&
+			        (now.tv_nsec >= deadline.tv_nsec))) {
+				break;
+			}
+			nanosleep(&pause, NULL);
+		}
+		if (!reaped) {
+			( void )kill(pid, SIGKILL);
+			( void )waitpid(pid, &status, 0);
+		}
 	}
 	cr_assert_eq(sr_subscription_process_events(sub, NULL, NULL),
 		SR_ERR_OK, "final drain");

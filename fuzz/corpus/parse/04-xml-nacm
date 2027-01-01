@@ -1,0 +1,1 @@
+<ietf-netconf-acm:nacm xmlns:ietf-netconf-acm="urn:ietf:params:xml:ns:yang:ietf-netconf-acm"><enable-nacm>true</enable-nacm></ietf-netconf-acm:nacm>
