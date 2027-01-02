@@ -25,17 +25,32 @@ rc_nacm_map_post(rc_nacm_target_t target)
 static rc_nacm_op_t
 rc_nacm_map_put(rc_nacm_target_t target)
 {
-	return (target ==
-	       RC_NACM_TARGET_DATA) ? RC_NACM_OP_CREATE : RC_NACM_OP_UPDATE;
+	switch (target) {
+	case RC_NACM_TARGET_DATA:
+		/* §3.2.3: PUT on a data node creates or updates it. */
+		return RC_NACM_OP_CREATE_UPDATE;
+	case RC_NACM_TARGET_DATASTORE:
+		return RC_NACM_OP_UPDATE;
+	default: /* RC_NACM_TARGET_OPERATION — operations are POST-only */
+		return RC_NACM_OP_NONE;
+	}
+}
+
+/* PATCH/DELETE on data/datastore only — operations are POST-only. */
+static rc_nacm_op_t
+rc_nacm_map_patch_delete(const char *method, rc_nacm_target_t target)
+{
+	if (target == RC_NACM_TARGET_OPERATION) {
+		return RC_NACM_OP_NONE;
+	}
+	return (strcmp(method, "PATCH") == 0) ? RC_NACM_OP_UPDATE :
+	       RC_NACM_OP_DELETE;
 }
 
 rc_nacm_op_t
 rc_nacm_map_op(const char *method, rc_nacm_target_t target)
 {
-	if (!method) {
-		return RC_NACM_OP_NONE;
-	}
-	if (strcmp(method, "OPTIONS") == 0) {
+	if (!method || (strcmp(method, "OPTIONS") == 0)) {
 		return RC_NACM_OP_NONE;
 	}
 	if ((strcmp(method, "HEAD") == 0) || (strcmp(method, "GET") == 0)) {
@@ -47,11 +62,8 @@ rc_nacm_map_op(const char *method, rc_nacm_target_t target)
 	if (strcmp(method, "PUT") == 0) {
 		return rc_nacm_map_put(target);
 	}
-	if (strcmp(method, "PATCH") == 0) {
-		return RC_NACM_OP_UPDATE;
-	}
-	if (strcmp(method, "DELETE") == 0) {
-		return RC_NACM_OP_DELETE;
+	if ((strcmp(method, "PATCH") == 0) || (strcmp(method, "DELETE") == 0)) {
+		return rc_nacm_map_patch_delete(method, target);
 	}
 	return RC_NACM_OP_NONE;
 }
@@ -92,6 +104,9 @@ rc_nacm_destroy(void)
 int
 rc_nacm_set_user(rc_store_session_t *session, const char *user)
 {
+	if (!session || ((user != NULL) && (user[0] == '\0'))) {
+		return SR_ERR_INVAL_ARG;
+	}
 	return sr_nacm_set_user(( sr_session_ctx_t * )rc_store_session_raw(
 		    session), user);
 }
@@ -99,6 +114,9 @@ rc_nacm_set_user(rc_store_session_t *session, const char *user)
 int
 rc_nacm_check_operation(rc_store_session_t *session, const void *op)
 {
+	if (!session || !op) {
+		return SR_ERR_INVAL_ARG;
+	}
 	return sr_nacm_check_operation(
 		    ( sr_session_ctx_t * )rc_store_session_raw(
 		    session), ( const struct lyd_node * )op);
@@ -107,6 +125,9 @@ rc_nacm_check_operation(rc_store_session_t *session, const void *op)
 int
 rc_nacm_filter_data_read(rc_store_session_t *session, void **data)
 {
+	if (!session || !data) {
+		return SR_ERR_INVAL_ARG;
+	}
 	return sr_nacm_filter_data_read(
 		    ( sr_session_ctx_t * )rc_store_session_raw(session),
 		    ( struct lyd_node ** )data);

@@ -144,6 +144,12 @@ int rc_store_uri_point(const char *raw, char *out, size_t cap);
 /// layer. NULL if the handle is NULL.
 const void *rc_store_data_tree(rc_store_data_t *data);
 
+/// Mutable access to the tree of a data handle, for in-place NACM
+/// filtering (rc_nacm_filter_data_read mutates and may free the root —
+/// callers must re-read via rc_store_data_tree() afterwards). NULL if
+/// the handle is NULL.
+void *rc_store_data_tree_mut(rc_store_data_t *data);
+
 /// Release a data handle (tree, context lock, structure). NULL-safe.
 void rc_store_data_free(rc_store_data_t *data);
 

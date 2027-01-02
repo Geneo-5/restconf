@@ -52,18 +52,21 @@ Test(Nacm, post_operation_is_execute)
 		RC_NACM_OP_EXECUTE, "POST operation");
 }
 
-Test(Nacm, put_data_is_create)
+Test(Nacm, put_data_is_create_and_update)
 {
+	/* RFC 8341 §3.2.3: PUT on a data node is create-or-update. */
 	cr_assert_eq(rc_nacm_map_op("PUT", RC_NACM_TARGET_DATA),
-		RC_NACM_OP_CREATE, "PUT data");
+		RC_NACM_OP_CREATE_UPDATE, "PUT data");
 }
 
-Test(Nacm, put_datastore_and_operation_are_update)
+Test(Nacm, put_datastore_is_update_operation_is_none)
 {
 	cr_assert_eq(rc_nacm_map_op("PUT", RC_NACM_TARGET_DATASTORE),
 		RC_NACM_OP_UPDATE, "PUT datastore");
+	/* Operations are POST-only: PUT on an operation is not a
+	 * NACM-classifiable request. */
 	cr_assert_eq(rc_nacm_map_op("PUT", RC_NACM_TARGET_OPERATION),
-		RC_NACM_OP_UPDATE, "PUT operation");
+		RC_NACM_OP_NONE, "PUT operation");
 }
 
 Test(Nacm, patch_is_update)
@@ -73,7 +76,7 @@ Test(Nacm, patch_is_update)
 	cr_assert_eq(rc_nacm_map_op("PATCH", RC_NACM_TARGET_DATASTORE),
 		RC_NACM_OP_UPDATE, "PATCH datastore");
 	cr_assert_eq(rc_nacm_map_op("PATCH", RC_NACM_TARGET_OPERATION),
-		RC_NACM_OP_UPDATE, "PATCH operation");
+		RC_NACM_OP_NONE, "PATCH operation");
 }
 
 Test(Nacm, delete_is_delete)
@@ -83,7 +86,72 @@ Test(Nacm, delete_is_delete)
 	cr_assert_eq(rc_nacm_map_op("DELETE", RC_NACM_TARGET_DATASTORE),
 		RC_NACM_OP_DELETE, "DELETE datastore");
 	cr_assert_eq(rc_nacm_map_op("DELETE", RC_NACM_TARGET_OPERATION),
-		RC_NACM_OP_DELETE, "DELETE operation");
+		RC_NACM_OP_NONE, "DELETE operation");
+}
+
+Test(Nacm, wrappers_reject_bad_args)
+{
+	void *tree = NULL;
+
+	cr_assert_neq(rc_nacm_set_user(NULL, "alice"), SR_ERR_OK,
+		"NULL session rejected");
+	cr_assert_neq(rc_nacm_set_user(NULL, NULL), SR_ERR_OK,
+		"NULL session rejected even when clearing");
+	cr_assert_neq(rc_nacm_check_operation(NULL, &tree), SR_ERR_OK,
+		"NULL session check rejected");
+	cr_assert_neq(rc_nacm_filter_data_read(NULL, &tree), SR_ERR_OK,
+		"NULL session filter rejected");
+	cr_assert_neq(rc_nacm_filter_data_read(NULL, NULL), SR_ERR_OK,
+		"NULL session+data rejected");
+}
+
+/* Integration: empty user never reaches sysrepo, and filtering a real
+ * fetched tree with a user set returns OK (rules may drop it, that is
+ * still SR_ERR_OK — only errors fail). */
+Test(Nacm, set_user_and_filter_integration)
+{
+	rc_store_t *store = NULL;
+	rc_store_session_t *sess = NULL;
+	rc_nacm_sub_t *sub = NULL;
+	rc_store_data_t *data = NULL;
+	void *tree = NULL;
+
+	if (rc_store_connect(&store) != 0) {
+		cr_skip("sysrepo unavailable");
+	}
+	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) != 0) {
+		rc_store_disconnect(store);
+		cr_skip("session unavailable");
+	}
+	if (rc_nacm_init(sess, &sub) != 0) {
+		rc_store_session_stop(sess);
+		rc_store_disconnect(store);
+		cr_skip("nacm init unavailable");
+	}
+	cr_assert_neq(rc_nacm_set_user(sess, ""), SR_ERR_OK,
+		"empty user rejected");
+	cr_assert_eq(rc_nacm_set_user(sess, "alice"), SR_ERR_OK,
+		"user set");
+	if (rc_store_get_data(sess, "/ietf-netconf-acm:nacm", 0,
+		    RC_OPER_DEFAULT, &data) != 0) {
+		cr_skip("ietf-netconf-acm not readable in dev repo");
+	}
+	tree = rc_store_data_tree_mut(data);
+	if (!tree) {
+		rc_store_data_free(data);
+		rc_nacm_unsubscribe(sub);
+		rc_nacm_destroy();
+		rc_store_session_stop(sess);
+		rc_store_disconnect(store);
+		cr_skip("no stored nacm data in dev repo — set_user covered");
+	}
+	cr_assert_eq(rc_nacm_filter_data_read(sess, &tree), SR_ERR_OK,
+		"filter returns OK (tree may be dropped by rules)");
+	rc_store_data_free(data);
+	rc_nacm_unsubscribe(sub);
+	rc_nacm_destroy();
+	rc_store_session_stop(sess);
+	rc_store_disconnect(store);
 }
 
 Test(Nacm, unknown_and_null_are_none)

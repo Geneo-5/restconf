@@ -286,6 +286,15 @@ rc_store_data_tree(rc_store_data_t *data)
 	return data->data->tree;
 }
 
+void *
+rc_store_data_tree_mut(rc_store_data_t *data)
+{
+	if (!data) {
+		return NULL;
+	}
+	return data->data->tree;
+}
+
 void
 rc_store_data_free(rc_store_data_t *data)
 {

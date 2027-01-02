@@ -58,6 +58,11 @@ typedef struct {
 
 typedef struct rc_sse_sub {
 	rc_router_t *router;
+	rc_store_session_t *session; /* dedicated RUNNING session carrying
+	                                this subscriber's NACM user (RFC 8341
+	                                §3.4.5): every fanout event is
+	                                filtered for this subscriber alone.
+	                                Stopped by on_close. */
 	rc_sse_event_t queue[RC_SSE_QUEUE_CAP];
 	size_t head;  /* index of the oldest queued event */
 	size_t count;
@@ -221,13 +226,41 @@ rc_router_sse_sub_free(rc_sse_sub_t *sub)
 	free(sub);
 }
 
+/* Queue one notification copy for one subscriber, filtered for that
+ * subscriber's NACM user (RFC 8341 §3.4.5). Fail-closed: a filter error
+ * or a fully-filtered (NULL) tree drops the event for this subscriber
+ * only; other subscribers are unaffected. */
+static void
+rc_router_sse_queue_filtered(rc_sse_sub_t *sub, void *tree,
+	const struct timespec *ts)
+{
+	void *copy = NULL;
+
+	if (sub->count >= RC_SSE_QUEUE_CAP) {
+		sub->dropped = 1;
+		return;
+	}
+	if (rc_encode_tree_dup(tree, &copy) != 0) {
+		sub->dropped = 1;
+		return;
+	}
+	if ((rc_nacm_filter_data_read(sub->session, &copy) != 0) || !copy) {
+		rc_encode_tree_free(copy);
+		return;
+	}
+	sub->queue[(sub->head + sub->count) % RC_SSE_QUEUE_CAP].tree = copy;
+	sub->queue[(sub->head + sub->count) % RC_SSE_QUEUE_CAP].ts = *ts;
+	sub->count++;
+}
+
 /* http pump hook: drain the no-thread notification subscription in
- * the main loop, then fan events out to every open subscriber. */
+ * the main loop, then fan events out to every open subscriber — one
+ * NACM-filtered copy each. The incoming tree is never queued directly
+ * (each subscriber gets its own filtered dup), so it is freed here. */
 static void
 rc_router_notif_fanout(rc_router_t *r, void *tree,
 	const struct timespec *ts)
 {
-	int first = 1;
 	size_t i;
 
 	if (!tree) {
@@ -236,34 +269,11 @@ rc_router_notif_fanout(rc_router_t *r, void *tree,
 	for (i = 0; i < RC_SSE_MAX_SUBS; i++) {
 		rc_sse_sub_t *sub = r->sse_subs[i];
 
-		if (!sub) {
-			continue;
+		if (sub && sub->session) {
+			rc_router_sse_queue_filtered(sub, tree, ts);
 		}
-		if (sub->count >= RC_SSE_QUEUE_CAP) {
-			sub->dropped = 1;
-			continue;
-		}
-		if (first) {
-			sub->queue[(sub->head + sub->count) %
-			        RC_SSE_QUEUE_CAP].tree = tree;
-			first = 0;
-		} else {
-			void *copy = NULL;
-
-			if (rc_encode_tree_dup(tree, &copy) != 0) {
-				sub->dropped = 1;
-				continue;
-			}
-			sub->queue[(sub->head + sub->count) %
-			        RC_SSE_QUEUE_CAP].tree = copy;
-		}
-		sub->queue[(sub->head + sub->count) %
-		        RC_SSE_QUEUE_CAP].ts = *ts;
-		sub->count++;
 	}
-	if (first) {
-		rc_encode_tree_free(tree); /* no subscriber took it */
-	}
+	rc_encode_tree_free(tree);
 }
 
 static void
@@ -284,14 +294,23 @@ rc_router_subscribe_notifications(rc_router_t *r)
 	}
 }
 
-/* Drain pending notification events (main loop only, via http pump). */
+/* Drain pending notification events (main loop only, via http pump).
+ * Errors are logged, not swallowed: a failed drain leaves events
+ * queued for the next pump, but a silent failure would hide a
+ * wedged subscription behind an empty stream. */
 void
 rc_router_pump(void *user)
 {
 	rc_router_t *r = ( rc_router_t * )user;
+	int ret;
 
 	if (r && r->notif_sub) {
-		( void )rc_store_process_notif_events(r->notif_sub);
+		ret = rc_store_process_notif_events(r->notif_sub);
+		if (ret != 0) {
+			fprintf(stderr,
+				"restconf: notification drain failed (ret=%d) — "
+				"events stay queued for the next pump\n", ret);
+		}
 	}
 }
 
@@ -347,6 +366,9 @@ rc_router_sse_on_close(void *user)
 	size_t i;
 
 	if (!sub || !sub->router) {
+		if (sub) {
+			rc_store_session_stop(sub->session);
+		}
 		rc_router_sse_sub_free(sub);
 		return;
 	}
@@ -355,14 +377,20 @@ rc_router_sse_on_close(void *user)
 			sub->router->sse_subs[i] = NULL;
 		}
 	}
+	rc_store_session_stop(sub->session);
 	rc_router_sse_sub_free(sub);
 }
 
+/* Allocate a subscriber slot and bind its dedicated NACM session to
+ * @p user (the verified JWT sub). Returns NULL (slot untouched) when
+ * the registry is full or the session cannot be prepared — the caller
+ * then refuses the stream. */
 static rc_sse_sub_t *
-rc_router_sse_sub_alloc(rc_router_t *r)
+rc_router_sse_sub_alloc(rc_router_t *r, const char *user)
 {
 	size_t i;
 	rc_sse_sub_t *sub;
+	int ret;
 
 	for (i = 0; i < RC_SSE_MAX_SUBS; i++) {
 		if (!r->sse_subs[i]) {
@@ -371,6 +399,14 @@ rc_router_sse_sub_alloc(rc_router_t *r)
 				return NULL;
 			}
 			sub->router = r;
+			ret = rc_store_session_start(r->store, RC_DS_RUNNING,
+				    &sub->session);
+			if ((ret != 0) ||
+			        (rc_nacm_set_user(sub->session, user) != 0)) {
+				rc_store_session_stop(sub->session);
+				free(sub);
+				return NULL;
+			}
 			clock_gettime(CLOCK_MONOTONIC, &sub->last_sent);
 			r->sse_subs[i] = sub;
 			return sub;
@@ -2025,6 +2061,21 @@ rc_router_read_fetch(rc_router_t *r, rc_store_session_t *session,
 	return 0;
 }
 
+/* Filter a fetched data tree in place for the session's NACM user
+ * (sr_get_data does not filter). Returns 0 on success, -1 on filter
+ * error. The caller must re-read rc_store_data_tree() afterwards:
+ * filtering may free the root. */
+static int
+rc_router_filter_tree(rc_store_session_t *session, rc_store_data_t *data)
+{
+	void *tree = rc_store_data_tree_mut(data);
+
+	if (!tree) {
+		return 0;
+	}
+	return (rc_nacm_filter_data_read(session, &tree) == 0) ? 0 : -1;
+}
+
 /* Pose a fetched tree: §4.3 XML multi-instance check, fields pruning,
  * print, 200 fill. Frees data + ctx on every path. Returns 0 / -1
  * (error posed). */
@@ -2098,10 +2149,19 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 		rc_router_error(r, req, resp, 404, "unknown-element", is_head);
 		return;
 	}
-	tree = rc_store_data_tree(data);
-	if (!tree) {
+	/* NACM read filter (RFC 8341 §3.4.5): sr_get_data returns the
+	 * unfiltered tree; drop inaccessible nodes for this user before
+	 * anything is printed. A fully-filtered tree is a silent 404. */
+	if (rc_router_filter_tree(session, data) != 0) {
 		rc_router_read_fail(r, req, resp, data, NULL, is_head, 500,
 			NULL);
+		return;
+	}
+	tree = rc_store_data_tree(data);
+	if (!tree) {
+		rc_router_error(r, req, resp, 404, "unknown-element", is_head);
+		rc_store_data_free(data);
+		rc_store_release_context(r->store);
 		return;
 	}
 	/* RFC 8040 §3.5.4: an absent leaf/leaf-list target with a YANG
@@ -2119,6 +2179,22 @@ rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 		 * nodes already present in the tree. */
 		if (rc_encode_wd_is_report_all(eff_wd)) {
 			( void )rc_encode_materialize_defaults(( void * )tree);
+		}
+		/* Re-filter AFTER materialization: defaults added above
+		 * were never filtered and could reintroduce a node the
+		 * user may not read. */
+		if (rc_router_filter_tree(session, data) != 0) {
+			rc_router_read_fail(r, req, resp, data, NULL,
+				is_head, 500, NULL);
+			return;
+		}
+		tree = rc_store_data_tree(data);
+		if (!tree) {
+			rc_router_error(r, req, resp, 404,
+				"unknown-element", is_head);
+			rc_store_data_free(data);
+			rc_store_release_context(r->store);
+			return;
 		}
 		( void )rc_router_flux_read_pose(r, req, resp, data, tree,
 			yang_path, fmt, is_head, eff_wd, ds, etag_ver, fields);
@@ -2484,6 +2560,18 @@ rc_router_patch_precheck(rc_router_t *r, const rc_http_request_t *req,
 	if (ret != 0) {
 		return 0; /* autre erreur — laisser apply décider */
 	}
+	/* Filter before judging existence: a target masked by NACM must
+	 * not be treated as present (nor as absent — let apply decide
+	 * on filter error). */
+	if (rc_router_filter_tree(session, data) != 0) {
+		rc_store_data_free(data);
+		return 0;
+	}
+	if (!rc_store_data_tree(data)) {
+		rc_store_data_free(data);
+		rc_router_error(r, req, resp, 404, "unknown-element", 0);
+		return -1;
+	}
 	rc_store_data_free(data);
 	/* §4.6.1 — la vérification inspecte la cible elle-même : naviguer le
 	 * corps jusqu'à la cible (haut-niveau du corps = conteneur racine, pas
@@ -2603,9 +2691,16 @@ rc_router_edit_post_prepare(rc_router_t *r, const rc_http_request_t *req,
 
 		if (rc_store_get_data(session, child_xpath, 0,
 			    RC_OPER_DEFAULT, &data) == 0) {
-			const void *tree_child =
-			        rc_store_data_tree(data);
+			const void *tree_child;
 
+			/* Existence must be judged on the NACM-filtered
+			 * tree: a child masked for this user is not proof
+			 * of existence — let apply decide (write check). */
+			if (rc_router_filter_tree(session, data) != 0) {
+				rc_store_data_free(data);
+				data = NULL;
+			}
+			tree_child = data ? rc_store_data_tree(data) : NULL;
 			if (tree_child) {
 				rc_store_data_free(data);
 				rc_router_error(r, req, resp, 409,
@@ -3934,8 +4029,9 @@ rc_router_sse_validate(rc_router_t *r, const rc_http_request_t *req,
 /* §6.3.1/§6.4 — GET {root}/data/restconf-state/streams/NETCONF: open
  * the SSE stream. XML only; no query parameters yet (start-time /
  * stop-time / filter belong to the replay step). The http layer
- * drives the provider; auth is checked here, per-event NACM
- * filtering is deferred to filtered-notifications. */
+ * drives the provider; each subscriber gets a dedicated NACM
+ * session bound to its JWT sub, and every fanout event is filtered
+ * for that subscriber before queueing (RFC 8341 §3.4.5). */
 static void
 rc_router_sse_open(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp)
@@ -3952,11 +4048,14 @@ rc_router_sse_open(rc_router_t *r, const rc_http_request_t *req,
 	if (rc_router_auth_only(r, req, &id, resp) != 0) {
 		return;
 	}
-	rc_identity_free(&id);
 	if (rc_router_sse_validate(r, req, resp) != 0) {
+		rc_identity_free(&id);
 		return;
 	}
-	sub = rc_router_sse_sub_alloc(r);
+	/* Keep the identity until the subscriber's NACM session is bound
+	 * to its sub — per-event filtering needs the user. */
+	sub = rc_router_sse_sub_alloc(r, id.sub);
+	rc_identity_free(&id);
 	if (!sub) {
 		rc_router_error(r, req, resp, 503, "operation-failed", 0);
 		return;
@@ -4082,13 +4181,27 @@ rc_router_handle(rc_router_t *r, const rc_http_request_t *req,
 	 * worker thread enqueues DONE events into a lock-free ring; this
 	 * is the only place the ring is drained, in the main loop. */
 	if (r->change_sub) {
-		( void )rc_store_process_change_events(r->change_sub);
+		int ret = rc_store_process_change_events(r->change_sub);
+
+		if (ret != 0) {
+			fprintf(stderr,
+				"restconf: change drain failed (ret=%d) — "
+				"ETags may lag until the next drain\n", ret);
+		}
 	}
 	/* Drain NACM config changes before serving: checks below must
 	 * see fresh rules. No-thread subscription — fed here only, in
-	 * the main loop, like the change subscription above. */
+	 * the main loop, like the change subscription above. A failed
+	 * drain is logged (rules stay as last applied); it does not
+	 * fail the request, but it must never be silent. */
 	if (r->nacm_sub) {
-		( void )rc_nacm_process_events(r->nacm_sub);
+		int ret = rc_nacm_process_events(r->nacm_sub);
+
+		if (ret != 0) {
+			fprintf(stderr,
+				"restconf: NACM drain failed (ret=%d) — "
+				"checks use last-applied rules\n", ret);
+		}
 	}
 	rc_router_split_path(req->path, path, sizeof(path), NULL, 0);
 	rc_router_route(r, req, resp, path);

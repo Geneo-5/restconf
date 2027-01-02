@@ -98,7 +98,7 @@ oracles 401/sélection de clé, sans présenter la dérogation HMAC comme confor
 ```
 
 ### nacm-notifications — NACM, recovery et notifications par abonné
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** oui
 
@@ -107,6 +107,34 @@ par abonné SSE, mapping direct de `sub` et recovery, erreurs de drain ignorées
 mapping PUT incorrect mais latent, contrôles délégués à sysrepo, existence checks
 filtrés et defaults matérialisés après filtrage. Livrable : matrice lecture/écriture/
 RPC/action/notification avec utilisateurs non recovery et tests d’autorisation.
+
+
+**Fait (2027-01-02, gates locaux verts) :** lectures — `sr_get_data()` ne filtre
+pas NACM (vérifié dans les sources sysrepo : seuls les diffs d'édition et les
+entrées RPC y sont contrôlés) ; `rc_router_filter_tree()` applique
+`rc_nacm_filter_data_read()` après chaque fetch, arbre entièrement filtré →
+404 silencieux, puis **re-filtrage après matérialisation des defaults** (B36).
+Existence checks (B19) : PATCH et POST jugent l'existence sur l'arbre filtré ;
+PUT s'appuie déjà sur `SR_ERR_NOT_FOUND` sysrepo, pas sur la non-vacuité.
+Notifications (S03) : chaque abonné SSE reçoit une session RUNNING dédiée
+liée à son `sub` JWT ; le fanout distribue une copie filtrée par abonné,
+fail-closed (erreur de filtre ou arbre vide = événement droppé pour cet
+abonné seulement), session stoppée à `on_close`. Mapping (S21) : enum en
+flags binaires, `PUT(data)` = `CREATE|UPDATE`, PUT/PATCH/DELETE sur une
+cible operation → `NONE`. Gardes (S18) : `sub` vide et sessions NULL rejetés
+par les wrappers `set_user`/`check_operation`/`filter_data_read` ; le mapping
+direct `sub` → utilisateur NACM reste le choix propriétaire (2026-12-16),
+documenté dans `nacm.h`. Drains (S20) : échecs de drain change/NACM/
+notification journalisés en stderr au lieu d'être avalés. Écritures :
+enforcement du diff par sysrepo sur la session à utilisateur NACM (vérifié
+`sysrepo.c:4632`) ; RPC/actions : `rc_nacm_check_operation()` déjà câblé.
+Tests : mapping corrigé + gardes + intégration `set_user`/filtre dans
+`test/test_nacm.c`. Gates : 213/213, ctest 2/2, format, complexité 0,
+couches, doxygen, gcc16, e2e 11/11. Résidus : pas de test SSE
+multi-utilisateurs avec règles NACM installées (harnes routeur absent —
+couverture dynamique des règles à compléter en e2e) ; la découverte
+`/operations` et la liste des streams ne sont pas filtrées par
+utilisateur (métadonnées de schéma, pas de données).
 
 ```export
 Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
