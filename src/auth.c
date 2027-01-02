@@ -537,22 +537,35 @@ rc_aud_ok(jwt_t *jwt)
 	return ok;
 }
 
+/* Fetch a required string claim; empty values are rejected (an empty
+ * sub is no identity and would only fail later in rc_nacm_set_user()
+ * as a 500, so reject it here as 401). */
+static int
+rc_required_str_claim(jwt_t *jwt, const char *name, jwt_value_t *out)
+{
+	jwt_value_t claim = {
+		.type = JWT_VALUE_STR, .name = ( char * )name, .replace = 0,
+		.pretty = 0, .error = 0
+	};
+
+	if ((jwt_claim_get(jwt, &claim) != JWT_VALUE_ERR_NONE) ||
+	        !claim.str_val || (claim.str_val[0] == '\0')) {
+		return -1;
+	}
+	*out = claim;
+	return 0;
+}
+
 static int
 rc_extract(jwt_t *jwt, rc_identity_t *identity)
 {
-	jwt_value_t sub = {
-		.type = JWT_VALUE_STR, .name = "sub", .replace = 0, .pretty = 0,
-		.error = 0
-	};
-	jwt_value_t iss = {
-		.type = JWT_VALUE_STR, .name = "iss", .replace = 0, .pretty = 0,
-		.error = 0
-	};
+	jwt_value_t sub = {0};
+	jwt_value_t iss = {0};
 
-	if ((jwt_claim_get(jwt, &sub) != JWT_VALUE_ERR_NONE) || !sub.str_val) {
+	if (rc_required_str_claim(jwt, "sub", &sub) != 0) {
 		return -1;
 	}
-	if ((jwt_claim_get(jwt, &iss) != JWT_VALUE_ERR_NONE) || !iss.str_val) {
+	if (rc_required_str_claim(jwt, "iss", &iss) != 0) {
 		return -1;
 	}
 	if (!rc_aud_ok(jwt)) {

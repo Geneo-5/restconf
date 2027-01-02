@@ -304,6 +304,21 @@ Test(Auth, missing_sub_rejected)
 	free(tok);
 }
 
+Test(Auth, empty_sub_rejected)
+{
+	ensure_keys();
+	char *tok = mint("issuer-a", "", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0);
+
+	cr_assert_not_null(tok, "mint token with empty sub");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "empty sub rejected");
+	free(h);
+	free(tok);
+}
+
 Test(Auth, missing_exp_rejected)
 {
 	ensure_keys();

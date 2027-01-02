@@ -105,7 +105,7 @@ Les groupes transverses ajoutés après coup sont annexés en fin de backlog (sl
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
-| 01 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (in_progress), apply-in-flux (in_progress), filtered-reads (in_progress), filtered-notifications (blocked) |
+| 01 | nacm-8341 | NACM & JWT→utilisateur | active | apply-in-flux (in_progress), filtered-reads (in_progress), filtered-notifications (blocked) |
 | 02 | data-integrity | Intégrité des données et contrats (P1) | active | edit-target-cardinality (in_progress), validator-datastore-contract (in_progress), uri-query-parsing (in_progress), http-method-contract (in_progress), test-quality (in_progress), etag-sans-thread (in_progress), lock-probe-fail-open (todo), edit-preconditions-datastore (todo), preconditions-parsing (todo) |
 | 03 | test-strategy | Stratégie de test et gates | active | test-pyramid (in_progress), unit-oracles, integration-security, e2e-isolation, fuzz-sanitizers (in_progress), packaging-coverage |
 | 04 | protocol-residuals | Notifications, monitoring et contrats résiduels (P2) | active | notification-sse-contract (in_progress), monitoring-capability-matrix, http-wire-contract, notification-filter-exceptions (blocked), defaults-origin-metadata, datastore-inventory, yang-library-inventory, bearer-challenge-contract (in_progress) |
