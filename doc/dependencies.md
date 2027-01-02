@@ -6,8 +6,8 @@ en production).
 
 Les dépendances runtime sont construites par le bootstrap (`scripts/bootstrap.sh`) dans un préfixe
 de développement (`build-ext/install`) car la cible n'a pas de droits root. En déploiement,
-elles doivent être installées proprement (voir le point install-packaging dans
-`doc/roadmap/`).
+elles doivent être installées proprement (voir le point `supply-chain-deployment`
+dans `doc/roadmap/`).
 
 ## Dépenses (runtime)
 
@@ -29,8 +29,10 @@ Notes :
   ; le TLS est terminé par le reverse proxy en amont.
 - **libjwt** : construit avec `WITH_JSON_C=ON` contre le json-c système ; `WITH_GNUTLS=OFF`,
   `WITH_OPENSSL=ON`, `WITH_TESTS=OFF`.
-- **sysrepo** : construit avec notifd/plugins/mongo/redis désactivés,
-  `REPO_PATH` et `SHM_DIR` pointés vers `build-ext/install/{sysrepo-repo,shm}`
+- **sysrepo** : construit avec notifd/mongo/redis désactivés, mais avec
+  `ENABLE_EXAMPLES=ON` et `ENABLE_SYSREPO_PLUGIND=ON` pour le plugin oven utilisé
+  par le gate e2e. `REPO_PATH` et `SHM_DIR` pointés vers
+  `build-ext/install/{sysrepo-repo,shm}`
   (chemins de dev, jamais `/dev/shm` ni `/var/lib`). Chemins runtime surchargeables via
   `SYSREPO_REPOSITORY_PATH`, `SYSREPO_SHM_DIR`, `SYSREPO_PLUGINS_DIR`.
 - **json-c** : imposé par ffrouting sur la cible — ne pas introduire jansson ou
@@ -58,7 +60,7 @@ Notes :
 | clang-tidy | 21.1.8 (LLVM) | Analyse statique (cible `clang-tidy`) |
 | uncrustify | 0.78.1 | Formatage kernel-style (cibles `format` / `format-check`) |
 | lizard | 1.26.1 | Complexité cyclomatique (cible `complexity`, **CCN ≤ 10**) — venv dans `build-ext/lizard-venv`, créé par le bootstrap |
-| git | — | Bootstrap (clones épinglés) |
+| git | — | Bootstrap (versions par tags mutables) |
 | tar / build-essential | — | Bootstrap |
 
 ## Formatage
@@ -78,9 +80,12 @@ globalement.
 ## Bootstrap
 
 ```sh
-scripts/bootstrap.sh     # clones épinglés → libyang → nghttp2 → libjwt → sysrepo → venv lizard, préfixe build-ext/install
+scripts/bootstrap.sh     # versions par tags → libyang → nghttp2 → libjwt → sysrepo → venv lizard, préfixe build-ext/install
 ```
 
 Le bootstrap vit dans `scripts/bootstrap.sh` (versionné) et construit dans
-`build-ext/` (gitignoré). Il clone les dépendances épinglées si absentes et est
-idempotent. Ne jamais committer `build-ext/` ni `build/`.
+`build-ext/` (gitignoré). Il clone les dépendances manquantes par **tags
+mutables**, sans commit/signature vérifiée. Chaque exécution supprime aussi
+`$PREFIX/sysrepo-repo` et `$PREFIX/shm` : il n’est pas idempotent et ne doit pas
+être utilisé sur un état sysrepo à conserver. Ne jamais committer `build-ext/`
+ni `build/`.

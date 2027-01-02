@@ -1,26 +1,35 @@
 # audit-janvier-2027 — Relecture et audit statique du projet
 
-**Status:** active
+**Status:** archived
 **Created:** 2027-01-01
-**Archived:** —
+**Archived:** 2027-01-01
 
-Audit statique en lecture seule du HEAD `34c714b9997f6e685abebef48839895821ca8dec`
-sur la branche `muse/h2c`, daté du 2027-01-01 UTC. Le terme « CRT-C » est compris
-comme **CERT-C**.
+Rapport historique d’audit statique en lecture seule du HEAD
+`34c714b9997f6e685abebef48839895821ca8dec`, daté du 2027-01-01 UTC. Le HEAD de
+travail au moment de la passe documentaire est `e31b698fca7341324e6114693a36cbdeb4713b82`
+sur `muse/h2c` ; le commit suivant ne modifie que de la documentation. Les références
+de lignes et les constats doivent être révalidés sur ce HEAD avant une reprise code.
+Le terme « CRT-C » est compris comme **CERT-C**.
 
 **Limite importante :** aucun build, test, sanitizer ou gate n’a été exécuté pendant
 cette passe ; les dépendances de build étaient absentes. Les constats ci-dessous sont
 donc des constats statiques dans le code, pas des exploits dynamiquement reproduits.
 Les points dépendant de sysrepo, libyang, nghttp2, keyring ou du déploiement sont
 marqués **à vérifier**. Les dérogations déjà documentées par le propriétaire sont
-distinguées des écarts non justifiés. Le statut `in_progress` des points ci-dessous
-signifie que la consignation est faite mais que les corrections et reproductions
-restent à faire, pas que les failles sont corrigées.
+distinguées des écarts non justifiés. Les points sont `done` uniquement pour la
+consignation de l’audit : les corrections et reproductions restent dans les groupes
+actifs `security-remediation`, `data-integrity`, `protocol-residuals`,
+`test-strategy`, `documentation-reconciliation` et `self-audit`.
+
+> **Réorganisation 2027-01-01 :** ce rapport est une synthèse historique archivée. Les
+> chantiers actifs sont décomposés dans `security-remediation`, `data-integrity`,
+> `protocol-residuals`, `test-strategy`, `documentation-reconciliation` et
+> `self-audit` ; ne pas traiter les alias S/B/T comme des slugs roadmap.
 
 ## Items
 
 ### audit-securite — Failles de sécurité et exposition
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -34,8 +43,8 @@ est nécessaire avant de qualifier un impact d’exploit.
 | S03 | Critique | **Notifications SSE sans filtrage NACM par abonné.** L’ouverture authentifie puis libère l’identité; aucun utilisateur NACM n’est associé au subscriber. La session sysrepo de notification n’appelle pas `sr_nacm_set_user()` et le fanout diffuse le même arbre à tous. Les routes spéciales non qualifiées passent en outre par `rc_router_auth_only`, contrairement à la forme qualifiée. | `src/router.c:59-69`, `src/router.c:227-266`, `src/router.c:3936-3951`, `src/router.c:3985-4004`; `src/store.c:1288-1299` | CWE-862, CWE-200; RFC 8341 §§3.4.5–3.4.6; RFC 8040 §6 |
 | S04 | Élevée | **Audience JWT non validée.** Seuls `iss`, `sub` et `exp` sont exigés; aucun contrôle de `aud=restconf`. Un token signé pour un autre service peut être accepté si la sélection de clé réussit. | `src/auth.c:329-350`; `src/router.c:1905`; résidu documenté dans `doc/jwt-profile.md` | CWE-345, CWE-287; RFC 9068 §4; RFC 8725 §3.9 |
 | S05 | Élevée | **Sélection de clé et `kid` non conformes.** `kid` n’est jamais lu; le keyring cherche une description égale à l’algorithme au lieu de `<ALG>:<kid>`. `RC_ISS_MAX` vaut 31 alors que le profil documente 4095 octets pour `iss`. La rotation/révocation par génération n’est pas implémentée. | `src/auth.c:40`, `src/auth.c:168-188`, `src/auth.c:261-295`, `src/auth.c:431-440`; `doc/jwt-profile.md` | CWE-20, CWE-345; RFC 7515 §4.1.4; RFC 8725 §§3.8–3.10 |
-| S06 | Élevée, conditionnelle | **Over-read potentiel avec `keyctl_read()`.** Le backend keyring accepte `n > 0` sans vérifier `n <= cap`; si `keyctl_read()` retourne la taille totale du payload pour un buffer trop petit, cette longueur est passée à `jwks_create_fromkey()` sur le tampon stack. | `src/auth.c`, `rc_key_read()` et `rc_verify()`; tampon `RC_KEY_MAX = 512` | CWE-125; contrat `keyctl_read` à confirmer avec la version installée |
-| S07 | Élevée si backend fichier | **Traversée de chemin dans le backend fichier de clés.** Le chemin est construit avec `iss` brut; `../` peut sortir du répertoire de clés. Le backend est prévu pour les tests, mais peut être compilé en production avec le keyring désactivé. | `src/auth.c`, `rc_key_read()` backend fichier; `doc/jwt-profile.md:185-194`; `test/test_auth.c:35-54` | CWE-22, CWE-73 |
+| S06 | Élevée, conditionnelle | **Over-read potentiel avec `keyctl_read()`.** Le backend keyring accepte `n > 0` sans vérifier `n <= cap`; si `keyctl_read()` retourne la taille totale du payload pour un buffer trop petit, cette longueur est passée à `jwks_create_fromkey()` sur le tampon stack. | `src/auth.c:169-194`, `src/auth.c:444-505`; tampon `RC_KEY_MAX = 512` (`src/auth.c:41`) | CWE-125; contrat `keyctl_read` à confirmer avec la version installée |
+| S07 | Élevée si backend fichier | **Traversée de chemin dans le backend fichier de clés.** Le chemin est construit avec `iss` brut; `../` peut sortir du répertoire de clés. Le backend est prévu pour les tests, mais peut être compilé en production avec le keyring désactivé. | `src/auth.c:261-295`; `doc/jwt-profile.md:185-194`; `test/test_auth.c:35-54` | CWE-22, CWE-73 |
 | S08 | Élevée | **Corps non authentifié non borné et absence de budget global.** Pour un token absent/invalide, le corps peut être lu puis jeté sans contrôle de taille. Les routes publiques `OPTIONS` et `host-meta` assemblent jusqu’à 1 Mio par stream; 64 connexions × 16 streams peuvent atteindre environ 1 Gio sans budget global. | `src/router.c:1856-1881`, `src/router.c:1864-1869`, `src/router.c:4043-4050`; `src/http.h:22`, `src/http.h:87-92`; `src/http.c:496-529` | CWE-400, CWE-770; RFC 8040 §12 |
 | S09 | Élevée | **Écritures NACM pouvant bloquer toute la boucle.** NACM utilise `SR_SUBSCR_NO_THREAD`; `sr_apply_changes()` est synchrone et le drain n’a lieu qu’au début d’une requête. Une écriture RESTCONF vers `ietf-netconf-acm` peut attendre le timeout de callback et bloquer les autres connexions. | `src/nacm.c:60-75`; `src/router.c:2393-2400`, `src/router.c:4083-4088`; caveat `src/nacm.h:66-73` | CWE-400; RFC 8341 §3.2.5 |
 | S10 | Moyenne | **Authentification tardive / oracle de schéma.** GET, mutations, queries RPC et HEAD SSE valident le chemin, la query ou le schéma avant l’authentification. Sans token, des réponses 400/404/405 peuvent précéder le 401 et révéler modules, chemins ou RPC. | `src/router.c:2260-2286`, `src/router.c:3295-3297`, `src/router.c:3395-3407`, `src/router.c:3468-3503`, `src/router.c:3943-3947`, `src/router.c:4057-4062` | CWE-200, CWE-204, CWE-862; RFC 8040 §7.1; RFC 6750 §2.1 |
@@ -46,16 +55,16 @@ est nécessaire avant de qualifier un impact d’exploit.
 | S15 | Moyenne | **Préconditions HTTP appliquées aux streams SSE.** Un GET SSE peut recevoir 304 avec le provider conservé, ou 412 avec corps et stream simultanément; le retour de `nghttp2_submit_response2()` est ignoré. | `src/router.c:1692-1738`, `src/router.c:3935-3980`; `src/http.c:724-745`, `src/http.c:896-915` | CWE-400, CWE-772; RFC 9110 §13.2.2; RFC 8040 §6 |
 | S16 | Moyenne | **Fuites et rétention de ressources HTTP/SSE.** À l’arrêt, `free(conns)` est appelé sans `rc_conn_teardown()` pour les connexions actives; le sweep idle ignore les connexions streaming. `rc_flush()` est ignoré dans le pump. | `src/http.c:1474-1500`, `src/http.c:1567-1611` | CWE-400, CWE-772 |
 | S17 | Moyenne | **Signaux fatals ignorés.** `rc_ignore_other_signals()` positionne `SIG_IGN` pour tous les signaux catchables non gérés, notamment `SIGSEGV`, `SIGBUS` et `SIGABRT`. Une erreur mémoire ou une assertion peut ainsi ne pas produire l’arrêt attendu. | `src/http.c:1280-1312` | CWE-755; comportement plateforme à vérifier |
-| S18 | Conditionnelle | **Mapping direct de `sub` vers l’utilisateur NACM.** Une chaîne `sub` vide est acceptée et `sub` est passé tel quel à `sr_nacm_set_user()`. Si un émetteur peut asserter `sub=root`, un JWT peut obtenir les privilèges de recovery. Les tests e2e utilisent effectivement `SUBJECT = "root"`. | `src/auth.c`, extraction de `sub`; `src/router.c:1905`; `test/e2e/conftest.py` | CWE-269, CWE-862; RFC 8341 §3.3.3; **choix local à documenter/reconsidérer, exploitation non démontrée** |
-| S19 | Faible, conditionnelle | **Clé HMAC non effacée.** Les tampons stack/hex contenant la clé ne sont pas cleanse. | `src/auth.c`, `rc_key_read()`, `rc_auth_validate()` et backend fichier | CWE-312; impact conditionnel à une divulgation mémoire ou un core dump |
+| S18 | Conditionnelle | **Mapping direct de `sub` vers l’utilisateur NACM.** Une chaîne `sub` vide est acceptée et `sub` est passé tel quel à `sr_nacm_set_user()`. Si un émetteur peut asserter `sub=root`, un JWT peut obtenir les privilèges de recovery. Les tests e2e utilisent effectivement `SUBJECT = "root"`. | `src/auth.c:379-406`; `src/router.c:1905`; `test/e2e/conftest.py:34-38` | CWE-269, CWE-862; RFC 8341 §3.3.3; **choix local à documenter/reconsidérer, exploitation non démontrée** |
+| S19 | Faible, conditionnelle | **Clé HMAC non effacée.** Les tampons stack/hex contenant la clé ne sont pas cleanse. | `src/auth.c:169-194`, `src/auth.c:261-295`, `src/auth.c:487-505` | CWE-312; impact conditionnel à une divulgation mémoire ou un core dump |
 | S20 | Moyenne | **Erreurs de drain ignorées.** Les erreurs de drain NACM, notifications et changements sont converties en `(void)`; le serveur peut continuer avec des règles NACM ou des ETags obsolètes. | `src/router.c:289-295`, `src/router.c:4080-4088` | CWE-703, CWE-754 |
 | S21 | Moyenne, latent | **Mapping NACM incorrect.** `PUT(data)` est mappé seulement à `CREATE` au lieu de create+update; les mappings `PUT(operation)` et `DELETE(operation)` ne correspondent pas à la table RFC. La fonction pure n’est pas appelée par le routeur, donc l’impact runtime reste à établir. Les tests entérinent le mapping. | `src/nacm.c:26-55`; `test/test_nacm.c:55-85` | CWE-863; RFC 8341 §3.2.3 |
 | S22 | Moyenne | **Boucle HTTP monopolisable par un client.** La lecture part jusqu’à `EAGAIN` et le deadline d’écriture de 5000 ms est réinitialisé à chaque `EAGAIN`; un expéditeur continu ou un client lent peut ainsi monopoliser la boucle principale. | `src/http.c:817-849`, `src/http.c:1003-1040` | CWE-400, CWE-770; RFC 8040 §12 |
 | S23 | Faible à moyenne | **Validation JWT dupliquée.** Le gate de corps et le handler peuvent tous deux valider le JWT, amplifiant le coût CPU/keyring sur les requêtes authentifiées. | `src/router.c:1856-1881` et `rc_router_flux_begin()` | CWE-400; optimisation à mesurer |
-| S24 | Conditionnelle | **Contrôles NACM délégués au backend.** Les lectures délèguent le filtrage à `sr_get_data()` et les fonctions maison `rc_nacm_filter_data_read()`/`rc_nacm_map_op()` ne sont pas appelées par le routeur; la conformité effective des lectures, diffs et RPC doit être vérifiée dans sysrepo. | `src/store.c:141-170`; `src/nacm.c`; `src/router.c:3319` | CWE-862; RFC 8341 §§3.2.3–3.2.5, §§3.4.1–3.4.6; **à vérifier** |
+| S24 | Conditionnelle | **Contrôles NACM délégués au backend.** Les lectures délèguent le filtrage à `sr_get_data()` et les fonctions maison `rc_nacm_filter_data_read()`/`rc_nacm_map_op()` ne sont pas appelées par le routeur; la conformité effective des lectures, diffs et RPC doit être vérifiée dans sysrepo. | `src/store.c:141-170`; `src/nacm.c:26-56`; `src/router.c:3319-3326` | CWE-862; RFC 8341 §§3.2.3–3.2.5, §§3.4.1–3.4.6; **à vérifier** |
 
 ### audit-bugs — Bugs mémoire, HTTP, édition et datastores
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -81,7 +90,7 @@ dépendants du backend.
 | B14 | **Guillemets XPath.** Les valeurs contenant à la fois guillemet simple et guillemet double sont refusées dans un chemin, mais l’encodeur peut choisir un guillemet sans rejeter ce cas et produire une ancre XPath invalide. | `src/store.c:446-470`; `src/encode.c:2414-2421` | RFC 8040 §3.5.3 |
 | B15 | **Normalisation URI ambiguë.** Les segments vides et doubles `/` sont ignorés; un nom top-level non préfixé résout le premier module implémenté sans rejeter l’ambiguïté. | `src/store.c:495-510`, `src/store.c:867-885` | CWE-20; risque de divergence proxy/serveur |
 | B16 | **Defaults YANG absents mal gérés.** `SR_ERR_NOT_FOUND` devient 404 avant matérialisation du défaut; `eff_wd` est calculé avant `rc_encode_materialize_leaf_default()` et les erreurs de matérialisation sont ignorées. | `src/router.c:2015-2024`, `src/router.c:2111-2122` | RFC 8040 §3.5.4 |
-| B17 | **Remplacement operational non atomique.** `rc_store_push_oper()` arrête l’ancien `caps_session` avant de créer/appliquer le nouveau push; en cas d’échec, l’ancien état operational est perdu et `caps_session` reste `NULL`. Le push utilise `sr_edit_batch()`/`sr_apply_changes()` plutôt que `sr_push_oper_data()`, dont le contrat sysrepo reste à confronter. | `src/store.c:241-278` | CWE-703; contredit le contrat « atomic » de `src/store.h:130-140` |
+| B17 | **Remplacement operational non atomique.** `rc_store_push_oper()` arrête l’ancien `caps_session` avant de créer/appliquer le nouveau push; en cas d’échec, l’ancien état operational est perdu et `caps_session` reste `NULL`. Le push utilise `sr_edit_batch()`/`sr_apply_changes()` plutôt que `sr_push_oper_data()`, dont le contrat sysrepo reste à confronter. | `src/store.c:241-278` | CWE-703; contredit le contrat « atomic » de `src/store.h:111-118` |
 | B18 | **Vérification de verrou fail-open.** `rc_router_edit_refuse_locked()` continue si `rc_store_running_locked()` retourne `-1`. | `src/router.c:3061-3070`; `src/store.c:1337-1348` | CWE-703 |
 | B19 | **Existence checks filtrés par NACM.** Les checks POST/PUT utilisent des lectures filtrées; une ressource existante masquée peut être traitée comme absente. | `src/router.c:2552-2564`, `src/router.c:2597-2617` | RFC 8341 §3.2.5; RFC 9110 §13.2.2; **à vérifier** |
 | B20 | **Négociation des médias non conforme.** `strstr(item, "q=")` et `strtod(..., NULL)` ne valident pas complètement les paramètres; `q=0` peut sélectionner JSON au lieu de refuser la représentation; la priorité wildcard/spécifique est incorrecte et des suffixes après espace sont acceptés. | `src/encode.c:28-44`, `src/encode.c:65-80`, `src/encode.c:135-174` | RFC 9110 §12.5.1; RFC 8040 §5.2; CWE-20 |
@@ -105,7 +114,7 @@ dépendants du backend.
 | B38 | **Construction du resource streams à vérifier.** `rc_encode_streams_add_netconf()` peut créer deux fois la clé `name`; sans `external-url`, l’URI du stream est aussi relative au lieu d’une URI absolue. | `src/encode.c:1325-1335`; `src/router.c:198-207` | RFC 8040 §6.2; type YANG `inet:uri`; **à vérifier avec libyang** |
 
 ### audit-rfc — Matrice de conformité et écarts à valider
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -146,7 +155,7 @@ URI relatives/absolues SSE et absence de corps sur 304. Les textes des errata EI
 doivent être confrontées aux pages RFC Editor.
 
 ### audit-doc — Incohérences entre documentation et sources
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -157,20 +166,21 @@ doivent être confrontées aux pages RFC Editor.
 | `doc/jwt-profile.md` | Challenge dit en attente alors qu’il est implémenté; backend fichier décrit comme `hex(iss)` + `<ALG>_<kid>` alors que le code utilise `iss` brut et seulement `RESTCONF_JWT_ALG`; NCID décrit comme hardcodé à 0 alors que `id->nc_id` est transmis via `rc_store_session_set_orig()`; la liste des claims requis dans `src/auth.h` ne contient pas `aud`; `client_id` est présenté comme requis alors que RFC 9068 §2.2 le classe OPTIONAL. |
 | `README.md` | Présente intégration, e2e et fuzzing comme restant à réaliser alors que `test/e2e/`, la CI e2e et `fuzz/` existent. |
 | Groupe `nacm-8341` | `filtered-reads` est `done` mais son texte dit `in_progress`; `apply-in-flux` est `done` et affirme que la table est exacte alors que le mapping PUT du code est incorrect; `filtered-notifications` est `blocked` alors que SSE est exposé; les lignes 120-123 disent 401 sans corps alors que RFC 8040 §7.1 et le code incluent 401 (l’exception est 403). |
-| Groupe `profile-actions` | `bearer-401-challenge` est `in_progress` et la documentation dit en attente alors que le code existe; `notification-sse` est `todo` alors qu’une implémentation SSE partielle existe. |
+| Groupe `profile-actions` | `bearer-401-challenge` est `in_progress` et la documentation dit en attente alors que le code existe. |
+| Groupe `notification-actions` | `notification-sse` est `todo` alors qu’une implémentation SSE partielle existe. |
 | `doc/coverage-2027-01-01.md` | Mentionne un RPC `xfail(strict)` alors que le `test/e2e/test_e2e_oven.py` actuel n’en a plus; le rapport est antérieur au HEAD et ne doit pas être présenté comme une mesure actuelle. |
 | `doc/abstractions.md` | Affirme « aucun JSON/XML maison », contredit par l’enveloppe SSE manuelle de `src/encode.c`. |
 | `src/main.c:10-12`, `src/router.c:24-29` | Les commentaires disent que edit/RPC et erreurs structurées ne sont pas câblés et que toute query de mutation est rejetée, alors que les flux existent et que `insert`/`point` sont acceptés par `rc_router_edit_query_allowed()`. |
 | `AGENTS.md` | Mentionne des tests unitaires cmocka alors que CMake et la CI utilisent Criterion (`CMakeLists.txt:241-249`; `.github/workflows/ci.yml`). |
 | `doc/dependencies.md`, `test/test_integration.c` | Affirment que les exemples/plugins sysrepo sont désactivés alors que `scripts/bootstrap.sh:71-75` active `ENABLE_EXAMPLES` et `ENABLE_SYSREPO_PLUGIND`, et que le gate e2e en dépend. |
 | Archives de roadmap | Se contredisent sur NO_THREAD/worker, `nc-id`, exposition des datastores et `operation-uri` (marqué `done` alors que le texte demande encore des corrections). |
-| `doc/architecture.md:174-180`, `src/store.h:130-140` | Affirment un remplacement operational atomique alors que `src/store.c:241-278` arrête l’ancien push avant de valider le nouveau. |
+| `doc/architecture.md:174-180`, `src/store.h:111-118` | Affirment un remplacement operational atomique alors que `src/store.c:241-278` arrête l’ancien push avant de valider le nouveau. |
 | `src/router.h:9-12` | Promet un 401 uniforme alors que les chemins/queries/datastores sont validés avant `rc_router_flux_begin()`. |
 | `packaging/restconf.conf`, `doc/reverse-proxy.md` | L’exemple `external-url` avec `/restconf` est incompatible avec la concaténation `external_url + root` du routeur (duplication du préfixe). |
 | `packaging/systemd/restconf.service`, options CMake | L’unité code en dur `/usr/sbin/restconf`, `/etc/restconf` et `/var/lib/restconf` alors que CMake permet de changer ces chemins; `ReadWritePaths` ne couvre pas les chemins sysrepo nécessaires. |
 
 ### audit-tests — Tests, CI, scripts et supply chain
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 
@@ -200,7 +210,7 @@ doivent être confrontées aux pages RFC Editor.
 | T22 | **Tests e2e fragiles et état partagé.** Les tests partagent running/candidate et acceptent plusieurs codes d’erreur pour une lecture seule; cela peut laisser passer un RPC sans effet ou une erreur incorrecte. | `test/e2e/test_e2e_oven.py:57-77`, `:88-94`, `:104-142` | CWE-754; isolation et assertions à renforcer |
 
 ### audit-priorites — Priorisation et reproductions attendues
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** non
 

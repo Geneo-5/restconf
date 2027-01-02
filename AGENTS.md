@@ -94,7 +94,7 @@ Packaging : `scripts/make-deb.sh <build-dir> <output.deb>` (dpkg-deb, pas de deb
 
 ## CI
 
-`.github/workflows/ci.yml` : format → build/smoke → tests unitaires Criterion → static → sanitize ; cache du bootstrap. La couverture unitaire est partielle ; intégration, e2e et fuzzing restent dans le groupe `tests`. Ne pas prétendre à une couverture qui n'existe pas.
+`.github/workflows/ci.yml` : format → build/smoke → tests unitaires Criterion → static → sanitize ; cache du bootstrap. La couverture unitaire est partielle. Les tests d’intégration, la gate e2e et les fuzzers locaux existent, mais les fuzzers ne constituent pas une gate CI. Voir `doc/testing.md`. Ne pas prétendre à une couverture qui n'existe pas.
 
 ## Modèle de threads
 
@@ -161,11 +161,11 @@ grep -P "^sr_edit_batch\t" /tmp/tags/external.tags
 - **Complexité cyclomatique** : **CCN ≤ 10** imposé dès maintenant — cible `complexity` (lizard) en gate ; ne pas contourner en gonflant les fonctions.
 - **Build** : out-of-source uniquement ; Release par défaut ; C11 ; pas d'extensions.
 - **Pas de TLS dans le processus** — le proxy termine le HTTPS. Ne jamais ajouter de certificats/clés au serveur.
-- **Dépendances** : construites par `scripts/bootstrap.sh` dans `build-ext/install` ( chemins bakés vers `build-ext/install/{sysrepo-repo,shm}` ). En déploiement, installation propre requise (point install-packaging). Ne jamais committer `build-ext/` ou `build/`.
+- **Dépendances** : construites par `scripts/bootstrap.sh` dans `build-ext/install` ( chemins bakés vers `build-ext/install/{sysrepo-repo,shm}` ). En déploiement, installation propre requise (point `supply-chain-deployment`). Ne jamais committer `build-ext/` ou `build/`.
 - **json-c imposé par ffrouting** — ne pas introduire jansson ni autre parser JSON.
 - **JSON et XPath** : jamais de préfixe — toujours le nom de module complet (`test-userord:parent`, `/test-userord:parent/nested-ll[.='v2']`). Les préfixes déclarés dans un module YANG (`prefix tu;`) ne servent qu'à la représentation XML/YIN, jamais dans les données ni les chemins.
-- **Profil JWT défini** dans `doc/jwt-profile.md` : HMAC configurable (défaut HS256) dans un user keyring, sélection de l'émetteur par `iss` et de la clé par le `kid` protégé avec une description `<ALG>:<kid>`, rotation des clés toutes les 5 min et expiration noyau après 10 min, `aud` attendu `restconf`, identité = `sub`, pin `typ` = `at+jwt`, tolérance d'horloge 0. Le 401 sans token n'a pas de code d'erreur Bearer ; un token invalide reçoit `error="invalid_token"`. La documentation distingue les décisions du propriétaire des éléments encore non implémentés. Ne pas contourner le profil ; toute évolution passe par le propriétaire. Même chose pour le mapping JWT→utilisateur NACM (point `map-identity`) et l'audit ANSSI clause-par-clause (point `ansi-audit`) : utiliser les blocs `export` des fichiers de la roadmap plutôt que d'inventer.
-- **Pas de numérotation de clauses ANSSI** tant que l'audit ansi-audit n'est pas fait.
+- **Profil JWT défini** dans `doc/jwt-profile.md` : HMAC configurable (défaut HS256) dans un user keyring ; **cible** de sélection de l'émetteur par `iss` et de la clé par le `kid` protégé avec une description `<ALG>:<kid>` (état actuel : `iss` + algorithme, `kid` non lu), rotation des clés toutes les 5 min et expiration noyau après 10 min, `aud` attendu `restconf` (non validé actuellement), identité = `sub`, pin `typ` = `at+jwt`, tolérance d'horloge 0. Le 401 sans token n'a pas de code d'erreur Bearer ; un token invalide reçoit `error="invalid_token"`. La documentation distingue les décisions du propriétaire des éléments encore non implémentés. Ne pas contourner le profil ; toute évolution passe par le propriétaire. Même chose pour le mapping JWT→utilisateur NACM (point `map-identity`) et l'audit ANSSI clause-par-clause, qui reste à faire (point `supply-chain-deployment`) : utiliser les blocs `export` des fichiers de la roadmap plutôt que d'inventer.
+- **Pas de numérotation de clauses ANSSI** tant que l'audit ANSSI clause-par-clause n'est pas fait ; `cmake/ANSSI.cmake` contient une trace de flags existante, pas un audit complet.
 
 ## Roadmap
 
@@ -184,7 +184,7 @@ réponse consignée dans Q&A.
 
 ## Tests
 
-Stratégie (décision propriétaire, 2026-12-16) : **multiplier les stratégies** — unitaires (cmocka), intégration (serveur h2c réel contre le repo sysrepo de dev), e2e scripté en gate, fuzzing sur la sérialisation/désérialisation (libFuzzer via clang), sanitizers (`-DRESTCONF_SANITIZE=ON`) en gate. Voir le groupe tests dans `doc/roadmap/`. Ne pas prétendre à une couverture qui n'existe pas.
+Stratégie (décision propriétaire, 2026-12-16) : **multiplier les stratégies** — unitaires (Criterion), intégration (serveur h2c réel contre le repo sysrepo de dev), e2e scripté en gate, fuzzing sur la sérialisation/désérialisation (libFuzzer via clang), sanitizers (`-DRESTCONF_SANITIZE=ON`) en gate. Voir `doc/testing.md`, le groupe `test-strategy` dans `doc/roadmap/` et le protocole `doc/agent-audit.md`. Ne pas prétendre à une couverture qui n'existe pas.
 
 ## Fin de point de roadmap
 

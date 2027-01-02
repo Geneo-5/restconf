@@ -1,0 +1,180 @@
+# security-remediation — Sécurité, mémoire et exposition (P0)
+
+**Status:** active
+**Created:** 2027-01-01
+**Archived:** —
+
+Chantiers dérivés du rapport `audit-janvier-2027`. Les identifiants S/B/T sont des
+alias historiques du tableau d’audit ; chaque point ci-dessous possède son slug
+stable. Les constats sont statiques : aucune reproduction dynamique n’est revendiquée.
+Cette passe ne modifie pas le code ; les exports demandés sont des revues en lecture
+seule avec livrable de correctif/tests à valider dans un environnement de build.
+
+## Items
+
+### http2-sse-memory — Cycle de vie HTTP/2, SSE et ownership mémoire
+**Status:** in_progress
+**Complexity:** complex
+**Export:** oui
+
+Couvrir les alias `S01`, `S02`, `S15`, `S16`, `B01`, `B02` et `B33` : provider HTTP/2
+valide jusqu’à EOF/`on_stream_close`, double free SSE, préconditions sur streams,
+arrêt sans teardown, fuite du pré-vol et perte du pointeur `realloc`, ownership du
+corps et du flag d’arrêt. Livrable : correctif de cycle de vie et tests ASan avec
+réponse > 65535 octets, `WINDOW_UPDATE` différé, `RST_STREAM` et fermeture SSE.
+
+```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
+roadmap. Passe en lecture seule : aucun build, test, sanitizer ou gate.
+Projet : serveur RESTCONF en C, h2c/nghttp2, sysrepo/libyang, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82. Passe en lecture seule : ne modifier aucun fichier et ne
+lancer aucun build/test. Le rapport historique est le groupe `audit-janvier-2027` ; les alias sont
+S01/S02/S15/S16/B01/B02/B33.
+Contexte : provider attaché à s->mem_body, slots libérés après rc_flush, on_close SSE
+et ownership de provider->user, fuites sur pré-vol/realloc et arrêt des connexions.
+Question : vérifie le cycle de vie sur EOF, flow control, RST_STREAM, close et flush,
+et propose les invariants de ownership et les tests ASan nécessaires. Distingue
+constat statique et reproduction requise. Livrable : tableau preuve fichier:ligne,
+correctif proposé et matrice de tests, sans qualifier d’exploit non reproduit.
+```
+
+### jwt-keyring-audience — JWT, audience, clés et backend fichier
+**Status:** in_progress
+**Complexity:** complex
+**Export:** oui
+
+Couvrir `S04`–`S07` et `S19` : `aud=restconf` absent du contrôle, `kid` non lu,
+sélection par algorithme au lieu de `<ALG>:<kid>`, `RC_ISS_MAX` limité à 31,
+`keyctl_read()` avec retour supérieur au tampon, traversée du backend fichier et
+clé HMAC non effacée. Livrable : matrice de tests JWT/clés et correctifs d’authentification
+à valider sur keyring Linux et backend test/CI.
+
+```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
+roadmap. Passe en lecture seule : aucun build, test, sanitizer ou gate.
+Tu es un expert JWT/OAuth et keyring Linux. Lecture seule, aucun build/test.
+Contexte : RESTCONF derrière proxy TLS ; profil HMAC local documenté comme dérogation.
+Le code exige actuellement iss/sub/exp, ne lit pas kid et recherche la description
+RESTCONF_JWT_ALG ; le backend fichier utilise iss brut. Lis src/auth.c et
+doc/jwt-profile.md, RFC 9068 §§2/4, RFC 8725 §§3.8–3.11, RFC 7515 §4.1.4 et
+RFC 6750 §§2–3. Alias S04–S07/S19. Question : quelles validations, bornages et tests
+sont nécessaires pour aud, kid, rotation, issuers longs, keyctl_read > tampon,
+traversée et effacement des clés ? Livrable : constats avec lignes, correctifs et
+oracles 401/sélection de clé, sans présenter la dérogation HMAC comme conformité.
+```
+
+### nacm-notifications — NACM, recovery et notifications par abonné
+**Status:** in_progress
+**Complexity:** complex
+**Export:** oui
+
+Couvrir `S03`, `S18`, `S20`, `S21`, `S24`, `B19` et `B36` : absence de filtrage NACM
+par abonné SSE, mapping direct de `sub` et recovery, erreurs de drain ignorées,
+mapping PUT incorrect mais latent, contrôles délégués à sysrepo, existence checks
+filtrés et defaults matérialisés après filtrage. Livrable : matrice lecture/écriture/
+RPC/action/notification avec utilisateurs non recovery et tests d’autorisation.
+
+```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
+roadmap. Passe en lecture seule : aucun build, test, sanitizer ou gate.
+Tu es un expert NACM RFC 8341 et sysrepo 5.5.2. Lecture seule, aucun build/test.
+Contexte : JWT sub est passé à sr_nacm_set_user ; SSE expose un fanout sans utilisateur
+par abonné ; NACM utilise NO_THREAD et le drain est fait en tête de requête. Lis
+src/nacm.c, src/store.c, src/router.c et le rapport audit-janvier-2027. Alias
+S03/S18/S20/S21/S24/B19/B36. RFC 8341 §§3.2–3.4 et RFC 8639 §§2.1/2.7.
+Question : vérifie les chemins lecture/édition/RPC/action/notification, recovery,
+defaults après filtrage et exceptions des abonnements. Livrable : matrice avec preuves
+fichier:ligne, risques statiques/conditionnels et tests non-root, sans présumer que
+le filtrage de lecture autorise les écritures.
+```
+
+### http-resource-deployment — Budgets, authentification et exposition
+**Status:** in_progress
+**Complexity:** complex
+**Export:** oui
+
+Couvrir `S08`–`S10`, `S13`, `S14`, `S17` et `S22`–`S23` : corps non authentifié non
+borné, absence de budget global, blocage des écritures NACM, authentification tardive,
+h2c potentiellement exposé, socket Unix, signaux fatals ignorés, clients lents et
+double validation JWT. Livrable : budgets, ordre d’authentification et tests de
+résistance aux clients lents/exposition.
+
+```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
+roadmap. Passe en lecture seule : aucun build, test, sanitizer ou gate.
+Tu es un expert sécurité HTTP/2 et durcissement de service C. Lecture seule.
+Contexte : h2c est derrière un proxy TLS mais le bind accepte des adresses arbitraires ;
+les corps ont une limite par stream et pas de budget global. Lis src/http.c,
+src/router.c, src/config.c et packaging/restconf.conf. Alias S08–S10/S13/S14/S17/S22/S23.
+RFC 8040 §§2.1–2.5/7.1/12, RFC 6750 §1 et RFC 9113 §6.9.2. Question : quels budgets,
+quel ordre d’authentification, quelle isolation loopback/socket Unix et quels tests
+anti-DoS sont requis ? Livrable : constats avec lignes et plan de tests, en distinguant
+risque de déploiement conditionnel et faille de code.
+```
+
+### gate-integrity — Intégrité des gates de test
+**Status:** in_progress
+**Complexity:** complex
+**Export:** oui
+
+Couvrir `T01`–`T04` et `T21` : pipeline fuzz masquant le statut, leaks désactivés,
+CTest pouvant réussir sans tests, gates statiques non bloquants et AFL sans détection
+des hangs. Livrable : gates fail-closed avec codes de sortie, nombre de tests/skips,
+`pipefail`, LSan et timeouts.
+
+```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
+roadmap. Passe en lecture seule : aucun build, test, sanitizer ou gate.
+Tu es un expert CI et fuzzing. Lecture seule, aucun build/test. Lis scripts/fuzz.sh,
+scripts/afl-fuzz.sh, .github/workflows/ci.yml, CMakeLists.txt et scripts/layer-check.sh.
+Alias T01–T04/T21. Question : pour chaque job, quel code de sortie peut produire un vert
+malgré zéro test, skip, crash, hang, leak ou échec d’outil ? Livrable : tableau
+job → preuve fichier:ligne → code de sortie → correction fail-closed. Ne pas exécuter
+les gates et ne pas prétendre qu’ils sont verts.
+```
+
+### supply-chain-deployment — Supply chain et deployment
+**Status:** in_progress
+**Complexity:** complex
+**Export:** oui
+
+Couvrir `T05`–`T11` et `T18` : tags mutables et actions non épinglées, bootstrap
+destructeur, `eval` dans setup.sh, DESTDIR ne confinant pas sysrepo, paquet de
+production incomplet, gate e2e destructeur/exposé, systemd incompatible et clés de
+test non ignorées. Livrable : checklist de deployment isolé et corrections de scripts/
+packaging à valider dans une VM ou un conteneur.
+
+```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
+roadmap. Passe en lecture seule : aucun build, test, sanitizer ou gate.
+Tu es un expert supply chain et packaging Linux. Lecture seule, aucun build/test ni
+modification du système. Lis scripts/bootstrap.sh, scripts/setup.sh, scripts/e2e-gate.sh,
+CMakeLists.txt, packaging/ et .github/workflows/ci.yml. Alias T05–T11/T18.
+Question : quels risques de commande, de modification de l’hôte, de secrets et de
+paquet non autonome ? Livrable : checklist DESTDIR/conteneur, dépendances et systemd,
+avec références exactes et aucun test destructeur sur l’hôte.
+```
+
+**Q&A**
+
+| Date | De | Question | Réponse |
+|---|---|---|---|
+| 2027-01-01 | Audit | Les alias S/B/T sont-ils des slugs roadmap ? | Non : ce sont des alias historiques du rapport ; les slugs des points ci-dessus sont les identifiants de travail. |

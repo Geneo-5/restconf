@@ -41,9 +41,11 @@ cmake --build build --target clang-tidy
 cmake --build build --target complexity
 ```
 
-La CI exécute aussi les tests unitaires Criterion et les sanitizers. La
-couverture unitaire est partielle ; les tests d’intégration, e2e et fuzzing
-restent à réaliser. Pour lancer les tests unitaires configurés dans le build :
+La CI exécute les tests unitaires Criterion, une gate e2e pytest/HAProxy et les
+sanitizers. Des fuzzers locaux existent, mais ils ne constituent pas une gate CI
+et la couverture fonctionnelle reste partielle. La stratégie détaillée est dans
+[doc/testing.md](doc/testing.md) ; le rapport de couverture daté est historique.
+Pour lancer les tests unitaires configurés dans le build :
 
 ```sh
 ctest --test-dir build --output-on-failure
@@ -67,4 +69,6 @@ dans sysrepo. Les options de déploiement sont décrites dans
 - [Profil JWT](doc/jwt-profile.md)
 - [Couches d’abstraction et risques](doc/abstractions.md)
 - [Dépendances](doc/dependencies.md)
+- [Stratégie de test](doc/testing.md)
+- [Auto-audit des agents](doc/agent-audit.md)
 - [Roadmap](doc/roadmap/README.md)

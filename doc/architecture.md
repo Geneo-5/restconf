@@ -43,7 +43,8 @@ thread 1 — boucle h2c (src/http.c)
 
 événements sysrepo — cible : SR_SUBSCR_NO_THREAD + event pipe dans la boucle
   principale seulement pour les callbacks compatibles ; `oper get` synchrone
-  peut exiger un second thread (le code courant n’a pas le chemin notifications)
+  peut exiger un second thread ; le SSE de base et les notifications sysrepo
+  existent, mais les profils complets restent à finir
   SSE RFC 8040, abonnements RFC 8639/8650, YANG-Push RFC 8641 (cible)
   RFC 8640 hors périmètre : pas d’endpoint NETCONF co-localisé
   ▼
@@ -74,7 +75,7 @@ sysrepo (repo + shm)  ←→  libyang (compilation/validation/encodage)
 | **RFC 6415** | Web Host Metadata | Découverte `/.well-known/host-meta` | **suivi** — avec RFC 8040 §3.1 |
 | **RFC 10099** | YANG Metadata Annotation for the Immutable Flag | Métadonnée `immutable`, `with-immutability`, datastores valides et NACM | **résidu backend acté** — non supporté par le sysrepo actuel ; contrôle à chaque mise à jour de sysrepo |
 | **RFC 10016** | System-Defined Configuration | Datastore `system` utilisé par RFC 10099 §3 et mise à jour de RFC 8342 | **résidu backend acté** — absent du profil sysrepo actuel ; contrôle à chaque mise à jour |
-| **ANSSI-PA-073 v1.2** | Règles de programmation C sécurisées | Durcissement ; trace consignée dans cmake/ANSSI.cmake | **suivi** — audit fait ; identité/intégrité des dépendances, politique de logs, privilèges = ouverts pour install-packaging |
+| **ANSSI-PA-073 v1.2** | Règles de programmation C sécurisées | Durcissement ; trace de flags consignée dans cmake/ANSSI.cmake | **suivi** — trace de flags existante, mais aucun audit ANSSI clause-par-clause complet ; identité/intégrité des dépendances, politique de logs et privilèges = ouverts pour `supply-chain-deployment` |
 
 RFC 7953 n’est pas une référence de ce projet : il s’agit de « Calendar Availability ».
 
@@ -96,8 +97,10 @@ particulier :
 - les RPC utilisent `/operations/<operation>` et les actions la forme RFC 8040
   `/data/<data-resource-identifier>/<action>` (RFC 8040 §3.6) ; toute forme
   dérivée sous `/ds` reste une interprétation à vérifier (RFC 8527 §3.1–§3.2) ;
-- `with-origin` vise operational ou les datastores `/ds` dont l’identité
-  dérive de operational, pas `/data` en soi (RFC 8527 §3.2.2) ;
+- En l’état, `with-origin` n’accepte que `RC_FLUX_DS_OPERATIONAL`. La cible
+  RFC 8527 §3.2.2 vise operational et les datastores dérivés `/ds` dont
+  l’identité dérive de operational, pas `/data` en soi ; les datastores
+  dérivés ne sont pas encore implémentés ;
 - le module de monitoring et les capabilities sont obligatoires (RFC 8040
   §9.1), tandis que les streams sont optionnels dans le RFC (§9.2) mais restent
   dans la cible exhaustive ; toute équivalence `/ds` pour le monitoring doit
@@ -118,21 +121,21 @@ existante est un signal d'alarme.
 - Boucle h2c complète dans nghttp2 : sessions, multiplexage de flux, HPACK,
   SETTINGS, RST.
 - **Headers** : callback `nghttp2_session_callbacks_set_on_header_callback2` →
-  `nghttp2_rcbuf *name, *value` (référence comptée). Stratégie visée :
-  `nghttp2_rcbuf_incref()` pour garder sans copier ; `nghttp2_rcbuf_decref()` à
-  la libération. **État réel : les headers sont encore copiés**
-  (`rc_copy_bounded`) — migration programmée (groupe abstractions-ci, point
-  headers-refcounted).
+  `nghttp2_rcbuf *name, *value` (référence comptée). Les en-têtes sont conservés
+  avec `nghttp2_rcbuf_incref()`/`nghttp2_rcbuf_decref()` et matérialisés bornés
+  au dispatch (`src/http.c`).
 - **Body** : le callback `on_data_chunk_recv` donne
   `const uint8_t *data, size_t len` pointant dans le buffer d'entrée (réutilisé
   à chaque `mem_recv`) — **pas de référence comptée disponible pour les chunks
-  de corps**. Le corps est assemblé dans un buffer borné (`max_body`, défaut
-  `RC_HTTP_MAX_BODY` = 1 MiB) ;
-  au-delà → poison → 413. C'est le seul endroit où une copie est inévitable, et
-  elle est bornée.
-- **Réponses** : `nghttp2_submit_response2` + provider de corps ; le corps du
-  routeur est copié une fois à la soumission (submit copie le provider, le flush
-  déréférence) puis libéré.
+  de corps**. Le corps est assemblé dans un buffer borné par stream (`max_body`,
+  défaut `RC_HTTP_MAX_BODY` = 1 MiB) ; au-delà → poison → 413. Le `body_gate`
+  est câblé : après un échec d’authentification, `drop_body` ignore les octets
+  au lieu de les accumuler. Il n’existe pas encore de budget global de
+  consommation entre les streams.
+- **Réponses** : `nghttp2_submit_response2` + provider de corps. Le cycle de
+  vie du provider doit rester valide jusqu’à EOF/`on_stream_close`, y compris
+  avec flow control et `RST_STREAM` ; ce point est suivi dans le chantier
+  `http2-sse-memory` de la roadmap.
 - SETTINGS envoyé explicitement à l'accept (le serveur n'en queue pas par
   défaut) ; `MAX_CONCURRENT_STREAMS` annoncé = taille du pool de flux.
 
@@ -145,7 +148,9 @@ existante est un signal d'alarme.
   chemin.
 - Construction d'arbres : `lyd_new_path` / `lyd_new_inner` / `lyd_new_term`
   (fonctionne pour leaf ET leaf-list).
-- Aucune duplication JSON/XML nulle part ailleurs dans le code.
+- Les arbres de données sont encodés par libyang. **Exception actuelle** : l’enveloppe
+  SSE `<notification>/<eventTime>` est assemblée manuellement dans `src/encode.c`;
+  cette exception est documentée et reste à aligner sur le principe « un chemin libyang ».
 
 ### Backend — sysrepo (jamais de stockage maison)
 
@@ -161,52 +166,55 @@ existante est un signal d'alarme.
   §3.4.5.
 - Conversion URI→XPath : le format URI (`name=k1,k2`, virgules) diffère du
   format XPath libyang (`name[k1='v1'][k2='v2']`, leaf-list `name[.='v']`).
-  **Implémentée (2026-12-18)** dans `src/store.c` (`rc_store_uri_to_xpath`) et
-  câblée dans le routeur (lectures et mutations, avant `sr_get_data` /
-  `sr_edit_batch`) : split brut, décodage strict, ABNF, résolution tolérante,
-  prédicats de clés, quoting, contrôles rejetés. Échec → 400 invalid-value.
-  Politique consignée dans la roadmap (`uri-xpath`, groupe `rfc8040-audit`).
+  **Implémentée** dans `src/store.c` (`rc_store_uri_to_xpath`) et câblée dans le
+  routeur (lectures et mutations, avant `sr_get_data` / `sr_edit_batch`). Les
+  valeurs d’instance rejettent les octets de contrôle, mais les identifiants
+  passent encore par un décodage/C-string et les clés sont plafonnées à huit :
+  les cas limites sont suivis dans `uri-query-parsing`.
 - Édition : `sr_edit_batch` (arbre NETCONF `<edit-config>` ; merge/replace ;
   prepare, appliqué après `sr_apply_changes`) + `sr_apply_changes` ;
-  `sr_delete_item` pour DELETE. Scope running ; atomicité/rollback à vérifier (RFC 6241 §7.2 et §8.5).
-- RPC : `sr_rpc_send_tree` — le projet vise à faire vérifier la NACM par
-  sysrepo, mais le chemin exact doit être revérifié. **L’URI RESTCONF des RPC
-  doit être `/operations/<operation>` (RFC 8040 §3.6 et §4.4.2)** ; le flux
-  actuel sur `/ds/ietf-datastores:operational` est un écart suivi par
-  `operation-uri`, pas une URI RPC normative.
+  `sr_delete_item` pour DELETE. Le datastore édité doit être propagé aux verrous et
+  validateurs ; atomicité/rollback à vérifier (RFC 6241 §7.2 et §8.5).
+- RPC : `sr_rpc_send_tree` — le chemin `/operations/<operation>` est routé
+  (`src/router.c`) et la NACM est appelée avant l’exécution. Les actions sous
+  `/data` et `/ds/...operational` sont aussi gérées ; la forme `/ds` reste une
+  interprétation normative à qualifier dans `operation-uri`.
 - Push operational (capacités) : session OPERATIONAL **retenue toute la vie du
   processus** — stopper la session libère les données push operational
-  (`sysrepo.c:910`).
-  Remplacement atomique : arrêter la session retenue précédente AVANT de
-  démarrer la nouvelle. **Implémenté** (`rc_store_push_oper`, appelé au
-  démarrage après `rc_nacm_init`) — annonce les URIs de capacités supportées.
+  (`build-ext/src/sysrepo/src/sysrepo.c:910`). **Le remplacement n’est pas atomique** :
+  `rc_store_push_oper()` arrête l’ancienne session avant de créer et valider la
+  nouvelle ; en cas d’échec, l’ancien état operational est perdu. La publication
+  est best-effort et reste suivie dans `data-integrity`.
 - NACM : `sr_nacm_init` (une fois par processus, `SR_SUBSCR_NO_THREAD`) ;
-  ce flag concerne cette souscription. La source actuelle ne contient pas de
-  souscription de notifications ni de module `sysrepo_worker.{c,h}` ; le nombre
-  réel de threads lors des futures souscriptions reste à mesurer ;
-  `sr_nacm_set_user(session, sub)` par session utilisateur ; `sr_nacm_destroy`
-  à l'arrêt. Le passage de `sub` tel quel est un **choix local du propriétaire**,
-  pas un mapping défini par RFC 8341 ; la résolution des utilisateurs/groupes,
-  les cinq contrôles globaux (§3.3.4.1–§3.3.4.5), la recovery session et les
-  defaults initiaux restent à vérifier (`nacm-enforcement`).
-- **Profil JWT (décisions 2026-12-27)** : `aud` doit identifier `restconf` et
-  provoquer 401 sinon ; l’en-tête `kid` sélectionne une clé `<ALG>:<kid>` dans
-  le sous-keyring de `iss`. Une clé par équipement tourne toutes les 5 minutes
-  et expire après 10 minutes ; elle est partagée avec le site statique. Le code
-  actuel ne vérifie encore ni `aud` ni `kid` et sélectionne par `iss` + `ALG`.
+  `sr_nacm_set_user(session, sub)` par session utilisateur et `sr_nacm_destroy`
+  à l’arrêt. La souscription RUNNING utilise une API threadée
+  (`src/store.c`) ; les notifications utilisent `SR_SUBSCR_NO_THREAD`
+  (`src/store.c`, `src/router.c`). Il n’existe pas de `sysrepo_worker.{c,h}`
+  dans le projet, mais le nombre réel de threads reste à mesurer. Le passage de
+  `sub` tel quel est un **choix local du propriétaire**, pas un mapping défini
+  par RFC 8341 ; les contrôles globaux, la recovery et le filtrage par abonné
+  restent à vérifier (`nacm-enforcement`, `nacm-notifications`).
+- **Profil JWT (décisions 2026-12-27)** : la cible est `aud=restconf` et une
+  sélection par `iss` + `<ALG>:<kid>`, avec rotation toutes les 5 minutes et
+  expiration à 10 minutes. **État actuel** : seuls `iss`, `sub` et `exp` sont
+  exigés ; `aud` et `kid` ne sont pas validés et la clé est sélectionnée par `iss` +
+  algorithme (`src/auth.c`). Le challenge Bearer est implémenté dans le chemin
+  auth-only, mais toutes les validations ne sont pas encore uniformément
+  authentifiées avant les erreurs.
 
 ### Authentification — libjwt (jamais de vérification maison)
 
-- Validation via libjwt ; `iss` et `kid` non vérifiés servent uniquement à
-  sélectionner une clé candidate `<ALG>:<kid>`, puis libjwt vérifie la signature.
-  Les sous-keyrings provisionnés localement listent les issuers autorisés ;
-  l’équipement n’a pas de domaine à épingler, et l’émetteur et RESTCONF sont
-  deux services système distincts du même équipement. `aud=restconf` est
-  l’identifiant logique du destinataire, pas un domaine. Backend keyring
-  (production) ou fichier (tests/CI). Le contrôle cible `aud=restconf` est
-  décidé mais non implémenté. Le profil HMAC local avec
-  user keyring partagé est une dérogation explicite à RFC 9068/RFC 6750
-  (`jwt-rfc9068`, `bearer-methods`), pas une alternative conforme.
+- Validation via libjwt. **État actuel** : la clé est sélectionnée par `iss` +
+  algorithme ; `kid` n’est pas lu et `aud` n’est pas validé. **Cible** :
+  sélection par `iss` + `<ALG>:<kid>`, puis vérification de la signature par
+  libjwt et contrôle de `aud=restconf`. Les sous-keyrings provisionnés
+  localement listent les issuers autorisés ; l’équipement n’a pas de domaine à
+  épingler, et l’émetteur et RESTCONF sont deux services système distincts du
+  même équipement. `aud=restconf` est l’identifiant logique du destinataire,
+  pas un domaine. Backend keyring (production) ou fichier (tests/CI). Le profil
+  HMAC local avec user keyring partagé est une dérogation explicite à
+  RFC 9068/RFC 6750 (`jwt-rfc9068`, `bearer-methods`), pas une alternative
+  conforme.
 
 ### Ce qui n'est PAS isolé volontairement
 
@@ -220,8 +228,9 @@ existante est un signal d'alarme.
 
 ## Stratégie de ressources — bornes et absence de copies inutiles
 
-Principe : **tout est borné, rien n'est alloué sans borne, aucune copie n'est
-faite là où une référence comptée existe.**
+Principe : **les corps sont bornés par stream et les références comptées sont
+préférées aux copies**, mais il n’existe pas encore de budget global de
+consommation et certains chemins (notamment SSE) ont un ownership à corriger.
 
 | Ressource | Borne | Mécanisme |
 |---|---|---|
@@ -239,22 +248,19 @@ faite là où une référence comptée existe.**
   réutilisé — copie bornée obligatoire.
 - Corps réponse au submit : nghttp2 copie le provider — une copie synchronisée,
   puis libération.
-- Headers : migration programmée vers référence comptée — **actuellement
-  copiés**
-  (voir Transport).
+- Headers : conservation en `nghttp2_rcbuf` avec incref/decref (voir Transport).
 
-**Drop à la volée avant auth** : un flux dont la requête n'a pas passé
-l'authentification ne doit PAS accumuler de corps — le corps est jeté dans le
-callback dès réception (pas d'assembly), et la réponse uniforme est soumise à la
-fin du flux. **État réel : programmé** (groupe abstractions-ci, point
-drop-body-pre-auth) — le corps est encore assemblé puis rejeté par le routeur.
-Voir « Flux de requête ».
+**Drop à la volée avant auth** : le `body_gate` est câblé. Pour un flux dont la
+requête n’a pas passé l’authentification, `drop_body` ignore les octets dans le
+callback et la requête est traitée avec un corps vide ; la réponse uniforme est
+soumise à la fin du flux. Les routes publiques et les budgets globaux restent à
+réviser (`http-resource-deployment`).
 
 ## Flux de requête (thread 1)
 
 ```
 nghttp2 mem_recv
-  → assemblage borné (headers copiés — migration programmée, corps borné)
+  → assemblage borné (headers en rcbuf, corps borné par stream)
   → END_STREAM → ready
   → dispatch synchrones :
       poison ? → réponse uniforme (400/413)
@@ -268,10 +274,10 @@ nghttp2 mem_recv
   → submit réponse → flush → libération du flux
 ```
 
-**Auth avant assembly du corps** : le statut d'authentification est connu dès
-les headers (présence/validité du Bearer) ; si le flux n'est pas authentifié, le
-corps est jeté dans le callback de données — jamais assemblé, jamais transmis au
-routeur. **État réel : programmé** — le corps est encore assemblé puis rejeté.
+**Auth avant assembly du corps** : le `body_gate` examine les headers et active
+`drop_body` pour une requête non authentifiée ; les octets DATA sont ignorés et
+le routeur reçoit un corps vide. Certains chemins valident encore l’URI ou la
+query avant l’authentification : le 401 n’est pas uniforme sur toutes les erreurs.
 
 ## Modèle de threads (objectif 1, maximum 2)
 
@@ -292,13 +298,11 @@ Tout troisième thread nécessite une nouvelle décision explicite du propriéta
 - **Traitement des événements** : les souscriptions non bloquantes
   (`sr_module_change_subscribe`, `sr_notif_subscribe`/`_tree`) acceptent
   `SR_SUBSCR_NO_THREAD` et sont drainées dans la boucle `poll` via
-  `sr_get_event_pipe` + `sr_subscription_process_events` — mode prioritaire
-  pour les notifications et les changements. À l’état du code relu,
-  `src/nacm.c` utilise `SR_SUBSCR_NO_THREAD`, mais aucune souscription de
-  notification ni boucle d’événements sysrepo n’est câblée ; aucun
-  `sysrepo_worker.{c,h}` n’existe. Le démarrage automatique d’un worker
-  par des attaches de session ou des appels RPC n’est pas établi par le
-  code relu.
+  `sr_get_event_pipe` + `sr_subscription_process_events`. La souscription
+  RUNNING utilise une API threadée (`src/store.c`) ; NACM et les notifications
+  utilisent `SR_SUBSCR_NO_THREAD`. Le SSE de base et les souscriptions de
+  notifications existent, mais les profils RFC 8639/8650/8641 et le filtrage
+  NACM par abonné restent ouverts. Le nombre réel de threads doit être mesuré.
 
 Si une souscription impose un second thread, communication par file bornée en
 mémoire (taille 256, drop + compteur), sans blocage croisé. Avec le traitement
@@ -332,8 +336,9 @@ si le thread d’événements applique un changement auquel il est abonné.
   hors périmètre car aucun endpoint NETCONF co-localisé n’est retenu. Les URI,
   TLS, l’authentification mutuelle et l’application NACM restent à vérifier
   (`notification-profile`, `yang-push-profile`).
-- **Conversion URI→XPath** : implémentée et câblée (lectures et mutations) ;
-  voir la politique consignée dans la roadmap (`uri-xpath`).
+- **Conversion URI→XPath** : implémentée et câblée (lectures et mutations), mais
+  pas exhaustive : `%00`, normalisation des segments, modules ambigus et listes
+  à plus de huit clés restent des cas limites suivis dans `uri-query-parsing`.
 - **insert / point** : le serveur MUST les **supporter** pour POST
   datastore/data et PUT data (RFC 8040 §4.4.1, §4.5, §4.8.5 et §4.8.6), mais
   ils ne sont pas obligatoires dans chaque requête ; uniquement pour les listes
@@ -343,12 +348,17 @@ si le thread d’événements applique un changement auquel il est abonné.
   ancre, ou `first` si la cible est en tête. Sonder une modification concurrente
   entre la lecture de l’ordre courant et `sr_apply_changes`. Ce ne sont pas des
   paramètres de notification.
-- **fields** : grammaire maison risquée — programmation requise (voir roadmap).
+- **fields** : `depth` et `fields` sont parsés et appliqués sur l’API et
+  `/operations` ; la validation complète, le décodage percent et la troncature
+  des queries restent à terminer (`query-matrix`, `uri-query-parsing`).
 - **plain patch** : implémentation partielle (OPTIONS annonce
   `application/yang-data+json|xml` et le flux utilise `edit_batch`). La fusion
   positive, les clés de liste, les leaf-lists et les statuts de réponse restent
   à vérifier ; le point demeure `in_progress`.
-- **xml-multi-instance** : sonde requise — ne pas deviner (voir roadmap).
+- **XML multi-instance** : la sonde `rc_encode_multi_instance_count()` est déjà
+  appelée dans `rc_router_flux_read_pose` (`src/router.c`) ; la réserve active
+  est bornée à la validation exhaustive des cas et des statuts, sans rouvrir
+  l’ancien point archivé.
 
 ## Arbitrages actés et résidus
 
@@ -356,15 +366,14 @@ si le thread d’événements applique un changement auquel il est abonné.
    directement ; le contrat de certificats, d’identité client et d’authentification
    reste à vérifier.
 2. **JWT et Bearer :** profil local HMAC avec user keyring partagé entre les
-   containers acté comme dérogation à RFC 9068. Les sous-keyrings provisionnés
-   sont la liste locale d’issuers autorisés ; aucune identité de domaine ou
-   seconde valeur d’issuer attendue n’est configurée. `aud=restconf` est
-   l’identifiant logique du service destinataire et son contrôle est à
-   implémenter ; `kid` choisit la clé `<ALG>:<kid>` et les
-   clés tournent tous les 5 min avec expiration à 10 min. Sans token, le
-   challenge Bearer n’a pas `error`; un token invalide reçoit
-   `error="invalid_token"`. `/auth` relève de l’émetteur ; form-body/query sont
-   exclus explicitement.
+   containers acté comme dérogation à RFC 9068. La cible est `aud=restconf` et
+   une sélection `<ALG>:<kid>` avec rotation ; **l’implémentation actuelle ne
+   valide ni `aud` ni `kid`** et recherche la clé par `iss` + algorithme. Le
+   challenge Bearer est implémenté dans le chemin auth-only : sans token,
+   `WWW-Authenticate: Bearer` sans `error` ; un token invalide reçoit
+   `error="invalid_token"`. Les validations précoces peuvent encore produire
+   d’autres erreurs avant le 401. `/auth` relève de l’émetteur ; form-body/query
+   sont exclus explicitement.
 3. **Datastores :** tous les datastores gérés par sysrepo sont dans le périmètre ;
    intended, system et les autres datastores RFC non gérés restent des résidus.
 4. **Notifications et threads :** profils RESTCONF complets retenus ; objectif un
@@ -378,11 +387,13 @@ si le thread d’événements applique un changement auquel il est abonné.
 ## Roadmap associée
 
 Les étapes intermédiaires, les slugs stables et les blocs d’export pour un agent
-codeur sont dans les groupes `rfc8040-audit`, `rfc-profiles-audit` et
+codeur sont dans les groupes `security-remediation`, `data-integrity`,
+`test-strategy`, `protocol-residuals`, `rfc8040-audit`, `rfc-profiles-audit` et
 `rfc8040-completeness` (voir l’index de la roadmap). Les arbitrages interactifs
 sont consignés ci-dessus ; les points `blocked` correspondent aux implémentations
-ou résidus encore à traiter, pas à des choix laissés implicites. Cette passe
-n’autorise aucune modification de code ou de tests.
+ou résidus encore à traiter, pas à des choix laissés implicites. La présente passe
+documentaire ne modifie ni le code ni les tests ; le protocole d’auto-audit est
+dans `doc/agent-audit.md`.
 
 ## Références RFC Editor
 

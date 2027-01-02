@@ -46,7 +46,7 @@ Références : RFC 8341 §§3.3.1–3.3.5 et §§3.4.1–3.4.6.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | nacm-globals-recovery (RFC 8341 §3.3.1–§3.3.5/§3.4.1) : quels contrôles globaux vérifier — enable-nacm, read/write/exec-default, recovery session ? | (Agent 2026-12-27) `enable-nacm`, `read-default` (permit), `write-default` (deny), `exec-default` (permit), `enable-external-groups` (RFC 8341 §3.3.4) ; les valeurs entre parenthèses sont les défauts du module. Recovery (§3.3.3) : celle de sysrepo, jamais accessible via un `sub` de JWT (à tester). |
+| 2026-12-18 | Audit | nacm-globals-recovery (RFC 8341 §3.3.1–§3.3.5/§3.4.1) : quels contrôles globaux vérifier — enable-nacm, read/write/exec-default, recovery session ? | (Agent 2026-12-27) `enable-nacm`, `read-default` (permit), `write-default` (deny), `exec-default` (permit), `enable-external-groups` (RFC 8341 §3.3.4) ; les valeurs entre parenthèses sont les défauts du module. Recovery (§3.3.3) : celle de sysrepo. Avec le mapping actuel `sub` tel quel, un `sub=root` peut viser la recovery si l’émetteur l’autorise ; ce risque doit être testé avec un utilisateur non recovery avant de conclure. |
 
 ### jwt-rfc9068-inventory — Inventaire des résidus RFC 9068
 **Status:** done
@@ -54,7 +54,7 @@ Références : RFC 8341 §§3.3.1–3.3.5 et §§3.4.1–3.4.6.
 **Export:** non
 
 Inventaire consigné dans `doc/jwt-profile.md` : RS256 non supporté,
-`client_id`/`iat`/`jti` absents, `aud=restconf` décidé mais pas encore vérifié
+`iat`/`jti` absents (`client_id` est OPTIONAL), `aud=restconf` décidé mais pas encore vérifié
 par le code, sous-keyrings provisionnés comme liste locale d’issuers autorisés
 sans domaine externe à épingler, `typ`/casse,
 leeway, sources issuer/clés, chiffrement et claims d’authentification à couvrir
@@ -71,13 +71,14 @@ Références : RFC 9068 §§2.1–2.2 et §4 ; RFC 8725 §§3.8–3.9 et §3.11.
 | 2026-12-18 | Audit | jwt-rfc9068-inventory (RFC 9068 §§2.1–2.2/§4) : quels résidus inventorier — RS256, aud/client_id/iat/jti, typ casse, leeway ? | (Agent 2026-12-27) Voir la réponse de jwt-rfc9068 (RFC 9068 §2.1, §2.2, §4 ; RFC 8725 §3.8, §3.9, §3.11). |
 
 ### jwt-keyring-issuer — Keyring local et selection d’issuer
-**Status:** done
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
-Documenter le user keyring HMAC partagé, la sélection candidate par `iss` puis
-`kid` (`<ALG>:<kid>`), la rotation 5 min/expiration 10 min, le partage avec le
-site statique et `aud=restconf`. Les sous-keyrings provisionnés sont la liste
+Documenter le user keyring HMAC partagé, la sélection candidate cible par `iss`
+puis `kid` (`<ALG>:<kid>`), la rotation 5 min/expiration 10 min, le partage avec le
+site statique et `aud=restconf`. **État actuel** : la sélection utilise `iss` +
+algorithme et ne lit pas `kid` ; `aud` n’est pas validé. Les sous-keyrings provisionnés sont la liste
 locale d’issuers autorisés ; aucun nom de domaine d’équipement ou second issuer
 attendu n’est configuré. Le contrôle du claim `aud` reste à implémenter.
 
@@ -88,7 +89,7 @@ Références : RFC 9068 §4 ; RFC 8725 §3.8 ; `doc/jwt-profile.md`.
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | jwt-keyring-issuer (RFC 9068 §4 + RFC 8725 §3.8) : comment documenter le keyring local — sélection par iss non vérifié, absence de validation aud ? | (Agent 2026-12-27) `iss` non vérifié ne sert qu'à choisir la clé liée à cet émetteur (RFC 8725 §3.8). Le user keyring est lié à l’UID et au user namespace (`user-keyring(7)`). Correction Linux : la limite 32 octets concerne `type`; une description `add_key(2)` peut faire jusqu’à 4096 octets, terminateur NUL compris. (2026-12-27, propriétaire) Clé unique par équipement, renouvelée toutes les 5 min, durée de vie 10 min gérée par le noyau. `kid` dans l’en-tête du token (RFC 7515 §4.1.4), clé sous `<ALG>:<kid>` ; la même clé signe les tokens RESTCONF et ceux du site statique. Le contrôle `aud=restconf` est obligatoire. (Agent 2026-12-27) Borner `kid` avant la recherche (ex. `[A-Za-z0-9_-]{1,64}`, RFC 8725 §3.10), 401 si absent ou inconnu. La durée maximale du token doit rester compatible avec l’expiration de sa clé ; la valeur exacte est à confirmer.
+| 2026-12-18 | Audit | jwt-keyring-issuer (RFC 9068 §4 + RFC 8725 §3.8) : comment documenter le keyring local — sélection par iss non vérifié, absence de validation aud ? | (Agent 2026-12-27) `iss` non vérifié ne sert qu'à choisir la clé liée à cet émetteur (RFC 8725 §3.8). Le user keyring est lié à l’UID et au user namespace (`user-keyring(7)`). Correction Linux : la limite 32 octets concerne `type`; une description `add_key(2)` peut faire jusqu’à 4096 octets, terminateur NUL compris. (2026-12-27, propriétaire) Clé unique par équipement, renouvelée toutes les 5 min, durée de vie 10 min gérée par le noyau. `kid` dans l’en-tête du token (RFC 7515 §4.1.4), clé sous `<ALG>:<kid>` ; la même clé signe les tokens RESTCONF et ceux du site statique. Le contrôle `aud=restconf` est obligatoire. (Agent 2026-12-27) Borner `kid` avant la recherche (ex. `[A-Za-z0-9_-]{1,64}`, RFC 8725 §3.10), 401 si absent ou inconnu. La durée maximale du token doit rester compatible avec l’expiration de sa clé ; la valeur exacte est à confirmer. |
 
 ### immutability-backend-control — Contrôle du support sysrepo
 **Status:** blocked
@@ -136,8 +137,9 @@ Références : RFC 10099 §§3–6, §8 et §10.3 ; RFC 10016.
 Documenter et vérifier le challenge 401 RESTCONF : sans token,
 `WWW-Authenticate: Bearer` sans `error` ; token présent mais invalide,
 `error="invalid_token"`. Pas d’`error_description` ni de détail cryptographique.
-Le corps reste une erreur RFC 8040 générique. L’implémentation actuelle ne pose
-pas encore le challenge.
+Le corps reste une erreur RFC 8040 générique. **État actuel** : le challenge est
+implémenté dans le chemin auth-only (`src/router.c:1815-1847`) ; le parseur
+`1*SP` et les validations précoces restent à corriger.
 
 Références : RFC 6750 §§3–3.1 ; RFC 9068 §4 ; RFC 8040 §§5.4 et 7.1.
 
@@ -168,12 +170,13 @@ Références : RFC 6750 §§2.1–2.3 et §§3–3.1 ; `doc/jwt-profile.md`.
 | 2026-12-18 | Audit | bearer-refresh-auth (RFC 6750 §§2.1–2.3) : quel flux /auth retenir — requête, réponse, rotation, révocation — et comment le documenter séparément ? | (Agent 2026-12-27) `/auth` appartient à l'émetteur, hors du serveur RESTCONF. Documenter dans `doc/jwt-profile.md` comme flux OAuth 2.0 refresh (RFC 6749 §6) ; rotation et révocation définies par l'émetteur (RFC 7009 pour la révocation). |
 
 ### jwt-profile-doc — Mise à jour de doc/jwt-profile.md
-**Status:** done
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
-Terminé le 2026-12-27 : `doc/jwt-profile.md` décrit `aud=restconf`, la sélection
-par `iss` + `kid`, la rotation 5 min/expiration 10 min, le backend fichier de
-test, le flux `/auth` côté émetteur, les résidus RFC 9068 et le claim `nc-id`
-par session. Les sous-keyrings provisionnés sont décrits comme la liste locale
-d’issuers autorisés ; une valeur de domaine externe n’est pas requise.
+Mis à jour le 2027-01-01 : `doc/jwt-profile.md` distingue la cible et l’état
+actuel. La cible décrit `aud=restconf`, la sélection `iss` + `kid`, la rotation
+et le backend fichier hexadécimal ; l’implémentation actuelle ne valide ni `aud`
+ni `kid`, utilise `<dir>/<iss>` et a `RC_ISS_MAX=31`. Le claim `nc-id` est extrait
+et propagé, avec validation runtime à faire. Les sous-keyrings provisionnés sont
+la liste locale d’issuers autorisés.

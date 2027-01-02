@@ -6,7 +6,7 @@
 
 **Archived:** —
 
-Ce groupe regroupe les suites de l’audit `doc/rfc-audit.md` pour RFC 8527, RFC 8342, RFC 8525, RFC 8341, RFC 8639/8650/8641, RFC 8640, RFC 9068, RFC 6750 et RFC 10099/10016. La cible initiale demandait **toutes les options** ; les arbitrages interactifs du 2026-12-18 sont des périmètres ou dérogations explicites, et une option non implémentée reste bloquée ou ouverte, jamais omise silencieusement. Il est documentaire : aucune modification de code ou de test n’est demandée dans la passe courante.
+Ce groupe regroupe les suites de l’audit `doc/rfc-audit.md` pour RFC 8527, RFC 8342, RFC 8525, RFC 8341, RFC 8639/8650/8641, RFC 8640, RFC 9068, RFC 6750 et RFC 10099/10016. La cible initiale demandait **toutes les options** ; les arbitrages interactifs du 2026-12-18 sont des périmètres ou dérogations explicites, et une option non implémentée reste bloquée ou ouverte, jamais omise silencieusement. Il est documentaire : aucune modification de code ou de test n’est demandée dans la passe courante. Les slugs archivés cités sont historiques ; les enfants actifs comme `test-quality` et `defaults-origin-metadata` portent les travaux ouverts.
 
 ## Items
 
@@ -36,7 +36,13 @@ RFC 8527 §3.1 définit le gabarit `{+restconf}/ds/<datastore>` avec identityref
 Références : RFC 8527 §§2, 3.1 et 3.2 ; RFC 8342 §§5.1–5.3, 6.2 et 7 ; RFC 8808 §§3–4 ; RFC 10016 ; RFC 8525 §3.
 
 ```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
+packaging n’a été exécuté ; ne pas revendiquer de gate vert.
 Tu es un architecte NMDA/RESTCONF. Audit en lecture seule, sans modifier de fichier. Le propriétaire a acté que le périmètre est tous les datastores gérés par sysrepo. Le projet veut exposer des ressources /ds/<datastore> avec sysrepo. Lis RFC 8527 §§2/3.1/3.2, RFC 8342 §§5.1–5.3/6.2/7, RFC 8808 §§3–4, RFC 10016 et RFC 8525 §3. Inventorie les datastores sysrepo et leurs identités, traite les datastores dynamiques exclus de §3.2 et documente la correspondance /data avec operational. Sépare clairement le périmètre sysrepo acté des résidus RFC (intended/system notamment) et des limites backend ; ne déduis pas qu’un datastore en lecture seule par nature peut être modifié.
+Question : quels datastores et méthodes sont réellement exposés ? Livrable : matrice datastore → identité → méthode → résidu backend, avec preuves et tests à faire.
 ```
 
 
@@ -44,7 +50,7 @@ Tu es un architecte NMDA/RESTCONF. Audit en lecture seule, sans modifier de fich
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | datastore-profile (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running/candidate/startup MAY, factory-default — et comment documenter intended/system comme résidus ? | (Agent 2026-12-27) Exposer operational (MUST), running, candidate, startup (RFC 8527 §3.1), factory-default (RFC 8808 §3, 405 en écriture). `intended` et `system` (RFC 10016) : 404, listés en résidus dans `doc/rfc-audit.md`, absents de la YANG library. |
+| 2026-12-18 | Audit | datastore-profile (RFC 8527 §3.1/§3.2 + RFC 8342 §5) : quels datastores exposer — operational MUST, running/candidate/startup MAY, factory-default — et comment documenter intended/system comme résidus ? | (Agent 2026-12-27) Exposer operational (MUST), running, candidate, startup (RFC 8527 §3.1), factory-default (RFC 8808 §3, 405 en écriture). `intended` et `system` (RFC 10016) : résidus backend à inventorier ; le 404 et leur absence de la YANG library doivent être confirmés, sans assertion statique. |
 
 ### with-origin-defaults — with-origin et with-defaults
 **Status:** in_progress
@@ -57,7 +63,8 @@ RFC 8527 §3.2.2 limite `with-origin` à `{+restconf}/ds/ietf-datastores:operati
 
 Étapes intermédiaires :
 
-1. Corriger la matrice de validité de `with-origin` et rouvrir le point `with-origin` tant que le comportement n’est pas vérifié.
+1. Corriger la matrice de validité de `with-origin` dans le point actif
+   `defaults-origin-metadata` tant que le comportement n’est pas vérifié.
 2. Séparer la matrice `with-defaults` pour `/data` et pour operational, avec `report-all`, `trim`, `explicit`, `report-all-tagged`, les valeurs non supportées et la distinction avec `also-supported` NETCONF.
 3. Vérifier le mapping libyang, les valeurs supportées, les métadonnées `default` XML/JSON (§5.3–§5.3.2) et les capabilities avant de conserver les statuts `done`.
 4. Documenter le basic-mode choisi et son URI RFC 8040 §9.1.2, ainsi que l’héritage `origin` et les cas `default`/`unknown`.
@@ -69,7 +76,7 @@ Références : RFC 8527 §§3.2–3.2.2 ; RFC 8342 §5.3.4 et §7 ; RFC 8040 §�
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2026-12-18 | Audit | with-origin-defaults (RFC 8527 §3.2.1/§3.2.2 + RFC 8342 §5.3.4) : quelle matrice retenir — /data vs operational, report-all/trim/explicit/report-all-tagged, origin top-level requis ? | (Agent 2026-12-27) `/data` : basic-mode `explicit` et `with-defaults` selon RFC 8040 §4.8.9 (§9.1.2). operational : RFC 8527 §3.2.1. `with-origin` : operational seulement, sinon 400 (§3.2.2) ; origin requis en top-level, hérité ensuite (RFC 8342 §5.3.4). |
+| 2026-12-18 | Audit | with-origin-defaults (RFC 8527 §3.2.1/§3.2.2 + RFC 8342 §5.3.4) : quelle matrice retenir — /data vs operational, report-all/trim/explicit/report-all-tagged, origin top-level requis ? | (Agent 2026-12-27) `/data` : basic-mode `explicit` et `with-defaults` selon RFC 8040 §4.8.9 (§9.1.2). operational : RFC 8527 §3.2.1. `with-origin` : état actuel operational seulement ; cible RFC operational + datastores dérivés de operational, sinon 400 (§3.2.2) ; origin requis en top-level, hérité ensuite (RFC 8342 §5.3.4). |
 
 ### yang-library-nmda — YANG library NMDA
 **Status:** todo
@@ -120,12 +127,18 @@ RFC 8341 §3.2.4 et §3.4.5 prévoient l’omission silencieuse des données non
 2. Séparer les exigences de rejet d’écriture (`edit-config` §3.2.5), d’exécution RPC (§3.4.4) et de nœuds de données/actions (§3.4.5) des omissions de lecture.
 3. Documenter la résolution utilisateur/groupes, les cinq contrôles globaux, les quatre types de règles, les defaults initiaux et la session de récupération, y compris l’interdiction d’écrire au premier démarrage sans configuration hors recovery session.
 4. Reporter le filtre de notifications aux profils couverts par `notification-profile` (SSE, dynamiques et configurés), avec l’exception de RFC 8341 §3.4.6 et RFC 8639 §2.1/§2.7.
-5. Signaler par les slugs `tests` et `unit-tests` la description erronée du mapping : RFC 8341 §3.2.3 donne PUT data→create+update et PUT datastore→update ; PUT operation n’a pas de mapping (POST operation→execute). Le code source des tests n’est pas modifié dans cette passe ; leur roadmap précise maintenant l’assertion à corriger.
+5. Signaler par le slug actif `test-quality` la description erronée du mapping : RFC 8341 §3.2.3 donne PUT data→create+update et PUT datastore→update ; PUT operation n’a pas de mapping (POST operation→execute). Le code source des tests n’est pas modifié dans cette passe ; leur roadmap précise maintenant l’assertion à corriger.
 
 Références : RFC 8341 §§3.2.1–3.2.5, 3.3.1–3.3.5, 3.4.1–3.4.6 ; RFC 8639 §§2.1 et 2.7.
 
 ```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
+packaging n’a été exécuté ; ne pas revendiquer de gate vert.
 Tu es un expert NACM/RFC 8341 et sysrepo. Audit en lecture seule, sans modifier de code. Le propriétaire a acté que le JWT fournit `sub` à la session sysrepo, que sysrepo assure le backend NACM et que libyang traite les données YANG, sans mapping de rôles maison. Lis RFC 8341 §§3.2.1–3.2.5, 3.3.1–3.3.5 et 3.4.1–3.4.6. Vérifie quels contrôles de sysrepo 5.5.2 restent nécessaires pour lectures, éditions `edit-config`, RPC et nœuds/actions, le mapping CRUDX des nouveaux datastores, les cinq contrôles globaux, les quatre types de règles et la recovery session/premier démarrage. Ne confonds pas omission de lecture, rejet d’écriture et exécution RPC et ne présente pas la délégation comme une preuve de conformité.
+Question : quels contrôles sysrepo restent à vérifier ? Livrable : matrice lecture/édition/RPC/action/recovery avec utilisateurs non recovery et références sysrepo.
 ```
 
 
@@ -136,14 +149,14 @@ Tu es un expert NACM/RFC 8341 et sysrepo. Audit en lecture seule, sans modifier 
 | 2026-12-18 | Audit | nacm-enforcement (RFC 8341 §§3.2.1–3.2.5/§3.3/§3.4) : quels contrôles vérifier dans sysrepo — lectures omises, écritures rejetées, RPC exécutées, contrôles globaux, recovery session ? | (Agent 2026-12-27) Chemins déjà audités en source (voir apply-in-flux). Reste des tests négatifs : lecture omise (RFC 8341 §3.2.4), `edit-config` `access-denied` (§3.2.5), RPC (§3.4.4), action (§3.4.5), contrôles globaux (§3.3.4), recovery (§3.3.3), démarrage sans configuration (§3.4.1). |
 
 ### jwt-rfc9068 — Cohérence du profil JWT avec RFC 9068
-**Status:** done
+**Status:** in_progress
 **Complexity:** complex
 
 **Export:** non
 
 **Décisions propriétaire des 2026-12-18 et 2026-12-27 :** le profil local HMAC symétrique avec user keyring partagé entre les services d’authentification et RESTCONF du même équipement est conservé. Il s’agit d’une dérogation explicite à RFC 9068, pas d’une cible conforme. `aud=restconf` est obligatoire (401 si absent ou différent) et désigne le service destinataire, pas un domaine. `kid` est dans l’en-tête et la clé est décrite `<ALG>:<kid>`. Une clé par équipement tourne toutes les 5 minutes et expire après 10 minutes ; la même clé sert au site statique et à RESTCONF. Le code courant ne vérifie pas encore `aud` ou `kid`. L’équipement n’a pas de nom de domaine connu à épingler : les sous-keyrings provisionnés sont la liste locale d’issuers autorisés ; `iss` choisit le sous-keyring et la clé correspondante doit vérifier la signature. Aucun second issuer attendu/configuré n’est requis.
 
-RFC 9068 §2.1 exige RS256 parmi les algorithmes supportés pour un serveur conforme (l’asymétrique est RECOMMENDED, pas imposé à chaque token) ; §2.2 requiert `aud`, `client_id`, `iat` et `jti` ; §4 exige `typ` `at+jwt` ou `application/at+jwt`, l’issuer attendu exact, l’audience validée, la signature, `exp` et la gestion `invalid_token` via RFC 6750 §3–§3.1. Une petite leeway `exp` est autorisée, donc la tolérance zéro actuelle est un choix strict du propriétaire. La comparaison insensible à la casse du `typ` est une interprétation à documenter. RFC 9068 §4 prévoit aussi AS Metadata (SHOULD) ou OpenID Connect discovery (MAY), le chiffrement le cas échéant et les claims d’authentification.
+RFC 9068 §2.1 exige RS256 parmi les algorithmes supportés pour un serveur conforme (l’asymétrique est RECOMMENDED, pas imposé à chaque token) ; §2.2 requiert `aud`, `iat` et `jti` ; `client_id` est OPTIONAL ; §4 exige `typ` `at+jwt` ou `application/at+jwt`, l’issuer attendu exact, l’audience validée, la signature, `exp` et la gestion `invalid_token` via RFC 6750 §3–§3.1. Une petite leeway `exp` est autorisée, donc la tolérance zéro actuelle est un choix strict du propriétaire. La comparaison insensible à la casse du `typ` est une interprétation à documenter. RFC 9068 §4 prévoit aussi AS Metadata (SHOULD) ou OpenID Connect discovery (MAY), le chiffrement le cas échéant et les claims d’authentification.
 
 **Découpage :** `jwt-rfc9068-inventory` et `jwt-keyring-issuer` portent les tâches
 simples correspondantes.
@@ -151,8 +164,10 @@ simples correspondantes.
 Étapes intermédiaires :
 
 1. Conserver la dérogation HMAC/keyring local actée et la marquer comme non-conformité résiduelle à la cible exhaustive ; ne pas la présenter comme une alternative conforme.
-2. Inventorier les écarts RFC 9068 : RS256 non supporté, `client_id`/`iat`/`jti` absents, contrôle `aud=restconf` décidé mais pas encore implémenté, `typ`/casse, signature, `exp` et leeway.
-3. Documenter que la sélection non vérifiée par `iss` et `kid` choisit seulement une clé ; la signature doit valider avec la clé du sous-keyring provisionné pour cet issuer. Le provisionnement local constitue la liste d’issuers autorisés sur l’équipement ; il n’y a pas d’issuer attendu DNS distinct. Le user keyring local partagé n’équivaut pas à AS Metadata/OpenID Connect discovery. Couvrir chiffrement et claims d’authentification dans l’inventaire des options non couvertes.
+2. Inventorier les écarts RFC 9068 : RS256 non supporté, `iat`/`jti` absents (`client_id` est OPTIONAL), contrôle `aud=restconf` décidé mais pas encore implémenté, `typ`/casse, signature, `exp` et leeway.
+3. Documenter que la sélection actuelle par `iss` + algorithme ne lit pas `kid` ;
+   la cible est `iss` + `<ALG>:<kid>`. La signature doit valider avec la clé du
+   sous-keyring provisionné pour cet issuer. Le provisionnement local constitue la liste d’issuers autorisés sur l’équipement ; il n’y a pas d’issuer attendu DNS distinct. Le user keyring local partagé n’équivaut pas à AS Metadata/OpenID Connect discovery. Couvrir chiffrement et claims d’authentification dans l’inventaire des options non couvertes.
 4. Documenter `WWW-Authenticate` et `invalid_token` via RFC 6750 §3–§3.1, et relier les méthodes Bearer à `bearer-methods`.
 5. Ne pas changer le code dans cette passe ; toute évolution du profil exige une nouvelle décision du propriétaire.
 
@@ -193,7 +208,13 @@ RFC 10099 ne se limite pas à un drapeau : §3 définit les datastores `system`,
 Références : RFC 10099 §§3, 4.1, 4.2.2, 5–6, 8 et 10.3 ; RFC 10016.
 
 ```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
+packaging n’a été exécuté ; ne pas revendiquer de gate vert.
 Tu es un architecte RESTCONF/NMDA et un expert RFC 10099/10016. Audit en lecture seule, sans modifier de fichier. Le propriétaire a acté que RFC 10099/10016 ne sont pas implémentables avec le sysrepo actuel, car non supportés ; ils restent un résidu backend à contrôler à chaque nouvelle version de sysrepo. Lis RFC 10099 §§3, 4.1, 4.2.2, 5–6, 8 et 10.3 ainsi que RFC 10016. Explique les datastores valides (system, intended, operational), le paramètre with-immutability sans valeur, les erreurs unknown-element et 400 invalid-value, les types de nœuds, l’héritage, l’annotation immutable et les interactions NACM. Ne propose pas d’annoncer la capability sans implémentation et ne présente pas le résidu comme conforme.
+Question : quel inventaire et quelle capability sont justifiés par le backend ? Livrable : checklist RFC 10099/10016 avec statut à chaque version sysrepo.
 ```
 
 
@@ -242,7 +263,7 @@ du profil, donc la cible exhaustive RFC 6750 n’est pas revendiquée.
 **Découpage :** `bearer-401-challenge` et `bearer-refresh-auth` portent les tâches
 simples correspondantes.
 
-Le serveur ne pose pas encore `WWW-Authenticate`. RFC 6750 §2.1 impose le
+Le serveur pose `WWW-Authenticate` dans le chemin auth-only (`src/router.c:1815-1847`) ; le parseur n’accepte encore qu’un seul espace après `Bearer` (`src/auth.c:410-428`). RFC 6750 §2.1 impose le
 support de l’en-tête `Authorization` ; §2.2 permet le corps form-encoded sous
 conditions et §2.3 permet la query, mais la query SHOULD NOT être utilisée
 sauf impossibilité d’utiliser les autres méthodes. RFC 6750 §3 impose
@@ -263,7 +284,13 @@ aussi à ces erreurs. TLS est imposée par RFC 6750 §1, pas par §2.1.
 Références : RFC 6750 §§1, 2.1–2.3 et 3–3.1 ; RFC 9068 §4 ; RFC 8040 §2.5.
 
 ```export
-Tu es un expert OAuth/Bearer et RESTCONF. Audit en lecture seule, sans modifier de fichier. Le propriétaire a acté une réponse 401 RESTCONF avec `WWW-Authenticate: Bearer error=invalid_token`, `Authorization: Bearer` comme unique méthode, et un refresh token via `/auth` documenté comme flux OAuth distinct. Form-body et query sont exclus explicitement : la cible exhaustive RFC 6750 n’est pas revendiquée. Lis RFC 6750 §§1/2.1–2.3/3–3.1, RFC 9068 §4 et RFC 8040 §2.5. Vérifie la cohérence du challenge, de l’absence de fuite, du refresh `/auth` et de TLS sans confondre 401 RESTCONF et refresh token. Ne modifie aucun fichier.
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
+packaging n’a été exécuté ; ne pas revendiquer de gate vert.
+Tu es un expert OAuth/Bearer et RESTCONF. Audit en lecture seule, sans modifier de fichier. Le contrat est : sans token `WWW-Authenticate: Bearer` sans `error`, et avec token invalide `error="invalid_token"` (la chaîne actuelle contient `Bearer, error=...`) ; `Authorization: Bearer` est la seule méthode et le refresh via `/auth` est un flux OAuth distinct. Form-body et query sont exclus explicitement : la cible exhaustive RFC 6750 n’est pas revendiquée. Lis RFC 6750 §§1/2.1–2.3/3–3.1, RFC 9068 §4 et RFC 8040 §2.5. Vérifie la cohérence du challenge, de l’absence de fuite, du refresh `/auth` et de TLS sans confondre 401 RESTCONF et refresh token. Ne modifie aucun fichier.
+Question : quels chemins émettent le bon challenge et quelle grammaire faut-il corriger ? Livrable : tableau chemin → header exact → test, avec exception sans token.
 ```
 
 
@@ -307,7 +334,13 @@ Références : RFC 8641 §§3–5 ; RFC 8650 §3, §3.3 et appendice A ; RFC 863
 §§1.3, 2.4–2.9 et §7 ; RFC 8341 §3.4.6.
 
 ```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
+packaging n’a été exécuté ; ne pas revendiquer de gate vert.
 Tu es un architecte YANG-Push/RESTCONF. Audit en lecture seule. La cible demande toutes les options et le projet ne documente pas encore RFC 8641. Lis RFC 8641 §§3–5, RFC 8650 §3/§3.3/appendice A, RFC 8639 §§1.3/2.4–2.9/7 et RFC 8341 §3.4.6. Inventorie les modules/features, les modes périodique et on-change, filtres, replay, encodages, QoS, receivers, abonnements configurés/dynamiques, NACM et les décisions de threads. Ne présume pas que ietf-yang-push est installé et ne modifie aucun fichier.
+Question : quel profil YANG-Push est supporté par sysrepo et quel ordre de livraison retenir ? Livrable : inventaire module/features/modes/filtres/NACM/threads avec dépendances.
 ```
 
 

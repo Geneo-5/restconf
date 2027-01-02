@@ -125,7 +125,7 @@ commit automatique immédiat si candidate, échec 409 `in-use` pendant un confir
 commit avec `persist-id`, mise à jour de startup si supportée et rejet 409 `in-use`
 en présence d’un lock. RFC 6241 §§8.2–8.9 définit les capabilities associées,
 dont `rollback-on-error` en §8.5. Cette exclusion ne dispense pas de vérifier
-l’atomicité sysrepo dans `errors-atomicity` et ne permet pas de revendiquer une
+l’atomicité sysrepo dans `validator-datastore-contract` et ne permet pas de revendiquer une
 cible exhaustive incluant NETCONF.
 
 Étapes intermédiaires :
@@ -133,7 +133,7 @@ cible exhaustive incluant NETCONF.
 1. Consigner l’absence d’endpoint NETCONF co-localisé et les capabilities
    conditionnelles non activées.
 2. Ne pas déduire l’atomicité d’un `sr_apply_changes` ; vérifier cette garantie
-   séparément dans `errors-atomicity` selon RFC 6241 §§7.2 et 8.5.
+   séparément dans `validator-datastore-contract` selon RFC 6241 §§7.2 et 8.5.
 3. Rouvrir ce point si un endpoint NETCONF est ajouté, avec writable-running,
    candidate/startup, confirmed commit, locks et rollback-on-error selon
    RFC 6241 §§7.2 et 8.2–8.9.
@@ -199,6 +199,11 @@ Points de vigilance :
   threads d'`AGENTS.md`.
 
 ```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
+packaging n’a été exécuté ; ne pas revendiquer de gate vert.
 Projet : serveur RESTCONF en C (RFC 8040/8527), sysrepo 5.5.2, libyang 6,
 NACM. Aujourd'hui un worker sysrepo suit les changements de running pour
 mettre à jour l'ETag. On veut le supprimer. Le plugin de datastore n'est pas
@@ -208,6 +213,7 @@ avec repli sur le hachage. Lis RFC 8040 §§3.4.1 et 3.5, RFC 9110 §13 et le
 contrat last_modif_cb de plugins_datastore.h. Recommande une option par type
 de ressource et par datastore, en traitant date nulle, sauts d'horloge,
 NACM, atomicité de If-Match et coût. Aucune modification de code.
+Question : quelle solution de validateurs retenons-nous par datastore et représentation ? Livrable : comparaison des options avec repli, coût, NACM et tests de concurrence.
 ```
 
 ## Q&A
@@ -217,4 +223,4 @@ NACM, atomicité de If-Match et coût. Aucune modification de code.
 | 2027-01-01 | Propriétaire | Les ETag peuvent-ils s'appuyer sur le `mtime` ? | Non, le plugin JSON n'est pas garanti. |
 | 2027-01-01 | Agent | etag-sans-thread : quelle solution retenir ? | En attente. Les solutions 1 et 2 sont indépendantes du plugin par leur API, pas par la qualité de la date. |
 | 2026-12-18 | Audit | La feuille `yang-library-version` suffit-elle ? | Non. RFC 8040 §10 impose tous les modules/submodules et RFC 8527 §2 exige la découverte NMDA via operational ; `schema-resource` couvre séparément la récupération optionnelle des schemas. |
-| 2026-12-18 | Propriétaire | Faut-il un endpoint NETCONF co-localisé ? | Non. Les exigences conditionnelles de coexistence sont non activées dans le profil actuel ; RFC 8640 reste hors périmètre explicite et l’atomicité sysrepo est suivie dans `errors-atomicity`. |
+| 2026-12-18 | Propriétaire | Faut-il un endpoint NETCONF co-localisé ? | Non. Les exigences conditionnelles de coexistence sont non activées dans le profil actuel ; RFC 8640 reste hors périmètre explicite et l’atomicité sysrepo est suivie dans `validator-datastore-contract`. |

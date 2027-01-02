@@ -11,14 +11,14 @@ courante. Les blocages d’implémentation restent visibles.
 ## Items
 
 ### notification-sse — Streams SSE RFC 8040
-**Status:** todo
+**Status:** in_progress
 **Complexity:** simple
 **Export:** non
 
-Inventorier le stream NETCONF et les streams additionnels, le leaf `location`,
-les URI, les filtres, le replay, `Accept-Encoding`, `retry`, `event`, `id` et
-`Last-Event-ID`. Documenter les cas d’activation et les erreurs sans présumer
-l’implémentation.
+Le SSE de base existe. Compléter l’inventaire du stream NETCONF et des streams
+additionnels, le leaf `location`, les URI, les filtres, le replay,
+`Accept-Encoding`, `retry`, `event`, `id` et `Last-Event-ID`, ainsi que le
+filtrage NACM par abonné et la fermeture des streams.
 
 Références : RFC 8040 §§6.1–6.4 et §3.8 ; RFC 5277 §4.
 
@@ -65,3 +65,37 @@ Références : RFC 8641 §§3–5 ; RFC 8650 §3 et §3.3 ; RFC 8341 §3.4.6.
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | notification-yang-push (RFC 8641 §§3–5) : quels modes retenir — périodique et on-change — et comment documenter filtres/dampening/QoS ? | (Agent 2026-12-27) Voir la réponse de yang-push-profile (RFC 8641 §§3–5). Préalable : vérifier que `ietf-yang-push` est installable et pris en charge par sysrepo 5.5.2. |
+
+### notification-thread-budget — Budget de threads des notifications
+**Status:** todo
+**Complexity:** complex
+**Export:** oui
+
+Mesurer le nombre réel de threads pour chaque souscription notification, RUNNING,
+NACM et oper get. Conserver le maximum de deux threads sans nouvelle décision du
+propriétaire et documenter les modes `SR_SUBSCR_NO_THREAD` compatibles avec le
+drain de la boucle principale.
+
+```export
+Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
+historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
+34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
+packaging n’a été exécuté ; ne pas revendiquer de gate vert.
+Tu es un expert sysrepo 5.5.2 et modèle de threads. Lecture seule, aucun build/test.
+Contexte : la roadmap impose un thread principal et au maximum un worker sysrepo ;
+NACM/notifications utilisent NO_THREAD mais RUNNING utilise une API threadée.
+Lis src/store.c, src/nacm.c, src/router.c et AGENTS.md. Question : quels modes de
+souscription peuvent créer un thread et comment mesurer le nombre réel sans bloquer
+la boucle ? Livrable : tableau API → flags → thread → drain → test, avec limites.
+```
+
+### notification-configured-profile — Abonnements configurés
+**Status:** todo
+**Complexity:** complex
+**Export:** non
+
+Documenter le cycle de vie des abonnements `configured` séparément des abonnements
+dynamiques : création par configuration, absence de modification par les RPC
+dynamiques, receivers, URI, erreurs et interactions avec YANG-Push. Ne pas mélanger
+les deux cycles de vie sur une même subscription.

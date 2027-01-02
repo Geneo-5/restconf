@@ -1,7 +1,7 @@
 # Profil JWT — validation
 
-Décisions du propriétaire consignées dans les groupes `jwt-profile` et
-`profile-actions`. Le service d’authentification/émetteur est hors du serveur
+Décisions du propriétaire consignées dans les groupes actifs `rfc-profiles-audit`
+et `profile-actions` ; le groupe archivé `jwt-profile` est un instantané historique. Le service d’authentification/émetteur est hors du serveur
 RESTCONF ; les contrats d’émission et de provisionnement sont décrits ici pour
 que les deux côtés s’alignent.
 
@@ -14,6 +14,14 @@ que les deux côtés s’alignent.
 > de l’implémentation actuelle, qui ne vérifie pas encore `aud` ni `kid`. Une
 > propriété post-quantique ne doit pas être déduite automatiquement du seul choix
 > HMAC.
+
+> **État actuel au HEAD `e31b698` (2027-01-01)** : les claims actuellement
+> exigés sont `iss`, `sub` et `exp` (`src/auth.c:329-350`) ; `aud` et `kid` ne
+> sont pas validés. Le challenge Bearer est implémenté dans le chemin auth-only
+> (`src/router.c:1815-1847`). Le backend fichier utilise actuellement
+> `<dir>/<iss>` et ne lit pas `kid`. Le claim `nc-id` est extrait et propagé à
+> sysrepo ; sa validation runtime reste à faire. Les formats `<ALG>:<kid>` et
+> `<hex(iss)>/<ALG>_<kid>` sont la **cible**, pas l’état actuel.
 
 ## Règles
 
@@ -29,30 +37,27 @@ que les deux côtés s’alignent.
    ce sous-keyring. La même clé d’équipement sert à signer les access tokens
    RESTCONF et ceux du site statique ; l’audience empêche qu’un token destiné au
    site soit accepté par RESTCONF.
-3. **Sélection** : le serveur lit `iss` et l’en-tête protégé `kid` avant la
-   vérification pour sélectionner seulement une clé candidate : sous-keyring
+3. **Sélection — cible et état actuel** : la cible lit `iss` et l’en-tête protégé
+   `kid` avant la vérification pour sélectionner une clé candidate : sous-keyring
    `<iss>`, puis clé de type noyau `user` dont la description est
-   `<ALG>:<kid>`. Ces champs non vérifiés n’autorisent jamais une requête ; la
-   signature est ensuite validée par libjwt. `kid` doit être borné avant la
-   recherche (format recommandé `[A-Za-z0-9_-]{1,64}`) ; `kid` absent, inconnu
-   ou invalide → 401. Les sous-keyrings provisionnés constituent la liste
-   locale des issuers autorisés : aucun nom de domaine ni seconde valeur
-   d’issuer attendue n’est configuré. Le service d’authentification et
-   RESTCONF sont deux services système du même équipement ; la clé du
-   sous-keyring correspondant à `iss` doit vérifier la signature. Un issuer
-   sans sous-keyring provisionné échoue à la sélection et reçoit 401.
+   `<ALG>:<kid>`. **État actuel** : le code lit `iss`, recherche la clé par
+   `RESTCONF_JWT_ALG` et ne lit pas `kid` (`src/auth.c:182-188,431-440`).
+   `kid` doit être borné avant la recherche (format recommandé
+   `[A-Za-z0-9_-]{1,64}`) ; absent, inconnu ou invalide → 401 dans la cible.
+   Les sous-keyrings provisionnés constituent la liste locale des issuers
+   autorisés. La signature est ensuite validée par libjwt.
 4. **Rotation et fraîcheur** : une clé par équipement est renouvelée toutes
    les 5 minutes et expire après 10 minutes dans le keyring. Les deux générations
    coexistent pendant leur recouvrement ; chaque `kid` identifie une génération
    distincte. La clé candidate est **relue à chaque validation**. L’émetteur doit
    donner aux tokens une durée de vie qui ne dépasse pas celle de la clé qui les
    a signés ; le plafond précis de durée de token reste à confirmer.
-5. **Claims requis** : `iss`, `sub`, `exp` et `aud`. L’audience attendue est
-   `restconf` : elle doit être présente et identifier ce serveur de ressources,
-   sinon 401. Cette décision du 2026-12-27 est prise pour RFC 9068 §4 et RFC
-   8725 §3.9 ; **le code actuel n’effectue pas encore le contrôle `aud`**. Les
-   claims `client_id`, `iat` et `jti` restent absents du profil local et sont
-   des écarts à RFC 9068 §2.2.
+5. **Claims requis — cible et état actuel** : la cible exige `iss`, `sub`, `exp`
+   et `aud`. L’audience attendue est `restconf` : elle doit être présente et
+   identifier ce serveur de ressources, sinon 401. **État actuel** : seuls
+   `iss`, `sub` et `exp` sont exigés et aucun contrôle `aud` n’est effectué
+   (`src/auth.c:329-350`). `iat` et `jti` restent des résidus du profil local ;
+   `client_id` est OPTIONAL dans RFC 9068 §2.2 et son absence n’est pas un écart.
    Leeway `exp`/`nbf` : **tolérance 0** (propriétaire, 2026-12-16) — service d'auth
    local dont l'horloge peut ne pas être à jour au démarrage ; on reste strict
    plutôt que de tolérer un token expiré. **Audit :** RFC 9068 §4 autorise une
@@ -65,9 +70,12 @@ que les deux côtés s’alignent.
    `WWW-Authenticate: Bearer` sans paramètre `error` ; si un token fourni est
    invalide, ajouter `error="invalid_token"`. Ne pas envoyer
    `error_description` ni une cause cryptographique au client. Un refus NACM
-   suit séparément le contrat de la méthode. **État actuel :** le serveur ne
-   pose pas encore le challenge. Seule `Authorization: Bearer` est retenue ;
-   form-body et query sont exclus explicitement du profil.
+   suit séparément le contrat de la méthode. **État actuel :** le challenge est
+   implémenté dans `rc_router_pose_bearer_challenge()` et utilisé par
+   `rc_router_auth_only()` (`src/router.c:1815-1847`). Certaines validations
+   précèdent encore l’authentification, donc le 401 n’est pas uniforme sur
+   toutes les erreurs. Seule `Authorization: Bearer` est retenue ; form-body et
+   query sont exclus explicitement du profil.
 8. **Taille** : `jwt_checker_setmaxsize` borné — défaut 16384 octets,
    configurable. Le défaut libjwt (1 MiB) est trop large pour un profil
    RESTCONF.
@@ -80,9 +88,10 @@ que les deux côtés s’alignent.
    l’exemple §3 utilise `at+JWT`. La comparaison insensible à la casse est donc
    une interprétation à documenter, pas une violation automatique ; RFC 6838
    seul ne suffit pas comme référence de validation du préfixe.
-10. **Lecture** : **libkeyutils** (dépendance système —
-    `libkeyutils-dev` ; runtime `keyutils`/`libkeyutils1` déjà présents côté dev). Lecture via
-    l'API keyutils — pas de spawn de `keyctl`, pas de lecture de fichier.
+10. **Lecture** : en production, **libkeyutils** (dépendance système —
+    `libkeyutils-dev`) lit le user keyring via l’API keyutils, sans lancement de
+    `keyctl`. Avec `RESTCONF_JWT_KEYRING=OFF`, le backend test/CI lit des fichiers
+    avec `fopen`/`fread` (`src/auth.c:261-292`).
 11. **Horloge** : `exp` vérifié par libjwt contre l'horloge système du processus
     ; pas de source d'horloge externe. Le service d'auth est local et son
     horloge peut ne pas être à jour au démarrage — d'où la tolérance 0 (règle 5)
@@ -99,22 +108,22 @@ HMAC/keyring local le 2026-12-18 ; les écarts suivants restent documentés :
 | Sujet | Profil actuel | Référence et conséquence |
 |---|---|---|
 | Algorithmes | HS256/HS384/HS512 uniquement | RFC 9068 §2.1 exige RS256 parmi les algorithmes supportés pour un serveur conforme ; l’asymétrique est RECOMMENDED, pas imposé à chaque token. |
-| Claims | Cible décidée : `iss`, `sub`, `exp`, `aud`; `aud` doit identifier `restconf`. Implémentation actuelle : ne contrôle pas encore `aud`. `client_id`, `iat`, `jti` restent absents. | RFC 9068 §2.2 requiert ces claims ; §4 demande la validation de `aud` ; RFC 8725 §3.9 traite la validation de l’audience. |
-| Émetteur et clés | `iss` sert à choisir le sous-keyring local provisionné, puis `kid` la clé ; la signature doit valider avec cette clé. Les sous-keyrings provisionnés sont la liste locale d’issuers autorisés. Aucun domaine ou issuer attendu distinct n’est configuré : l’émetteur et RESTCONF sont deux services système du même équipement. | RFC 9068 §4 exige l’issuer exact attendu et prévoit AS Metadata SHOULD ou OpenID Connect discovery MAY. Le profil local lie l’issuer aux clés par le provisionnement du sous-keyring, sans domaine externe ; c’est la source de confiance locale. RFC 8725 §3.8 rappelle de lier les clés à l’issuer. |
+| Claims | État actuel : `iss`, `sub`, `exp` ; cible : ajouter `aud=restconf`. `iat` et `jti` restent des résidus ; `client_id` est OPTIONAL. | RFC 9068 §2.2 distingue les claims requis de `client_id` OPTIONAL ; §4 demande la validation de `aud` ; RFC 8725 §3.9 traite l’audience. |
+| Émetteur et clés | La cible est `iss` pour le sous-keyring et `kid` pour la clé ; **état actuel** : sélection par `iss` + algorithme, sans lecture de `kid`. Les sous-keyrings provisionnés sont la liste locale d’issuers autorisés. Aucun domaine ou issuer attendu distinct n’est configuré : l’émetteur et RESTCONF sont deux services système du même équipement. | RFC 9068 §4 exige l’issuer exact attendu et prévoit AS Metadata SHOULD ou OpenID Connect discovery MAY. Le profil local lie l’issuer aux clés par le provisionnement du sous-keyring, sans domaine externe ; c’est la source de confiance locale. RFC 8725 §3.8 rappelle de lier les clés à l’issuer. |
 | Audience | Décision cible `aud=restconf`; il s’agit de l’identifiant logique du service RESTCONF, pas d’un nom de domaine. Le contrôle est absent du code actuel. | RFC 9068 §4 exige de valider que `aud` contient l’identifiant attendu du serveur de ressources ; RFC 8725 §3.9 traite aussi la validation de l’audience. |
 | Rotation de clés | Clé unique par équipement, nouvel identifiant `kid` toutes les 5 min, expiration keyring à 10 min ; l’émetteur et le serveur statique partagent la clé. | `kid` identifie la clé (RFC 7515 §4.1.4) ; le serveur doit conserver les anciennes clés jusqu’à leur expiration pour terminer le recouvrement de rotation. |
 | `typ` | Comparaison insensible à la casse et tolérance du préfixe `application/` | RFC 9068 §4 accepte `at+jwt` ou `application/at+jwt` ; §2.1 recommande `at+jwt` à l’émetteur et l’exemple §3 utilise `at+JWT`. La casse est une interprétation à documenter, pas une violation automatique. |
 | Leeway `exp` | Tolérance 0 | RFC 9068 §4 autorise une petite leeway ; le choix strict du propriétaire est documenté, pas présenté comme une obligation RFC. |
 | Chiffrement et claims d’authentification | Non documentés | RFC 9068 §4 couvre le déchiffrement si le chiffrement a été négocié et les claims d’authentification §2.2.1–§2.2.3 le cas échéant ; ils doivent être inclus dans l’inventaire des options. |
 | Méthodes Bearer | `Authorization: Bearer` seul est retenu ; form-body et query sont exclus explicitement | RFC 6750 §§2.2–2.3 permettent ces méthodes sous conditions, mais leur exclusion est une dérogation actée à la cible exhaustive ; voir `bearer-methods`. |
-| Erreurs | Sans token : challenge sans `error`; token invalide : `error="invalid_token"`. Implémentation du challenge en attente. | RFC 9068 §4 renvoie à RFC 6750 §3–§3.1 ; RFC 6750 §3.1 indique de ne pas inclure un code d’erreur quand aucun token n’a été fourni. RFC 8040 §7.1 exclut 403, pas 401, du corps d’erreur SHOULD. |
+| Erreurs | Sans token : challenge sans `error`; token invalide : `error="invalid_token"`. Challenge implémenté dans le chemin auth-only ; les validations précoces et le parseur `1*SP` restent à corriger. | RFC 9068 §4 renvoie à RFC 6750 §3–§3.1 ; RFC 6750 §3.1 indique de ne pas inclure un code d’erreur quand aucun token n’a été fourni. RFC 8040 §7.1 exclut 403, pas 401, du corps d’erreur SHOULD. |
 
 Le profil local HMAC/keyring est conservé par décision du propriétaire, mais
 il ne couvre pas la cible **toutes les options** de RFC 9068/RFC 6750 : RS256,
-`client_id`/`iat`/`jti`, les sources de clés standard, le chiffrement et les
-claims d’authentification le cas échéant restent des résidus. Le contrôle
-`aud=restconf` est décidé mais non implémenté. Form-body/query sont exclus
-explicitement ; le challenge reste à implémenter. Le refresh `/auth` appartient
+`iat`/`jti` (`client_id` est OPTIONAL), les sources de clés standard, le
+chiffrement et les claims d’authentification le cas échéant restent des résidus.
+Le contrôle `aud=restconf` est décidé mais non implémenté. Form-body/query sont
+exclus explicitement ; le challenge est implémenté dans le chemin auth-only. Le refresh `/auth` appartient
 à l’émetteur et est documenté séparément. Toute revendication de conformité
 exhaustive doit mentionner ces dérogations.
 
@@ -124,12 +133,13 @@ Après vérification réussie, la couche `auth` expose :
 
 - `sub` (string) — identité, alimente NACM ;
 - `iss` (string) — disponible pour audit et mapping ;
-- `alg` — disponible pour audit.
+- `alg` — disponible pour audit ;
+- `nc_id` — identifiant de session propriétaire, absent vaut 0.
 
 Tout échec d’authentification → 401 sans donnée extraite. Sans token, le
 challenge est `WWW-Authenticate: Bearer` ; un token présent mais invalide ajoute
-`error="invalid_token"`, sans `error_description`. **État actuel :** le serveur
-ne pose pas encore ce challenge (`bearer-401-challenge`). Le refresh token via
+`error="invalid_token"`, sans `error_description`. **État actuel :** le challenge
+est implémenté dans le chemin auth-only (`bearer-401-challenge`). Le refresh token via
 `/auth` appartient au service d’authentification et reste un flux OAuth distinct.
 
 ## Refresh token `/auth` — flux distinct
@@ -161,7 +171,10 @@ l’intégrateur, hors processus) :
   `iss`. Ne pas appliquer l’ancienne limite de 31 caractères : pour `add_key(2)`
   et `keyctl_search(2)`, 32 octets concernent le paramètre `type`, tandis que
   la description est limitée à 4096 octets, terminateur NUL compris. Le
-  provisionnement borne donc `iss` à 4095 octets UTF-8 au plus. Sources :
+  provisionnement borne donc `iss` à 4095 octets UTF-8 au plus. **Écart actuel** :
+  `RC_ISS_MAX` vaut 31 dans `src/auth.c:40`, donc les issuers plus longs sont
+  rejetés par le code ; la limite de provisionnement n’est pas encore implémentée.
+  Sources :
   [add_key(2)](https://man7.org/linux/man-pages/man2/add_key.2.html) et
   [KEYCTL_SEARCH(2)](https://man7.org/linux/man-pages/man2/KEYCTL_SEARCH.2const.html).
 - **Clé** : dans le sous-keyring ; type noyau **`user`** (type `key` indisponible
@@ -183,15 +196,14 @@ il est sélectionné : libkeyutils n'est ni requis ni lié ; le configure émet 
 avertissement explicite.
 
 - **Format cible** : répertoire (option CMake `RESTCONF_JWT_FILE_KEY_DIR`,
-  défaut `test-keys`) avec un fichier par couple issuer/clé. Le chemin utilise
-  l’hexadécimal des octets UTF-8 de `iss`, puis `<ALG>_<kid>` (ex.
-  `test-keys/68747470733a2f2f617574682e6578616d706c65/HS256_device-key-42`).
-  Chaque fichier contient la clé symétrique **en hexadécimal** (majuscules ou
-  minuscules admises, saut de ligne terminal toléré), décodée sur au plus 512
-  octets. L’encodage hex évite que `iss` puisse former un chemin arbitraire.
-- **Sélection** : identique au keyring — parse non vérifié de `iss` et `kid`,
-  lookup du fichier `<dir>/<hex(iss)>/<ALG>_<kid>`, décodage hex, puis même
-  vérification libjwt. Issuer/key inconnus, `kid` absent ou malformé → 401.
+  défaut `test-keys`) avec un fichier par couple issuer/clé, chemin
+  `<hex(iss)>/<ALG>_<kid>`. **État actuel** : le code construit
+  `<dir>/<iss>` avec `iss` brut et ne lit pas `kid` (`src/auth.c:261-266,431-440`).
+  Chaque fichier contient la clé symétrique **en hexadécimal**, décodée sur au
+  plus 512 octets. L’encodage hex est la cible qui empêche la traversée de chemin.
+- **Sélection — cible** : parse non vérifié de `iss` et `kid`, lookup du fichier
+  `<dir>/<hex(iss)>/<ALG>_<kid>`, décodage hex, puis même vérification libjwt.
+  Issuer/key inconnus, `kid` absent ou malformé → 401 dans la cible.
 - **Fraîcheur** : relue à chaque validation (identique au keyring).
 - **Provisionnement en CI** : écrire les fichiers (script de test, hors
   processus) ; permissions attendues : lisibles par le processus de test
@@ -202,22 +214,23 @@ avertissement explicite.
 ## Écarts résiduels de la dérogation actée
 
 - Alignement RFC 9068/RFC 6750 non réalisé : RS256 non supporté ;
-  `client_id`/`iat`/`jti` absents ; aucun domaine ou issuer attendu externe
+  `iat`/`jti` absents (`client_id` est OPTIONAL) ; aucun domaine ou issuer attendu externe
   n’est configuré, les sous-keyrings provisionnés font office de liste locale
   d’issuers autorisés ;
   contrôle `aud=restconf` décidé mais non implémenté ; leeway 0 ; source locale
   de clés au lieu d’AS Metadata/OpenID discovery ; chiffrement et claims
   d’authentification non couverts le cas échéant. Form-body/query sont exclus
-  explicitement ; le challenge reste à implémenter. `/auth` appartient à
+  explicitement ; le challenge est implémenté dans le chemin auth-only. `/auth` appartient à
   l’émetteur et son contrat n’est pas défini par ce serveur (**résidus**,
   `jwt-rfc9068`, `bearer-methods`).
-- Mapping `sub` → utilisateur NACM — **résolu** (propriétaire, 2026-12-16 :
-  `sub` passé tel quel à `sr_nacm_set_user` ; groupe `nacm-8341`, point `map-identity`).
+- Mapping `sub` → utilisateur NACM — **choix documenté, validation de recovery ouverte** :
+  `sub` est passé tel quel à `sr_nacm_set_user` ; un `sub=root` peut donc viser la
+  recovery si l’émetteur le permet (`nacm-globals-recovery`, `nacm-notifications`).
 ## Propagation d'origine — contrat NCID (émetteur)
 
 Contexte : sysrepo propage l'origine des changements aux abonnés de
 notifications via `orig_name` + `orig_data` (champs plats de la session, lus par
-`modinfo.c:3872/3888` pour construire `changed-by` dans
+`build-ext/src/sysrepo/src/modinfo.c:3872/3888` pour construire `changed-by` dans
 `ietf-netconf-notifications:netconf-config-change`). Seule exception
 comportementale par programme : `netopeer2` — layout packé attendu :
 
@@ -226,7 +239,7 @@ comportementale par programme : `netopeer2` — layout packé attendu :
   - chunk #1 : `sizeof(uint32_t)` = 4 octets — **NCID** (uint32) ;
   - chunk #2 : `strlen(username) + 1` octets — **username NUL-terminé**.
 
-Lecture côté sysrepo (`modinfo.c:3871-3896`) :
+Lecture côté sysrepo (`build-ext/src/sysrepo/src/modinfo.c:3871-3896`) :
 
 - assertion `((uint32_t *)orig_data)[0] == 2` ;
 - `nc_user = ((char *)orig_data) + 16` (après count + size + chunk1 size +
@@ -235,7 +248,7 @@ Lecture côté sysrepo (`modinfo.c:3871-3896`) :
 
 Consommation : `changed-by/username` = JWT sub ; `changed-by/session-id` =
 NCID (affiché tel quel dans la notification). `orig_sid` est automatique (notre
-`session->sid`, écrit en tête de l'événement par `shm_sub.c:782-843`) et sert à
+`session->sid`, écrit en tête de l'événement par `build-ext/src/sysrepo/src/shm_sub.c:782-843`) et sert à
 la reconstruction côté abonné uniquement.
 
 ### Existe-t-il un claim JWT standard pour porter le NCID ?
@@ -259,11 +272,12 @@ différentes ont des identifiants distincts. La valeur **0** signifie absent.
 - **Sémantique** : identifiant unique de session d’édition, pas de token. Il
   reste stable pendant la session et n’est pas réutilisé tant que les événements
   associés existent ;
-- **Absence** : si le claim est absent du token, le serveur RESTCONF pousse
-  **NCID = 0** (comportement actuel — aucun session NETCONF n'existe) ;
-- **Consommation côté RESTCONF** (à implémenter — hors scope de cette
-  documentation) : extraire `nc-id` après vérification (même chemin que `sub`),
-  le passer à `rc_store_session_set_orig` au lieu de 0.
+- **Absence** : si le claim est absent du token, la valeur utilisée est
+  **NCID = 0** ; l’extraction du claim est implémentée après vérification ;
+- **Consommation côté RESTCONF** : `nc-id` est extrait après vérification
+  (`src/auth.c:353-399`) et transmis par `rc_router_flux_begin()` à
+  `rc_store_session_set_orig()` (`src/router.c:1913-1917`), qui le pousse dans
+  `orig_data` (`src/store.c:117-137`). La validation runtime reste à faire.
 
 ### Ce que l'émetteur doit faire
 
@@ -272,14 +286,14 @@ différentes ont des identifiants distincts. La valeur **0** signifie absent.
    atomique par processus d'auth ou identifiant de session d’édition).
 2. Ne PAS réutiliser `jti` — il est string et sémantiquement différent
    (identifiant du token, pas de la session).
-3. Si le claim est absent (token émis avant ce contrat), le serveur RESTCONF
-   pousse NCID = 0 — comportement toléré, pas une erreur.
+3. Si le claim est absent (token émis avant ce contrat), la valeur NCID = 0 est
+   utilisée — comportement toléré, pas une erreur.
 4. Ne PAS mettre de secret dans `nc-id` — il est propagé aux abonnés de
    notifications (visible dans `changed-by/session-id`).
 
 ### Ce que le serveur RESTCONF fait aujourd'hui
 
-`rc_store_session_set_orig` pousse **NCID = 0** en dur (aucun session NETCONF
-n'existe) + JWT sub comme chunk #2. L'extraction de `nc-id` et son passage à
-`sr_session_push_orig_data` sont **programmés** (groupe `sysrepo-8527`, point
-`session-lifecycle` — à consigner) mais **non implémentés** à ce jour.
+`rc_store_session_set_orig` propage le `nc_id` extrait (ou 0 s’il est absent)
+et le JWT `sub` comme chunks d’`orig_data` (`src/store.c:117-137`). L’extraction
+et la propagation sont implémentées statiquement ; leur effet runtime dans les
+notifications reste à vérifier.

@@ -1,7 +1,8 @@
 # Couches d'abstraction & risque de dépendance (cadre EBIOS)
 
-Les couches sont présentes et leurs frontières auditées (point `couches`,
-vérifié par `layer-check`). Objectif : limiter le risque lié aux dépendances
+Les couches sont présentes et leurs frontières font l’objet d’un gate
+`layer-check`, mais ce gate n’est pas encore probant tant que le script n’est
+pas corrigé et réexécuté (point `gate-integrity`). Objectif : limiter le risque lié aux dépendances
 (nghttp2, libjwt,
 sysrepo, libyang) en isolant chaque choix derrière une interface étroite, pour
 pouvoir remplacer une dépendance sans réécrire le serveur. Voir l’audit
@@ -45,7 +46,7 @@ maison sans toucher au routage. Risque résiduel : la sémantique h2
 
 ### auth — libjwt
 
-Interface minimale : `auth_validate(token, &identity)` →
+Interface minimale : `rc_auth_validate(authorization, &identity)` →
 `identity { subject, claims… }` ou erreur typée (401/403). Le reste du code ne
 voit **jamais** `jwt_*`. Remplaçable par une autre lib JWT ou une vérification
 maison (OpenSSL directement) sans toucher à NACM. Risque résiduel : le profil
@@ -60,17 +61,20 @@ elle la isole.
   avec-defaults via `LYD_PRINT_WD_*` (RFC 8040 §4.8.9).
 - Entrée : `lyd_parse_data(ctx, parent, in, LYD_XML | LYD_JSON, …)`.
 
-Aucune duplication JSON/XML nulle part ailleurs dans le code. Le format vient du
-`Content-Type`/`Accept` de la requête. Risque résiduel : les règles d'encodage YANG sont celles
+Les arbres de données utilisent libyang. **Exception actuelle** : l’enveloppe
+SSE `<notification>/<eventTime>` est assemblée manuellement dans `src/encode.c`;
+elle doit être alignée sur le principe « un chemin libyang » ou documentée comme
+dérogation. Le format vient du `Content-Type`/`Accept` de la requête. Risque résiduel : les règles d'encodage YANG sont celles
 de libyang — c'est voulu : RFC 7951 pour JSON, RFC 7950 pour YANG et ses
 règles XML associées, RFC 7952 pour les métadonnées YANG. RFC 7953 n'est pas
 une référence de ce projet.
 
 ### nacm — sysrepo
 
-Interface minimale : `nacm_apply(session, identity)` câble `sr_nacm_init` /
-`sr_nacm_set_user` / `sr_nacm_check_operation` / `sr_nacm_filter_data_read`. Le reste du code ne voit
-**jamais** `sr_nacm_*`. Le passage de `sub` est un choix local du propriétaire ;
+Interface minimale : `rc_nacm_init`, `rc_nacm_set_user`,
+`rc_nacm_check_operation` et `rc_nacm_filter_data_read` câblent les appels
+`sr_nacm_init` / `sr_nacm_set_user` / `sr_nacm_check_operation` /
+`sr_nacm_filter_data_read`. Le reste du code ne voit **jamais** `sr_nacm_*`. Le passage de `sub` est un choix local du propriétaire ;
 la résolution des utilisateurs/groupes et les contrôles restent à auditer
 (`nacm-enforcement`) : `edit-config` §3.2.5, RPC entrants/exécution §3.4.4,
 nœuds de données/actions §3.4.5, et les cinq contrôles globaux §3.3.4.
@@ -79,18 +83,18 @@ sysrepo opaque possédé par `store`. La déclaration vit dans `src/store_intern
 hors de l'en-tête public `store.h` : seul `nacm.c` (et les tests unitaires) peut
 l'inclure — le routeur, `http`, `auth` et `encode` ne voient pas le handle
 sysrepo brut. La cible `layer-check` (`scripts/layer-check.sh`, en CI dans le
-job `static`) fait échouer le build si un symbole externe sort de sa couche ou
-si cette passerelle fuit. Vérification (point `couches`, 2026-12-31) : aucun
-`nghttp2_*`/`jwt_*`/`sr_*`/`sr_nacm_*` hors de sa couche dans le code — seules
-des mentions dans les commentaires. `store` utilise aussi `ly_ctx_*`/`lyd_dup_single`
+job `static`) est présente, mais le script peut réussir sur un répertoire invalide
+ou ignorer certains échecs de lecture. Le résultat ne doit donc pas être présenté
+comme une preuve tant que le gate n’est pas corrigé et réexécuté. `store` utilise aussi `ly_ctx_*`/`lyd_dup_single`
 pour la résolution d'URI et la copie de notifications : l'encodage (print/parse)
 reste l'affaire unique d'`encode`, mais l'accès au schéma fait partie de la
 responsabilité sysrepo de `store`.
 
 ### store — sysrepo
 
-Interface minimale : `store_connect/disconnect`, `store_session_start(ds)`, `store_get_subtree(path)`, `store_edit_batch(tree)`, `store_rpc(op, input)`. Le reste du code ne voit
-**jamais** `sr_*`. Remplaçable si sysrepo devait être remplacé (gros chantier, mais
+Interface minimale : `rc_store_connect`/`rc_store_disconnect`,
+`rc_store_session_start`, `rc_store_get_data`, `rc_store_edit_batch` et
+`rc_store_rpc`. Le reste du code ne voit **jamais** `sr_*`. Remplaçable si sysrepo devait être remplacé (gros chantier, mais
 contenu).
 
 ### router — dispatch et orchestration
@@ -98,8 +102,9 @@ contenu).
 Dispatch méthode × URI → handler, statuts, en-têtes et corps d'erreur. Le routeur
 appelle les interfaces `auth`, `nacm`, `store` et `encode` : il n'est pas une
 couche sans dépendances, mais il ne doit pas appeler directement `nghttp2_*`,
-`jwt_*`, `sr_*` ou `lyd_*`. Vérifié par `layer-check` (point `couches`) : le
-routeur n'inclut aucun en-tête externe et n'appelle aucun symbole externe.
+`jwt_*`, `sr_*` ou `lyd_*`. Le gate `layer-check` est présent mais son résultat
+n’est pas encore probant ; la revue statique doit être réexécutée après correction
+du script.
 
 ## Modèle de threads (objectif 1, maximum 2)
 
@@ -112,8 +117,10 @@ le worker est créé par sysrepo. La preuve est testée
 1, joinée à `rc_router_free()`). La contrainte n'est pas « no thread »
 mais **« no lock »** entre les deux threads.
 
-Contraintes sysrepo vérifiées dans les sources (`build-ext/src/sysrepo`,
-v5.5.2) et la doc (`doc/subs.dox`, `src/sysrepo_types.h`, `src/sysrepo.c`) :
+Contraintes sysrepo vérifiées dans les sources bootstrapées (v5.5.2) :
+`build-ext/src/sysrepo/doc/subs.dox`,
+`build-ext/src/sysrepo/src/sysrepo_types.h` et
+`build-ext/src/sysrepo/src/sysrepo.c` :
 
 - `SR_SUBSCR_NO_THREAD` : « events can occur but they are not being
   handled so they can time out … unless processed manually » — un
@@ -140,20 +147,24 @@ v5.5.2) et la doc (`doc/subs.dox`, `src/sysrepo_types.h`, `src/sysrepo.c`) :
 | Changements RUNNING (ETag) | `sr_module_change_subscribe` (`PASSIVE \| DONE_ONLY`) | **1 worker sysrepo** | callback enqueue dans un anneau SPSC borné 256 sans mutex ; `rc_store_process_change_events` en tête de `rc_router_handle` |
 | Notifications NETCONF | `sr_notif_subscribe_tree` (`NO_THREAD`) | — | `rc_store_process_notif_events` via le hook `pump` de `http` à chaque tour de `poll` |
 
-L'état opérationnel est poussé, jamais lu par `oper get` synchrone :
-`rc_store_push_oper` retient une session OPERATIONAL et `sr_push_oper_data`
-alimente le monitoring. Un `oper get` sous `SR_SUBSCR_NO_THREAD` serait
+L’état opérationnel est poussé, jamais lu par `oper get` synchrone :
+`rc_store_push_oper` retient une session OPERATIONAL et utilise
+`rc_store_edit_batch()`/`sr_apply_changes()` pour alimenter le monitoring. Le
+remplacement de l’ancien push n’est pas atomique : en cas d’échec, l’ancien état
+peut être perdu. Un `oper get` sous `SR_SUBSCR_NO_THREAD` serait
 bloqué jusqu'au timeout (la boucle attendrait l'appel `sr_get_data()` qui
 attend le callback) — il imposerait un worker sysrepo, donc un second
 thread, et resterait hors de portée tant que les profils qui l'exigent
 (dynamiques/configurés, YANG-Push) ne sont pas livrés. L'anneau SPSC
 borné de 256 éléments entre le worker de changements et la boucle
 principale existe : plein, l'événement est droppé et compté
-(`rc_store_change_dropped`) — la fraîcheur des ETags dégrade, jamais la
-correction des données. Tout troisième thread exige une décision
+(`rc_store_change_dropped`). Cela peut laisser les validateurs obsolètes et
+permettre un lost update ; la correction des préconditions n’est pas garantie. Tout troisième thread exige une décision
 explicite du propriétaire.
 
-## Matrice risque → atténuation (revue EBIOS, point `ebios-review`)
+## Matrice risque → atténuation (instantané historique EBIOS)
+
+Cette matrice est un instantané historique, pas une revue EBIOS courante.
 
 Échelles 1–4. **Gravité** (sans abstraction) : 1 = dégradé mineur,
 2 = fonctionnalité perdue, 3 = auth ou backend indisponible, 4 = serveur
@@ -164,12 +175,12 @@ une simple surveillance.
 
 | Dépendance | Gravité | Probabilité | Score | Atténuation |
 |---|---:|---:|---:|---|
-| sysrepo (backend) | 4 | 3 | **12** | couche `store` ; sessions isolées ; `sr_*` confiné ; API documentée ; pas de worker (voir § Modèle de threads) |
+| sysrepo (backend) | 4 | 3 | **12** | couche `store` ; sessions isolées ; `sr_*` confiné ; un worker est attendu pour les changements RUNNING, NACM et notifications étant `NO_THREAD` |
 | libyang (encodage) | 4 | 3 | **12** | couche `encode` ; UN seul chemin (`lyd_print_mem`/`lyd_parse_data`) ; aucun JSON/XML maison |
 | nghttp2 (transport h2c) | 4 | 2 | **8** | couche `http` ; aucun `nghttp2_*` hors couche ; `poll` unique |
 | libjwt (auth) | 4 | 2 | **8** | couche `auth` ; profil JWT isolé (`doc/jwt-profile.md`) ; échec uniforme 401 |
 | OpenSSL (crypto, via libjwt) | 3 | 2 | **6** | derrière libjwt, jamais appelé directement ; ≥ 3.0 imposé par CMake ; mises à jour système (paquet) |
-| libkeyutils (keyring) | 3 | 1 | **3** | couche `auth` ; backend fichier réservé aux tests (`RESTCONF_JWT_KEYRING=OFF`) ; keyring par équipement + `kid` |
+| libkeyutils (keyring) | 3 | 1 | **3** | couche `auth` ; backend fichier réservé aux tests (`RESTCONF_JWT_KEYRING=OFF`) ; keyring par équipement, sélection `<ALG>:<kid>` encore à implémenter |
 | libconfig (fichier de config) | 2 | 1 | **2** | couche `config` ; `--bind`/`--config`/`--help` inchangés ; clés inconnues ignorées |
 | json-c (imposé ffrouting) | 2 | 1 | **2** | non remplaçable volontairement ; usage confiné ; documenté |
 | pcre2 / xxhash (indirects via libyang/sysrepo) | 1 | 1 | **1** | aucune API touchée directement ; versions figées par `scripts/bootstrap.sh` |
@@ -179,8 +190,8 @@ json-c, libconfig, openssl ≥ 3.0 et libkeyutils (keyring uniquement) ;
 `find_package` pour libyang, sysrepo, nghttp2, libjwt et Threads. pcre2 et
 xxhash sont des dépendances transitives de libyang/sysrepo, installées en
 système pour le bootstrap. Revue complète avant le premier déploiement
-(groupe `ansi-deployment`) : re-valider les versions d'OpenSSL et les
-CVE des bibliothèques liées à cette date.
+(point `supply-chain-deployment`) : re-valider les versions d'OpenSSL et les
+CVE des bibliothèques à la date du déploiement.
 
 ## Ce qui n'est PAS isolé
 
