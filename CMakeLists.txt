@@ -316,7 +316,13 @@ if(RESTCONF_TESTS)
             PkgConfig::JSONC
             PkgConfig::LIBCONFIG
             Threads::Threads)
-        add_test(NAME restconf-test COMMAND restconf-test)
+        # -j1: Criterion runs tests in parallel by default, but the
+        # integration tests share one sysrepo dev repo and libsysrepo's
+        # process-global NACM state (enable-nacm, initialized flag).
+        # Parallel jobs race on ietf-netconf-acm applies and on the
+        # DONE_ONLY drains those applies wait for (CI timeouts on
+        # Store/Nacm/WithDefaultsOperational tests). Serialize.
+        add_test(NAME restconf-test COMMAND restconf-test -j1)
         # A hung suite must fail, not block the job until the runner
         # timeout; CI additionally runs ctest --no-tests=error.
         set_tests_properties(restconf-test PROPERTIES TIMEOUT 600)

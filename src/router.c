@@ -3383,6 +3383,15 @@ rc_router_operation_prepare(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
+/* Status for a failed rc_nacm_check_operation pre-check: only
+ * SR_ERR_UNAUTHORIZED (11) is an access denial (§3.4.4); any other
+ * check error is internal, not a 403. */
+static int
+rc_router_rpc_precheck_status(int ret)
+{
+	return (ret == 11) ? 403 : 500;
+}
+
 /* Operation invocation (RFC 8040 SS3.6): the URI -- not the body --
  * names the RPC/action, so the invocation is anchored at @p op_xpath
  * ("/module:rpc" for /operations, the converted data path for
@@ -3427,9 +3436,11 @@ rc_router_operation_flux(rc_router_t *r, const rc_http_request_t *req,
 	}
 	ret = rc_nacm_check_operation(session, tree);
 	if (ret != 0) {
+		int status = rc_router_rpc_precheck_status(ret);
+
 		rc_encode_tree_free(tree);
-		rc_router_rpc_fail(r, req, resp, &id, session, 403,
-			"access-denied");
+		rc_router_rpc_fail(r, req, resp, &id, session, status,
+			(status == 403) ? "access-denied" : NULL);
 		return;
 	}
 	ret = rc_store_rpc(session, tree, &data);

@@ -208,7 +208,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
             libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev \
-            libcriterion-dev haproxy openssl python3-venv
+            libcriterion-dev libkeyutils-dev haproxy openssl python3-venv
       - name: Cache bootstrapped dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:

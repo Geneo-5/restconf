@@ -12,9 +12,11 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sysrepo.h>
+#include <sysrepo/netconf_acm.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "encode.h"
 #include "nacm.h"
 #include "store.h"
 
@@ -326,6 +328,255 @@ Test(Nacm, init_no_thread_drain_unsubscribe)
 	}
 	rc_nacm_unsubscribe(sub);
 	rc_nacm_unsubscribe(NULL); /* NULL-safe */
+	rc_nacm_destroy();
+	rc_store_session_stop(nacm_sess);
+	rc_store_disconnect(store);
+}
+
+/* Child side of nacm_apply_globals(): write the given NACM globals
+ * (NULL leaves untouched) and apply. Exits 0 only on SR_ERR_OK.
+ * The writer runs without a NACM user, so the apply is never denied
+ * by the very rules it installs. */
+static void
+nacm_globals_writer(const char *enable, const char *write_def,
+	const char *exec_def)
+{
+	sr_conn_ctx_t *conn = NULL;
+	sr_session_ctx_t *sess = NULL;
+	int rc;
+
+	if (sr_connect(0, &conn) != 0) {
+		_exit(90);
+	}
+	if (sr_session_start(conn, SR_DS_RUNNING, &sess) != 0) {
+		_exit(91);
+	}
+	if ((enable && (sr_set_item_str(
+		    sess, "/ietf-netconf-acm:nacm/enable-nacm", enable,
+		    NULL, SR_EDIT_DEFAULT) != SR_ERR_OK)) ||
+	        (write_def && (sr_set_item_str(
+			    sess, "/ietf-netconf-acm:nacm/write-default",
+			    write_def, NULL, SR_EDIT_DEFAULT) != SR_ERR_OK)) ||
+	        (exec_def && (sr_set_item_str(
+			    sess, "/ietf-netconf-acm:nacm/exec-default",
+			    exec_def, NULL, SR_EDIT_DEFAULT) != SR_ERR_OK))) {
+		_exit(92);
+	}
+	rc = sr_apply_changes(sess, 30000);
+	sr_session_stop(sess);
+	sr_disconnect(conn);
+	_exit((rc == SR_ERR_OK) ? 0 : 93);
+}
+
+/* Apply NACM globals from a forked writer while draining this
+ * process's NO_THREAD subscription (DONE_ONLY ack, as in
+ * init_no_thread_drain_unsubscribe). Returns 0 on success. */
+static int
+nacm_apply_globals(rc_nacm_sub_t *sub, const char *enable,
+	const char *write_def, const char *exec_def)
+{
+	pid_t pid = fork();
+	struct timespec deadline, now;
+	struct timespec pause = {0, 2000000L}; /* 2 ms */
+	int status = 0;
+	int reaped = 0;
+
+	if (pid < 0) {
+		return -1;
+	}
+	if (pid == 0) {
+		nacm_globals_writer(enable, write_def, exec_def);
+	}
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += 45;
+	while (!reaped) {
+		if (rc_nacm_process_events(sub) != SR_ERR_OK) {
+			break;
+		}
+		if (waitpid(pid, &status, WNOHANG) == pid) {
+			reaped = 1;
+			break;
+		}
+		if ((clock_gettime(CLOCK_MONOTONIC, &now) != 0) ||
+		        (now.tv_sec > deadline.tv_sec) ||
+		        ((now.tv_sec == deadline.tv_sec) &&
+		        (now.tv_nsec >= deadline.tv_nsec))) {
+			break;
+		}
+		nanosleep(&pause, NULL);
+	}
+	if (!reaped) {
+		( void )kill(pid, SIGKILL);
+		( void )waitpid(pid, &status, 0);
+		return -1;
+	}
+	return (WIFEXITED(status) && (WEXITSTATUS(status) == 0)) ? 0 : -1;
+}
+
+/* One oven write for user alice on a fresh raw session (a fresh
+ * session avoids staged-change residue after a denied apply). The
+ * temperature value must differ from the stored one on every attempt
+ * or the diff is empty and no NACM check runs. Returns the apply
+ * result, or SR_ERR_INTERNAL when the session could not be set up. */
+static int
+nacm_one_oven_edit(unsigned int *value)
+{
+	sr_conn_ctx_t *conn = NULL;
+	sr_session_ctx_t *raw = NULL;
+	int rc;
+	char val[8];
+
+	if (sr_connect(0, &conn) != 0) {
+		return SR_ERR_INTERNAL;
+	}
+	if (sr_session_start(conn, SR_DS_RUNNING, &raw) != 0) {
+		sr_disconnect(conn);
+		return SR_ERR_INTERNAL;
+	}
+	rc = sr_nacm_set_user(raw, "alice");
+	if (rc == SR_ERR_OK) {
+		snprintf(val, sizeof(val), "%u", (*value) % 251u);
+		*value = (*value + 1u) % 251u;
+		if (sr_set_item_str(raw, "/oven:oven/temperature", val, NULL,
+			    SR_EDIT_DEFAULT) == SR_ERR_OK) {
+			rc = sr_apply_changes(raw, 5000);
+		}
+	}
+	sr_session_stop(raw);
+	sr_disconnect(conn);
+	return rc;
+}
+
+/* Poll an oven write for user alice until it is denied (want_denied)
+ * or allowed, draining the NACM subscription between attempts: the
+ * DONE ack for a globals write is delivered before the callback's
+ * state update is visible to later checks (verified empirically),
+ * so a single attempt right after the writer exits can still pass.
+ * Returns 0 when the expected outcome was observed. */
+static int
+nacm_poll_edit(rc_nacm_sub_t *sub, int want_denied, unsigned int *value)
+{
+	struct timespec deadline, now;
+	struct timespec pause = {0, 50000000L}; /* 50 ms */
+	int want = want_denied ? SR_ERR_UNAUTHORIZED : SR_ERR_OK;
+
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += 45;
+	while (1) {
+		int rc;
+
+		( void )rc_nacm_process_events(sub);
+		rc = nacm_one_oven_edit(value);
+		if (rc == want) {
+			return 0;
+		}
+		if ((clock_gettime(CLOCK_MONOTONIC, &now) != 0) ||
+		        (now.tv_sec > deadline.tv_sec) ||
+		        ((now.tv_sec == deadline.tv_sec) &&
+		        (now.tv_nsec >= deadline.tv_nsec))) {
+			return -1;
+		}
+		nanosleep(&pause, NULL);
+	}
+}
+
+/* Poll rc_nacm_check_operation for user alice until denied. */
+static int
+nacm_poll_exec_denied(rc_nacm_sub_t *sub, rc_store_session_t *sess,
+	void *tree)
+{
+	struct timespec deadline, now;
+	struct timespec pause = {0, 50000000L}; /* 50 ms */
+
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += 45;
+	while (1) {
+		if ((rc_nacm_process_events(sub) == SR_ERR_OK) &&
+		        (rc_nacm_check_operation(sess, tree) ==
+		        SR_ERR_UNAUTHORIZED)) {
+			return 0;
+		}
+		if ((clock_gettime(CLOCK_MONOTONIC, &now) != 0) ||
+		        (now.tv_sec > deadline.tv_sec) ||
+		        ((now.tv_sec == deadline.tv_sec) &&
+		        (now.tv_nsec >= deadline.tv_nsec))) {
+			return -1;
+		}
+		nanosleep(&pause, NULL);
+	}
+}
+
+/* Runtime enforcement (RFC 8341 §3.2.5 / §3.4.4): with NACM enabled
+ * and write/exec defaults denied, a user with no permit rule is
+ * refused an edit (SR_ERR_UNAUTHORIZED, which the router maps to
+ * 403 access-denied) and an RPC check — and allowed again once
+ * NACM is disabled. This is the sysrepo diff/check path the router
+ * relies on; rc_nacm_map_op is only its §3.2.3 classification. */
+Test(Nacm, enabled_deny_defaults_deny_edit_and_execute)
+{
+	rc_store_t *store = NULL;
+	rc_store_session_t *nacm_sess = NULL;
+	rc_store_session_t *sess = NULL;
+	rc_nacm_sub_t *sub = NULL;
+	const void *ctx;
+	void *tree = NULL;
+	unsigned int value = 100;
+	const char *op_body = "{\"oven:input\":{\"oven:time\":\"now\"}}";
+
+	if (rc_store_connect(&store) != 0) {
+		cr_skip("sysrepo unavailable");
+	}
+	if (rc_store_session_start(store, RC_DS_RUNNING, &nacm_sess) != 0) {
+		rc_store_disconnect(store);
+		cr_skip("session unavailable");
+	}
+	if (rc_nacm_init(nacm_sess, &sub) != 0) {
+		rc_store_session_stop(nacm_sess);
+		rc_store_disconnect(store);
+		cr_skip("nacm init unavailable");
+	}
+	if (nacm_apply_globals(sub, "true", "deny", "deny") != 0) {
+		( void )nacm_apply_globals(sub, "false", NULL, NULL);
+		rc_nacm_unsubscribe(sub);
+		rc_nacm_destroy();
+		rc_store_session_stop(nacm_sess);
+		rc_store_disconnect(store);
+		cr_skip("could not enable NACM deny defaults");
+	}
+
+	/* Edit denial: the diff check at apply refuses the write
+	 * for user alice. */
+	cr_assert_eq(nacm_poll_edit(sub, 1, &value), 0,
+		"edit denied under write-default=deny");
+
+	/* Execute denial: the router's pre-check must refuse before
+	 * any RPC is sent. */
+	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) != 0) {
+		cr_skip("session unavailable");
+	}
+	cr_assert_eq(rc_nacm_set_user(sess, "alice"), SR_ERR_OK,
+		"set NACM user on store session");
+	ctx = rc_store_acquire_context(store);
+	if (!ctx) {
+		rc_store_session_stop(sess);
+		cr_skip("context unavailable");
+	}
+	cr_assert_eq(rc_encode_parse_operation(ctx, op_body, strlen(op_body),
+		    RC_ENCODE_JSON,
+		    "/oven:insert-food", &tree),
+		0, "parse oven RPC");
+	rc_store_release_context(store);
+	cr_assert_eq(nacm_poll_exec_denied(sub, sess, tree), 0,
+		"RPC denied under exec-default=deny");
+	rc_encode_tree_free(tree);
+	rc_store_session_stop(sess);
+
+	/* Control: disabling NACM restores the same write. */
+	cr_assert_eq(nacm_apply_globals(sub, "false", NULL, NULL), 0,
+		"disable NACM again");
+	cr_assert_eq(nacm_poll_edit(sub, 0, &value), 0,
+		"edit allowed once NACM disabled");
+	rc_nacm_unsubscribe(sub);
 	rc_nacm_destroy();
 	rc_store_session_stop(nacm_sess);
 	rc_store_disconnect(store);
