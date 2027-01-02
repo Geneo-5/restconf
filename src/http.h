@@ -20,6 +20,10 @@
 #define RC_HTTP_MAX_HEADERS 64
 #define RC_HTTP_MAX_RESP_HEADERS 32
 #define RC_HTTP_MAX_BODY (1024 * 1024)
+/* Default process-wide cap on assembled request bodies (all connections
+ * and streams combined): per-stream bounds alone allow
+ * RC_HTTP_MAX_CONNS * RC_HTTP_MAX_STREAMS * max_body. */
+#define RC_HTTP_GLOBAL_BODY_BUDGET (4 * RC_HTTP_MAX_BODY)
 #define RC_HTTP_PATH_MAX 2048
 #define RC_HTTP_METHOD_MAX 16
 #define RC_HTTP_NAME_MAX 128
@@ -106,7 +110,14 @@ typedef int (*rc_http_signal_hook_t)(int signo, void *user);
 
 typedef struct {
 	rc_http_bind_t bind;
-	size_t max_body;   /* request body bound; 0 → RC_HTTP_MAX_BODY */
+	size_t max_body;   /* per-stream request body bound; 0 → RC_HTTP_MAX_BODY */
+	size_t global_body_budget; /* process-wide assembled-body cap;
+				    0 → RC_HTTP_GLOBAL_BODY_BUDGET */
+	size_t idle_timeout_s;     /* idle connection / incomplete stream
+				    sweep; 0 → RC_HTTP_IDLE_TIMEOUT_S */
+	int allow_non_loopback;    /* 0 → TCP binds resolving outside the
+				    loopback range are refused (h2c must sit
+				    behind the TLS-terminating proxy) */
 
 /// Optional per-iteration hook (user = handler user): lets the
 /// router drain async events (sysrepo subscriptions) and feed
@@ -125,6 +136,11 @@ typedef struct {
 /// Parse a bind spec: "tcp:host:port" | "unix:/path" | "host:port" (→ TCP).
 /// Returns 0 on success, -1 on a malformed spec.
 int rc_http_parse_bind(const char *spec, rc_http_bind_t *out);
+
+/// Is the bind local only? Unix sockets always are; a TCP bind is local
+/// only when every address its host resolves to is a loopback address.
+/// Unresolvable hosts fail closed (not local). NULL → 0.
+int rc_http_bind_is_local(const rc_http_bind_t *bind);
 
 /// Block SIGHUP/SIGINT/SIGQUIT/SIGTERM (queued, not delivered) and
 /// ignore every other catchable signal (SIGPIPE included). Call this

@@ -25,6 +25,7 @@
 
 #define _GNU_SOURCE /* signalfd, accept4, SOCK_CLOEXEC */
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -52,6 +53,9 @@
 #define RC_HTTP_WRITE_DEADLINE_MS 5000
 #define RC_HTTP_IDLE_TIMEOUT_S 30
 #define RC_HTTP_POLL_MS        250
+/* Read cap per service round: one connection may not monopolise the
+ * loop by streaming forever; the remainder waits for the next poll. */
+#define RC_HTTP_MAX_READS_PER_ROUND 64
 
 /* poison kinds — driving the uniforme rejection status */
 #define RC_POISON_NONE   0
@@ -59,6 +63,13 @@
 #define RC_POISON_OTHER  2     /* anything else → 400 */
 
 typedef struct rc_stream rc_stream_t;
+
+/* Process-wide assembled-body budget, shared by every connection of
+ * one rc_http_serve() run (single thread — no synchronisation). */
+typedef struct {
+	size_t cap;
+	size_t used; /* sum of body_len over live streams */
+} rc_budget_t;
 
 typedef struct {
 	const unsigned char *data;
@@ -83,6 +94,8 @@ typedef struct {
 typedef struct rc_stream {
 	int32_t stream_id;
 	int in_use;
+	struct timespec created; /* allocation time — incomplete-stream sweep */
+	struct rc_conn *conn;    /* owning connection (budget accounting) */
 	int ready;          /* END_STREAM seen — dispatch me */
 	int poison;
 	int gate_done;      /* body_gate evaluated (first DATA chunk) */
@@ -108,13 +121,14 @@ typedef struct rc_stream {
 } rc_stream_t;
 
 /* Connection — fd + nghttp2 session + the stream pool. No assembly here. */
-typedef struct {
+typedef struct rc_conn {
 	int fd;                      /* -1 = free slot */
 	nghttp2_session *session;
 	rc_http_handler_t handler;
 	void *user;
 	rc_http_body_gate_t body_gate;
 	size_t max_body;
+	rc_budget_t *budget;         /* process-wide assembled-body budget */
 	int teardown;                /* pool overflow beyond reject list — drop
 	                              */
 	struct timespec last_activity;
@@ -172,9 +186,9 @@ rc_parse_tcp_spec(const char *s, rc_http_bind_t *out)
 	if ((hostlen == 0) || (hostlen >= sizeof(out->host))) {
 		return -1;
 	}
-	if (s[0] == '[') {
-		return -1; /* bracketed IPv6 not supported — plain host/IP only
-		            */
+	if ((s[0] == '[') || (strchr(s, ':') != colon)) {
+		return -1; /* bracketed/unbracketed IPv6 not supported —
+		              plain host/IP only */
 	}
 	port = strtol(colon + 1, &end, 10);
 	if (!end || (*end != '\0') || (port < 1) || (port > 65535)) {
@@ -204,6 +218,56 @@ rc_http_parse_bind(const char *spec, rc_http_bind_t *out)
 	return rc_parse_tcp_spec(s, out);
 }
 
+static int
+rc_addr_is_loopback(const struct sockaddr *addr)
+{
+	if (addr->sa_family == AF_INET) {
+		struct sockaddr_in in;
+
+		memcpy(&in, addr, sizeof(in));
+		return (ntohl(in.sin_addr.s_addr) >> 24) == 127;
+	}
+	if (addr->sa_family == AF_INET6) {
+		struct sockaddr_in6 in6;
+
+		memcpy(&in6, addr, sizeof(in6));
+		return IN6_IS_ADDR_LOOPBACK(&in6.sin6_addr);
+	}
+	return 0;
+}
+
+int
+rc_http_bind_is_local(const rc_http_bind_t *bind)
+{
+	struct addrinfo hints;
+	struct addrinfo *res = NULL;
+	struct addrinfo *p;
+	char port_buf[8];
+	int local = 1;
+
+	if (!bind) {
+		return 0;
+	}
+	if (bind->kind == RC_BIND_UNIX) {
+		return 1; /* socket files are local by construction */
+	}
+	snprintf(port_buf, sizeof(port_buf), "%u", ( unsigned int )bind->port);
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	if (getaddrinfo(bind->host, port_buf, &hints, &res) != 0) {
+		return 0; /* fail closed: unresolvable is not proven local */
+	}
+	for (p = res; p != NULL; p = p->ai_next) {
+		if (!rc_addr_is_loopback(p->ai_addr)) {
+			local = 0;
+			break;
+		}
+	}
+	freeaddrinfo(res);
+	return local;
+}
+
 /* ------------------------------------------------------------------ */
 /* stream allocator                                                    */
 /* ------------------------------------------------------------------ */
@@ -222,11 +286,13 @@ rc_stream_find(rc_conn_t *c, int32_t id)
 }
 
 static void
-rc_stream_init(rc_stream_t *s, int32_t id)
+rc_stream_init(rc_conn_t *conn, rc_stream_t *s, int32_t id)
 {
 	memset(s, 0, sizeof(*s));
 	s->in_use = 1;
 	s->stream_id = id;
+	s->conn = conn;
+	clock_gettime(CLOCK_MONOTONIC, &s->created);
 	s->headers = malloc(RC_HTTP_MAX_HEADERS *
 		    sizeof(rc_header_rcbuf_t));
 	if (!s->headers) {
@@ -247,7 +313,7 @@ rc_stream_alloc(rc_conn_t *c, int32_t id)
 	}
 	for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
 		if (!c->streams[i].in_use) {
-			rc_stream_init(&c->streams[i], id);
+			rc_stream_init(c, &c->streams[i], id);
 			return &c->streams[i];
 		}
 	}
@@ -298,6 +364,20 @@ rc_provider_dispose(rc_http_stream_t *provider)
 	free(provider);
 }
 
+/* Free the assembled body, returning its bytes to the global budget.
+ * Every body free goes through here so the budget never leaks. */
+static void
+rc_stream_free_body(rc_stream_t *s)
+{
+	if (s->body_len && s->conn && s->conn->budget &&
+	        (s->conn->budget->used >= s->body_len)) {
+		s->conn->budget->used -= s->body_len;
+	}
+	free(s->body);
+	s->body = NULL;
+	s->body_len = 0;
+}
+
 /* Release the slot completely — heap + assembly + submit artifacts.
  * Idempotent: a second call on a cleared slot is a no-op. A live SSE
  * provider is closed via on_close (which owns its user) then freed. */
@@ -313,7 +393,7 @@ rc_stream_release(rc_stream_t *s)
 	}
 	rc_decref_stream_headers(s);
 	free(s->headers);
-	free(s->body);
+	rc_stream_free_body(s);
 	free(s->resp_copy);
 	free(s->chunk);
 	memset(s, 0, sizeof(*s));
@@ -519,6 +599,35 @@ rc_on_header2(nghttp2_session *session, const nghttp2_frame *frame,
 	return 0;
 }
 
+/* Global budget: per-stream bounds alone allow
+ * MAX_CONNS * MAX_STREAMS * max_body assembled at once. */
+static int
+rc_body_within_budget(rc_conn_t *c, size_t len)
+{
+	return !c->budget || (c->budget->used + len <= c->budget->cap);
+}
+
+/* Budget-check, assemble and account one DATA chunk. Returns a
+ * poison kind (RC_POISON_NONE on success). */
+static int
+rc_stream_append_body(rc_conn_t *c, rc_stream_t *s, const uint8_t *data,
+	size_t len)
+{
+	int poison;
+
+	if (!rc_body_within_budget(c, len)) {
+		return RC_POISON_BODY;
+	}
+	poison = rc_assembly_body(s, data, len, c->max_body);
+	if (poison != RC_POISON_NONE) {
+		return poison;
+	}
+	if (c->budget) {
+		c->budget->used += len;
+	}
+	return RC_POISON_NONE;
+}
+
 static int
 rc_on_data_chunk(nghttp2_session *session, uint8_t flags, int32_t stream_id,
 	const uint8_t *data, size_t len, void *user_data)
@@ -553,7 +662,7 @@ rc_on_data_chunk(nghttp2_session *session, uint8_t flags, int32_t stream_id,
 			}
 		}
 	}
-	poison = rc_assembly_body(s, data, len, c->max_body);
+	poison = rc_stream_append_body(c, s, data, len);
 	if (poison != RC_POISON_NONE) {
 		s->poison = poison;
 	}
@@ -881,11 +990,48 @@ rc_send_uniforme(rc_conn_t *c, rc_stream_t *s, int status)
 /* write                                                               */
 /* ------------------------------------------------------------------ */
 
+/* Wait for the socket to become writable before the absolute
+ * deadline. Returns 0 to retry the write, -1 on timeout/error. */
+static int
+rc_write_wait_writable(rc_conn_t *c, const struct timespec *deadline)
+{
+	struct pollfd p;
+	struct timespec now;
+	int r;
+	int timeout_ms;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	timeout_ms = ( int )((deadline->tv_sec - now.tv_sec) * 1000 +
+	        (deadline->tv_nsec - now.tv_nsec) / 1000000L);
+	if (timeout_ms <= 0) {
+		return -1;
+	}
+	p.fd = c->fd;
+	p.events = POLLOUT;
+	p.revents = 0;
+	r = poll(&p, 1, timeout_ms);
+	if ((r < 0) && (errno == EINTR)) {
+		return 0; /* retry against the same deadline */
+	}
+	return (r <= 0) ? -1 : 0;
+}
+
 static int
 rc_write(rc_conn_t *c, const uint8_t *data, size_t len)
 {
 	size_t off = 0;
+	struct timespec deadline;
 
+	/* Absolute deadline: re-arming the poll timeout on every EAGAIN
+	 * lets a continuously-writable-but-never-drained socket hold
+	 * the loop forever. */
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += RC_HTTP_WRITE_DEADLINE_MS / 1000;
+	deadline.tv_nsec += (RC_HTTP_WRITE_DEADLINE_MS % 1000) * 1000000L;
+	if (deadline.tv_nsec >= 1000000000L) {
+		deadline.tv_sec++;
+		deadline.tv_nsec -= 1000000000L;
+	}
 	while (off < len) {
 		ssize_t w = write(c->fd, data + off, len - off);
 
@@ -897,17 +1043,7 @@ rc_write(rc_conn_t *c, const uint8_t *data, size_t len)
 			continue;
 		}
 		if ((w < 0) && (errno == EAGAIN)) {
-			struct pollfd p;
-			int r;
-
-			p.fd = c->fd;
-			p.events = POLLOUT;
-			p.revents = 0;
-			r = poll(&p, 1, RC_HTTP_WRITE_DEADLINE_MS);
-			if ((r < 0) && (errno == EINTR)) {
-				continue;
-			}
-			if (r <= 0) {
+			if (rc_write_wait_writable(c, &deadline) != 0) {
 				return -1;
 			}
 			continue;
@@ -943,9 +1079,7 @@ rc_flush(rc_conn_t *c)
 static void
 rc_dispatch_uniforme(rc_conn_t *c, rc_stream_t *s, int status)
 {
-	free(s->body);
-	s->body = NULL;
-	s->body_len = 0;
+	rc_stream_free_body(s);
 	rc_send_uniforme(c, s, status);
 }
 
@@ -997,9 +1131,7 @@ rc_dispatch_handler(rc_conn_t *c, rc_stream_t *s, const rc_http_request_t *req)
 
 	memset(&resp, 0, sizeof(resp));
 	rc = c->handler(req, &resp, c->user);
-	free(s->body);
-	s->body = NULL;
-	s->body_len = 0;
+	rc_stream_free_body(s);
 	bad = rc_dispatch_check_response(c, &resp, rc);
 	if (bad) {
 		free(resp.body);
@@ -1119,9 +1251,19 @@ static int
 rc_conn_read_loop(rc_conn_t *c)
 {
 	uint8_t buf[RC_HTTP_READ_BUF];
+	size_t reads = 0;
 
 	for ( ;; ) {
-		ssize_t n = read(c->fd, buf, sizeof(buf));
+		ssize_t n;
+
+		/* One connection gets a bounded share of this poll round;
+		 * the rest is picked up next round, so a streaming peer
+		 * cannot starve the other connections. */
+		if (reads >= RC_HTTP_MAX_READS_PER_ROUND) {
+			return 0;
+		}
+		reads++;
+		n = read(c->fd, buf, sizeof(buf));
 
 		if (n > 0) {
 			size_t off = 0;
@@ -1226,7 +1368,8 @@ rc_conn_setup_session(rc_conn_t *c)
 
 static int
 rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
-	rc_http_handler_t handler, void *user, rc_http_body_gate_t body_gate)
+	rc_budget_t *budget, rc_http_handler_t handler, void *user,
+	rc_http_body_gate_t body_gate)
 {
 	struct sockaddr_storage ss;
 	socklen_t sl = sizeof(ss);
@@ -1253,6 +1396,7 @@ rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
 		conns[i].user = user;
 		conns[i].body_gate = body_gate;
 		conns[i].max_body = max_body;
+		conns[i].budget = budget;
 		clock_gettime(CLOCK_MONOTONIC, &conns[i].last_activity);
 
 		if (rc_conn_setup_session(&conns[i]) != 0) {
@@ -1329,22 +1473,39 @@ rc_listen_tcp(const rc_http_bind_t *b)
 	return fd;
 }
 
+/* Remove a stale socket left by our own previous run. Refuse to
+ * clobber anything that is not a socket owned by our euid. */
+static int
+rc_listen_unix_clear_stale(const char *path)
+{
+	struct stat st;
+
+	if (access(path, F_OK) != 0) {
+		return 0;
+	}
+	if ((stat(path, &st) != 0) || !S_ISSOCK(st.st_mode) ||
+	        (st.st_uid != geteuid())) {
+		return -1;
+	}
+	return unlink(path);
+}
+
 static int
 rc_listen_unix(const char *path)
 {
 	struct sockaddr_un addr;
 	int fd;
 
-	if (access(path, F_OK) == 0) {
-		struct stat st;
+	{
+		size_t plen = strlen(path);
 
-		if ((stat(path, &st) != 0) || !S_ISSOCK(st.st_mode)) {
-			return -1; /* exists but is not a socket — refuse to
-			              clobber */
+		if (plen >= sizeof(addr.sun_path)) {
+			return -1; /* checked before socket(): no fd to leak */
 		}
-		if (unlink(path) != 0) {
-			return -1;
-		}
+	}
+
+	if (rc_listen_unix_clear_stale(path) != 0) {
+		return -1;
 	}
 	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (fd < 0) {
@@ -1353,6 +1514,7 @@ rc_listen_unix(const char *path)
 	size_t plen = strlen(path);
 
 	if (plen >= sizeof(addr.sun_path)) {
+		close(fd);
 		return -1;
 	}
 	memset(&addr, 0, sizeof(addr));
@@ -1368,8 +1530,13 @@ rc_listen_unix(const char *path)
 		unlink(path);
 		return -1;
 	}
-	chmod(path, 0660); /* best effort — integrator controls the real perms
-	                    */
+	if (chmod(path, 0660) != 0) {
+		/* An exposed socket with looser perms is worse than no
+		 * server: fail closed. */
+		close(fd);
+		unlink(path);
+		return -1;
+	}
 	return fd;
 }
 
@@ -1393,6 +1560,30 @@ rc_signal_mask(sigset_t *mask)
 	sigaddset(mask, SIGTERM);
 }
 
+/* Fatal synchronous signals keep their default action: ignoring
+ * SIGSEGV/SIGABRT/... would swallow memory errors instead of
+ * producing the expected abort/core. SIGKILL/SIGSTOP cannot be
+ * caught at all. */
+static int
+rc_signal_is_fatal(int signo)
+{
+	static const int fatal[] = {
+		SIGKILL, SIGSTOP, SIGABRT, SIGBUS, SIGFPE, SIGILL,
+		SIGSEGV, SIGSYS, SIGTRAP, SIGXCPU, SIGXFSZ
+#ifdef SIGEMT
+		, SIGEMT
+#endif
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++) {
+		if (signo == fatal[i]) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 static void
 rc_ignore_other_signals(const sigset_t *handled)
 {
@@ -1403,7 +1594,7 @@ rc_ignore_other_signals(const sigset_t *handled)
 	sa.sa_handler = SIG_IGN;
 	sigemptyset(&sa.sa_mask);
 	for (signo = 1; signo < NSIG; signo++) {
-		if (((signo == SIGKILL) || (signo == SIGSTOP)) ||
+		if (rc_signal_is_fatal(signo) ||
 		        (sigismember(handled, signo) == 1)) {
 			continue;
 		}
@@ -1497,15 +1688,15 @@ rc_build_pfds(rc_conn_t *conns, struct pollfd *pfds, int listen_fd,
 static void
 rc_serve_iteration(rc_conn_t *conns, struct pollfd *pfds, size_t npfds,
 	int listen_fd, size_t conn_offset,
-	size_t max_body, rc_http_handler_t handler, void *user,
-	rc_http_body_gate_t body_gate)
+	size_t max_body, rc_budget_t *budget, rc_http_handler_t handler,
+	void *user, rc_http_body_gate_t body_gate)
 {
 	size_t i;
 	size_t j;
 
 	if (pfds[0].revents & POLLIN) {
 		( void )rc_conn_accept(conns, RC_HTTP_MAX_CONNS, listen_fd,
-			max_body, handler, user, body_gate);
+			max_body, budget, handler, user, body_gate);
 	}
 	for (i = 0; i < RC_HTTP_MAX_CONNS; i++) {
 		if (conns[i].fd < 0) {
@@ -1587,15 +1778,31 @@ rc_pump_streams(rc_conn_t *conns, size_t max)
 	}
 }
 
+/* Any incomplete (never END_STREAM, not streaming) stream older than
+ * the timeout means a trickling peer holding headers/body open; the
+ * whole connection goes — a slowloris must not pin a slot forever
+ * while last_activity keeps refreshing on every dribble. */
+static int
+rc_stream_stale(const rc_stream_t *s, const struct timespec *now,
+	size_t timeout_s)
+{
+	if (!s->in_use || s->ready || s->streaming) {
+		return 0;
+	}
+	return (now->tv_sec - s->created.tv_sec) >= ( time_t )timeout_s;
+}
+
 static void
-rc_sweep_idle(rc_conn_t *conns, size_t max)
+rc_sweep_idle(rc_conn_t *conns, size_t max, size_t timeout_s)
 {
 	struct timespec now;
 	size_t i;
+	size_t j;
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	for (i = 0; i < max; i++) {
 		long elapsed;
+		int stale = 0;
 
 		if (conns[i].fd < 0) {
 			continue;
@@ -1604,14 +1811,26 @@ rc_sweep_idle(rc_conn_t *conns, size_t max)
 		 * pumped chunk (heartbeat included, 15 s < timeout),
 		 * so an idle SSE stream is swept like any other. */
 		elapsed = (now.tv_sec - conns[i].last_activity.tv_sec);
-		if (elapsed >= RC_HTTP_IDLE_TIMEOUT_S) {
+		if (elapsed >= ( long )timeout_s) {
+			rc_conn_teardown(&conns[i]);
+			continue;
+		}
+		for (j = 0; j < RC_HTTP_MAX_STREAMS; j++) {
+			if (rc_stream_stale(&conns[i].streams[j], &now,
+				    timeout_s)) {
+				stale = 1;
+				break;
+			}
+		}
+		if (stale) {
 			rc_conn_teardown(&conns[i]);
 		}
 	}
 }
 
 static int
-rc_serve_setup(const rc_http_config_t *cfg, size_t *max_body_out)
+rc_serve_setup(const rc_http_config_t *cfg, size_t *max_body_out,
+	rc_budget_t *budget, size_t *idle_timeout_out)
 {
 	size_t max_body = cfg->max_body ? cfg->max_body : RC_HTTP_MAX_BODY;
 
@@ -1619,6 +1838,23 @@ rc_serve_setup(const rc_http_config_t *cfg, size_t *max_body_out)
 		max_body = RC_HTTP_MAX_BODY;
 	}
 	*max_body_out = max_body;
+	/* The global cap is a hard ceiling even when it is below the
+	 * per-stream bound: a stream that alone exceeds it gets 413. */
+	budget->cap = cfg->global_body_budget ? cfg->global_body_budget :
+	        RC_HTTP_GLOBAL_BODY_BUDGET;
+	budget->used = 0;
+	*idle_timeout_out = (cfg->idle_timeout_s &&
+	        (cfg->idle_timeout_s <= 86400)) ?
+	        cfg->idle_timeout_s : RC_HTTP_IDLE_TIMEOUT_S;
+	if ((cfg->bind.kind == RC_BIND_TCP) && !cfg->allow_non_loopback &&
+	        !rc_http_bind_is_local(&cfg->bind)) {
+		fprintf(stderr,
+			"restconf: refusing non-loopback bind %s:%u — h2c "
+			"must sit behind the TLS-terminating proxy; set "
+			"allow-non-loopback to override\n",
+			cfg->bind.host, ( unsigned int )cfg->bind.port);
+		return -1;
+	}
 	if (cfg->bind.kind == RC_BIND_UNIX) {
 		return rc_listen_unix(cfg->bind.sock_path);
 	}
@@ -1631,7 +1867,8 @@ rc_serve_setup(const rc_http_config_t *cfg, size_t *max_body_out)
  * pending signal stops the loop, 0 to keep serving. */
 static int
 rc_serve_once(rc_conn_t *conns, int listen_fd, int signal_fd,
-	size_t max_body, const rc_http_config_t *cfg,
+	size_t max_body, rc_budget_t *budget, size_t idle_timeout_s,
+	const rc_http_config_t *cfg,
 	rc_http_handler_t handler, void *user)
 {
 	struct pollfd pfds[RC_HTTP_MAX_CONNS + 2];
@@ -1641,7 +1878,7 @@ rc_serve_once(rc_conn_t *conns, int listen_fd, int signal_fd,
 
 	npfds = rc_build_pfds(conns, pfds, listen_fd, signal_fd,
 		    &conn_offset);
-	rc_sweep_idle(conns, RC_HTTP_MAX_CONNS);
+	rc_sweep_idle(conns, RC_HTTP_MAX_CONNS, idle_timeout_s);
 
 	r = poll(pfds, npfds, RC_HTTP_POLL_MS);
 	if (r < 0) {
@@ -1660,7 +1897,7 @@ rc_serve_once(rc_conn_t *conns, int listen_fd, int signal_fd,
 	rc_pump_streams(conns, RC_HTTP_MAX_CONNS);
 
 	rc_serve_iteration(conns, pfds, npfds, listen_fd, conn_offset,
-		max_body, handler, user, cfg->body_gate);
+		max_body, budget, handler, user, cfg->body_gate);
 	return 0;
 }
 
@@ -1691,7 +1928,9 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	void *user)
 {
 	rc_conn_t *conns;
+	rc_budget_t budget;
 	size_t max_body;
+	size_t idle_timeout_s;
 	int listen_fd;
 	int signal_fd;
 	size_t i;
@@ -1709,7 +1948,7 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	if (signal_fd < 0) {
 		return -1;
 	}
-	listen_fd = rc_serve_setup(cfg, &max_body);
+	listen_fd = rc_serve_setup(cfg, &max_body, &budget, &idle_timeout_s);
 	if (listen_fd < 0) {
 		close(signal_fd);
 		return -1;
@@ -1725,7 +1964,8 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	}
 
 	for ( ;; ) {
-		if (rc_serve_once(conns, listen_fd, signal_fd, max_body, cfg,
+		if (rc_serve_once(conns, listen_fd, signal_fd, max_body,
+			    &budget, idle_timeout_s, cfg,
 			    handler, user) || rc_stop_requested) {
 			break;
 		}

@@ -8,12 +8,16 @@
 typedef struct {
 	rc_http_bind_t bind;
 	char external_url[RC_HTTP_PATH_MAX];
+	int allow_non_loopback; /* 0 (default): TCP binds must resolve to
+				 * loopback only — h2c behind the proxy */
 } rc_config_t;
 
 ///
-/// Load a libconfig file (keys "bind" and "external-url", both strings):
+/// Load a libconfig file (keys "bind"/"external-url" strings and
+/// "allow-non-loopback" bool):
 ///   bind = "tcp:127.0.0.1:8080";
 ///   external-url = "https://proxy.example.com/restconf";
+///   allow-non-loopback = false; /* default: TCP binds must be loopback */
 ///
 /// Returns 0 on success (a "bind" key is required), -1 on any error
 /// (missing/unreadable file, syntax error, wrong type, invalid bind

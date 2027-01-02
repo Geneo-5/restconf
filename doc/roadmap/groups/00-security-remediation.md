@@ -154,7 +154,7 @@ le filtrage de lecture autorise les écritures.
 ```
 
 ### http-resource-deployment — Budgets, authentification et exposition
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** oui
 
@@ -179,6 +179,50 @@ quel ordre d’authentification, quelle isolation loopback/socket Unix et quels 
 anti-DoS sont requis ? Livrable : constats avec lignes et plan de tests, en distinguant
 risque de déploiement conditionnel et faille de code.
 ```
+
+**Fait (2027-01-02, gates locaux verts) :** budgets (S08) — borne
+globale d'assemblage `RC_HTTP_GLOBAL_BODY_BUDGET` (4 Mio, configurable
+`global_body_budget`, plafond dur même sous la borne par stream, 413),
+comptée dans `rc_on_data_chunk` et restituée par `rc_stream_free_body`
+à chaque libération ; le gate pré-corps rejette désormais GET/HEAD/
+OPTIONS sans validation (corps jamais assemblé, routes publiques
+comprises). Authentification tardive (S10) — `rc_router_flux_get`,
+`rc_router_mutation` (via `rc_router_mutation_precheck`/`_resolve`) et
+`rc_router_sse_open` authentifient avant tout jugement
+chemin/query/schéma/datastore : 401 uniforme, jamais d'oracle
+400/404/405 ; le 405 stream-path a été déplacé derrière l'auth.
+Exposition (S13) — `rc_http_bind_is_local()` (résolution getaddrinfo,
+toutes les adresses doivent être loopback, échec fermé) ; les binds
+TCP non-loopback sont refusés sauf opt-in explicite
+`--allow-non-loopback` / `allow-non-loopback` (config) ; `main()` zéro
+sa `rc_http_config_t` (un champ non initialisé avait désactivé le
+sweep — trouvé par les tests). Socket Unix (S14) — contrôle de
+longueur avant `socket()`, `unlink` d'un socket stale uniquement s'il
+est un socket appartenant à l'euid, `chmod(0660)` fatal (fail-closed).
+Signaux (S17) — les signaux fatals synchrones (SIGSEGV, SIGABRT, …)
+gardent leur action par défaut ; seuls les autres catchables sont
+ignorés, SIGHUP/SIGINT/SIGQUIT/SIGTERM restent sur le signalfd.
+Clients lents (S22) — plafond de 64 lectures par round de service,
+deadline d'écriture absolue de 5 s (plus de réarmement par EAGAIN),
+sweep des streams incomplets plus vieux que le timeout idle
+(configurable `idle_timeout_s`, défaut 30 s). NACM (S09) — pas de
+changement de code : `SR_SUBSCR_NO_THREAD` est imposé par sysrepo
+pour `sr_nacm_init` et documenté dans `nacm.h` (un thread NACM
+dédié dépasserait le plafond de 2 threads) ; le drain est un poll
+non-bloquant en tête de `rc_router_handle`. Double validation JWT
+(S23) — le gate ne valide plus que les méthodes à corps ; la
+re-validation du handler reste volontaire (le gate est consultatif :
+expiration/révocation entre les deux ne doit pas être fiée).
+Tests : `Http/bind_is_local`, `serve_global_body_budget_413`,
+`serve_idle_connection_swept`, `serve_unix_refuses_regular_file`,
+`block_signals_keeps_fatal_default` (fork), `Config/allow_non_loopback_*`,
+gate bodyless, `Integration/unauthenticated_requests_always_401`.
+Gates : 222/222, ctest 2/2, format, complexité 0, couches, doxygen,
+gcc16, e2e 11/11. Résidus : `rc_http_bind_is_local` résout le nom de
+l'hôte à chaque démarrage (pas de TOCTOU entre résolution et bind
+dans `rc_listen_tcp`, qui re-résout — un résolveur hostile pourrait
+rebalder ; déploiement proxy assumé) ; le plafond de lectures par
+round n'a pas de test de charge dédié.
 
 ### gate-integrity — Intégrité des gates de test
 **Status:** in_progress

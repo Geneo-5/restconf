@@ -44,6 +44,11 @@ rc_load_config(const char *path, rc_config_t *out)
 		snprintf(out->external_url, sizeof(out->external_url),
 			"%s", value);
 	}
+	if (config_setting_lookup_bool(config_root_setting(&cfg),
+		    "allow-non-loopback", &out->allow_non_loopback) !=
+	        CONFIG_TRUE) {
+		out->allow_non_loopback = 0; /* absent or wrong type: deny */
+	}
 	rc = 0;
 out:
 	config_destroy(&cfg);

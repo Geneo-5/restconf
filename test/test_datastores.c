@@ -342,8 +342,9 @@ gate_req(const char *method, const char *path, const char *token)
 	return req;
 }
 
-/* Pre-body gate: public resources assemble without a token; anything
- * else needs a valid Bearer token. Dispatch re-validates either way. */
+/* Pre-body gate: bodyless methods drop the body without any
+ * validation; body-bearing methods need a valid Bearer token.
+ * Dispatch re-validates either way. */
 Test(Datastores, body_gate_public_and_authenticated)
 {
 	rc_router_t *r;
@@ -357,9 +358,14 @@ Test(Datastores, body_gate_public_and_authenticated)
 	cr_assert_not_null(r, "router up");
 
 	req = gate_req("OPTIONS", "/restconf/data", NULL);
-	cr_assert_eq(rc_router_body_gate(&req, r), 1, "OPTIONS is public");
+	cr_assert_eq(rc_router_body_gate(&req, r), 0,
+		"OPTIONS is bodyless → drop, no token consulted");
 	req = gate_req("GET", "/.well-known/host-meta", NULL);
-	cr_assert_eq(rc_router_body_gate(&req, r), 1, "host-meta is public");
+	cr_assert_eq(rc_router_body_gate(&req, r), 0,
+		"host-meta is bodyless → drop, no token consulted");
+	req = gate_req("GET", "/restconf/data", token);
+	cr_assert_eq(rc_router_body_gate(&req, r), 0,
+		"GET with a valid token still drops the body");
 	req = gate_req("PUT", "/restconf/data", NULL);
 	cr_assert_eq(rc_router_body_gate(&req, r), 0, "no token → drop");
 	req = gate_req("PUT", "/restconf/data", "not-a-jwt");

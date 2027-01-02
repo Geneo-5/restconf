@@ -140,3 +140,35 @@ Test(Config, output_zeroed_on_failure)
 	cr_assert_eq(rc, -1, "bad file rejected");
 	cr_assert_eq(cfg.external_url[0], '\0', "out zeroed before parse");
 }
+
+Test(Config, allow_non_loopback_defaults_off)
+{
+	rc_config_t cfg;
+	int rc;
+
+	config_load_contents("bind = \"tcp:127.0.0.1:9999\";\n", &cfg, &rc);
+	cr_assert_eq(rc, 0, "loads");
+	cr_assert_eq(cfg.allow_non_loopback, 0, "absent → deny (default)");
+}
+
+Test(Config, allow_non_loopback_true)
+{
+	rc_config_t cfg;
+	int rc;
+
+	config_load_contents("bind = \"tcp:0.0.0.0:9999\";\n"
+		"allow-non-loopback = true;\n", &cfg, &rc);
+	cr_assert_eq(rc, 0, "loads");
+	cr_assert_eq(cfg.allow_non_loopback, 1, "true → allowed");
+}
+
+Test(Config, allow_non_loopback_false)
+{
+	rc_config_t cfg;
+	int rc;
+
+	config_load_contents("bind = \"tcp:0.0.0.0:9999\";\n"
+		"allow-non-loopback = false;\n", &cfg, &rc);
+	cr_assert_eq(rc, 0, "loads");
+	cr_assert_eq(cfg.allow_non_loopback, 0, "false → deny");
+}

@@ -835,4 +835,51 @@ Test(Integration, clean_shutdown_on_sigterm)
 		"clean exit 0 after SIGTERM (sysrepo deregistration)");
 }
 
+Test(Integration, unauthenticated_requests_always_401)
+{
+	static const char payload[] = "{}";
+	char sock_path[128];
+	char *token;
+	pid_t pid = -1;
+	it_client_t c;
+	int rc;
+
+	it_ensure_keys();
+	token = it_mint_token();
+	cr_assert_not_null(token, "mint token");
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-it-authfirst-%ld.sock", ( long )getpid());
+	cr_assert_eq(it_start_server(sock_path, &pid), 0,
+		"real server started");
+	/* Each of these used to answer a schema/datastore oracle
+	 * (400/404/405) before authentication; all must now be 401. */
+	rc = it_request(sock_path, "GET",
+		    "/restconf/data/ietf-netconf-acm:nacm?depth=banana",
+		    NULL, NULL, 0, &c);
+	cr_assert_eq(rc, 0, "bad-query GET completed");
+	cr_assert_eq(c.status, 401, "bad query without token → 401, not 400");
+	rc = it_request(sock_path, "GET",
+		    "/restconf/data/no-such-module:thing", NULL, NULL, 0, &c);
+	cr_assert_eq(rc, 0, "unknown-path GET completed");
+	cr_assert_eq(c.status, 401,
+		"unknown path without token → 401, not 404");
+	rc = it_request(sock_path, "PUT",
+		    "/restconf/ds/ietf-datastores:operational/ietf-netconf-acm:nacm/enable-nacm",
+		    NULL, payload, sizeof(payload) - 1, &c);
+	cr_assert_eq(rc, 0, "operational PUT completed");
+	cr_assert_eq(c.status, 401,
+		"read-only datastore without token → 401, not 405");
+	rc = it_request(sock_path, "POST", "/restconf/operations/no-such-rpc",
+		    NULL, payload, sizeof(payload) - 1, &c);
+	cr_assert_eq(rc, 0, "unknown RPC completed");
+	cr_assert_eq(c.status, 401, "unknown RPC without token → 401, not 404");
+	rc = it_request(sock_path, "HEAD",
+		    "/restconf/data/restconf-state/streams/NETCONF",
+		    NULL, NULL, 0, &c);
+	cr_assert_eq(rc, 0, "HEAD stream completed");
+	cr_assert_eq(c.status, 401, "HEAD stream without token → 401, not 405");
+	it_stop_server(pid, sock_path);
+	free(token);
+}
+
 #endif /* RESTCONF_TEST_FILE_BACKEND */

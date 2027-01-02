@@ -1884,10 +1884,15 @@ rc_router_auth_only(rc_router_t *r, const rc_http_request_t *req,
 }
 
 /* Pre-body gate (http body_gate hook): 1 = assemble the body, 0 = drop
- * it. Public resources (OPTIONS, host-meta) need no token; everything
- * else needs a valid Bearer token. Advisory only — rc_router_handle
- * re-validates authoritatively at dispatch and answers the uniform 401
- * (with the RFC 6750 challenge) for a dropped request. */
+ * it. GET/HEAD/OPTIONS never carry a meaningful request body here, so
+ * the body is dropped without any validation — that also stops public
+ * routes (OPTIONS, host-meta) from assembling up to max_body of
+ * unauthenticated bytes. Body-bearing methods need a valid Bearer
+ * token. Advisory only — rc_router_handle re-validates
+ * authoritatively at dispatch and answers the uniform 401 (with the
+ * RFC 6750 challenge) for a dropped request; the gate's extra
+ * validation is the deliberate price of not buffering unauthenticated
+ * bodies, and the global body budget bounds the rest. */
 int
 rc_router_body_gate(const rc_http_request_t *req, void *user)
 {
@@ -1897,12 +1902,10 @@ rc_router_body_gate(const rc_http_request_t *req, void *user)
 	if (!req || !user) {
 		return 0;
 	}
-	if (strcmp(req->method, "OPTIONS") == 0) {
-		return 1;
-	}
-	if ((strcmp(req->method, "GET") == 0) &&
-	        (strcmp(req->path, "/.well-known/host-meta") == 0)) {
-		return 1;
+	if ((strcmp(req->method, "GET") == 0) ||
+	        (strcmp(req->method, "HEAD") == 0) ||
+	        (strcmp(req->method, "OPTIONS") == 0)) {
+		return 0; /* bodyless method: drop, no token consulted */
 	}
 	auth = rc_router_find_header(req, "authorization");
 	if (!auth) {
@@ -2330,6 +2333,15 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 	int accept_rc;
 
 	memset(&id, 0, sizeof(id));
+	/* Authenticate before any path/query/schema judgement: an
+	 * unauthenticated caller must see only the uniform 401, never a
+	 * 400/404/405 oracle about modules and paths (RFC 6750 §2.1).
+	 * flux_begin re-validates authoritatively when it opens the
+	 * session. */
+	if (rc_router_auth_only(r, req, &id, resp) != 0) {
+		return;
+	}
+	rc_identity_free(&id);
 	rc_router_split_path(req->path, path, sizeof(path), query,
 		sizeof(query));
 
@@ -3549,6 +3561,61 @@ rc_router_mutation_write_ds(rc_router_t *r, const rc_http_request_t *req,
 	return 0;
 }
 
+static int rc_router_is_stream_path(rc_router_t *r, const char *path);
+
+/* Authenticate before URI-shape, schema and datastore judgements
+ * (same oracle rule as the read flux), split the path and reject
+ * stream paths. Returns 0 when the mutation flux may proceed. */
+/* Resolve the data path to (flux, xpath) for a mutation, posing
+ * 404 for unknown/read-only fluxes and 400 for a bad URI. */
+static int
+rc_router_mutation_resolve(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, const char *path, char *yang_path,
+	size_t yang_cap, char *xpath, size_t xpath_cap, rc_flux_t *flux_out)
+{
+	rc_flux_t flux;
+
+	if (rc_router_ds_path(r, path, &flux, yang_path, yang_cap) != 0) {
+		rc_router_error(r, req, resp, 404, "unknown-element", 0);
+		return -1;
+	}
+	if ((flux == RC_FLUX_DS_INTENDED) || (flux == RC_FLUX_OTHER)) {
+		rc_router_error(r, req, resp, 404, "unknown-element", 0);
+		return -1;
+	}
+	/* URI -> XPath : meme politique que la lecture -- la conversion
+	 * possede le decodage, la validation ABNF et la construction des
+	 * predicats. Echec -> 400 invalid-value. */
+	if (rc_store_uri_to_xpath(r->store, yang_path, xpath, xpath_cap) !=
+	        0) {
+		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+		return -1;
+	}
+	*flux_out = flux;
+	return 0;
+}
+
+static int
+rc_router_mutation_precheck(rc_router_t *r, const rc_http_request_t *req,
+	rc_http_response_t *resp, char *path, size_t path_cap,
+	char *query, size_t query_cap)
+{
+	rc_identity_t gate_id;
+
+	memset(&gate_id, 0, sizeof(gate_id));
+	if (rc_router_auth_only(r, req, &gate_id, resp) != 0) {
+		return -1;
+	}
+	rc_identity_free(&gate_id);
+	rc_router_split_path(req->path, path, path_cap, query, query_cap);
+	if (rc_router_is_stream_path(r, path)) {
+		rc_router_error(r, req, resp, 405, "operation-not-supported",
+			0);
+		return -1;
+	}
+	return 0;
+}
+
 /* Mutation dispatch — édition (datastore writable) ou RPC (operational,
  * POST uniquement). */
 static void
@@ -3564,28 +3631,17 @@ rc_router_mutation(rc_router_t *r, const rc_http_request_t *req,
 	rc_flux_t flux;
 	rc_store_ds_t ds;
 
-	rc_router_split_path(req->path, path, sizeof(path), query,
-		sizeof(query));
+	if (rc_router_mutation_precheck(r, req, resp, path,
+		    sizeof(path), query, sizeof(query)) != 0) {
+		return;
+	}
 	if ((strcmp(req->method, "POST") == 0) &&
 	        (rc_router_try_operations_uri(r, req, resp, path, query,
 			    xpath, sizeof(xpath)) != 0)) {
 		return;
 	}
-	if (rc_router_ds_path(r, path, &flux, yang_path,
-		    sizeof(yang_path)) != 0) {
-		rc_router_error(r, req, resp, 404, "unknown-element", 0);
-		return;
-	}
-	if ((flux == RC_FLUX_DS_INTENDED) || (flux == RC_FLUX_OTHER)) {
-		rc_router_error(r, req, resp, 404, "unknown-element", 0);
-		return;
-	}
-	/* URI -> XPath : meme politique que la lecture -- la conversion
-	 * possede le decodage, la validation ABNF et la construction des
-	 * predicats. Echec -> 400 invalid-value. */
-	if (rc_store_uri_to_xpath(r->store, yang_path, xpath,
-		    sizeof(xpath)) != 0) {
-		rc_router_error(r, req, resp, 400, "invalid-value", 0);
+	if (rc_router_mutation_resolve(r, req, resp, path, yang_path,
+		    sizeof(yang_path), xpath, sizeof(xpath), &flux) != 0) {
 		return;
 	}
 	if (rc_router_try_action(r, req, resp, query, flux, xpath) != 0) {
@@ -4040,12 +4096,13 @@ rc_router_sse_open(rc_router_t *r, const rc_http_request_t *req,
 	rc_sse_sub_t *sub;
 	rc_http_stream_t *provider;
 
+	if (rc_router_auth_only(r, req, &id, resp) != 0) {
+		return;
+	}
 	if (strcmp(req->method, "HEAD") == 0) {
 		rc_router_error(r, req, resp, 405, "operation-not-supported",
 			1);
-		return;
-	}
-	if (rc_router_auth_only(r, req, &id, resp) != 0) {
+		rc_identity_free(&id);
 		return;
 	}
 	if (rc_router_sse_validate(r, req, resp) != 0) {
@@ -4155,11 +4212,6 @@ rc_router_route(rc_router_t *r, const rc_http_request_t *req,
 	if ((strcmp(req->method, "GET") == 0) || (strcmp(req->method,
 		    "HEAD") == 0)) {
 		rc_router_get_dispatch(r, req, resp, path);
-		return;
-	}
-	if (rc_router_is_stream_path(r, path)) {
-		rc_router_error(r, req, resp, 405, "operation-not-supported",
-			0);
 		return;
 	}
 	rc_router_mutation_dispatch(r, req, resp);

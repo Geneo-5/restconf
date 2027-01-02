@@ -16,6 +16,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -355,7 +356,8 @@ http_test_sse_handler(const rc_http_request_t *req, rc_http_response_t *resp,
 
 static int
 http_test_start_server_impl(const char *sock_path, const char *out_path,
-	pid_t *pid_out, size_t max_body, int use_gate, int mode)
+	pid_t *pid_out, size_t max_body, int use_gate, int mode,
+	size_t global_budget, size_t idle_timeout_s)
 {
 	char spec[320];
 	char bind_spec[340];
@@ -380,6 +382,8 @@ http_test_start_server_impl(const char *sock_path, const char *out_path,
 		memset(&cfg, 0, sizeof(cfg));
 		cfg.bind = bind;
 		cfg.max_body = max_body;
+		cfg.global_body_budget = global_budget;
+		cfg.idle_timeout_s = idle_timeout_s;
 		if (use_gate) {
 			cfg.body_gate = http_test_gate;
 			( void )rc_http_serve(&cfg, http_test_gate_handler,
@@ -452,7 +456,23 @@ http_test_start_server_ex(const char *sock_path, const char *out_path,
 	pid_t *pid_out, size_t max_body, int use_gate)
 {
 	return http_test_start_server_impl(sock_path, out_path, pid_out,
-		    max_body, use_gate, 0);
+		    max_body, use_gate, 0, 0, 0);
+}
+
+static int
+http_test_start_server_budget(const char *sock_path, const char *out_path,
+	pid_t *pid_out, size_t max_body, size_t global_budget)
+{
+	return http_test_start_server_impl(sock_path, out_path, pid_out,
+		    max_body, 0, 0, global_budget, 0);
+}
+
+static int
+http_test_start_server_idle(const char *sock_path, const char *out_path,
+	pid_t *pid_out, size_t idle_timeout_s)
+{
+	return http_test_start_server_impl(sock_path, out_path, pid_out, 0,
+		    0, 0, 0, idle_timeout_s);
 }
 
 /* mode 1 = >65535-byte body handler, 2 = SSE provider handler. */
@@ -461,7 +481,7 @@ http_test_start_server_mode(const char *sock_path, const char *out_path,
 	pid_t *pid_out, int mode)
 {
 	return http_test_start_server_impl(sock_path, out_path, pid_out, 0,
-		    0, mode);
+		    0, mode, 0, 0);
 }
 
 static void
@@ -1352,5 +1372,184 @@ Test(Http, serve_sse_close_on_rst)
 		}
 	}
 	cr_assert_str_eq(dump, "closed=1\n", "on_close ran once on RST");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+Test(Http, bind_is_local)
+{
+	rc_http_bind_t b;
+
+	cr_assert_eq(rc_http_parse_bind("tcp:127.0.0.1:8080", &b), 0,
+		"loopback spec");
+	cr_assert_eq(rc_http_bind_is_local(&b), 1, "127.0.0.1 is local");
+	cr_assert_eq(rc_http_parse_bind("tcp:::1:8080", &b), -1,
+		"unbracketed IPv6 rejected at parse");
+	cr_assert_eq(rc_http_parse_bind("tcp:0.0.0.0:8080", &b), 0,
+		"wildcard spec");
+	cr_assert_eq(rc_http_bind_is_local(&b), 0, "0.0.0.0 is not local");
+	cr_assert_eq(rc_http_parse_bind("tcp:8.8.8.8:8080", &b), 0,
+		"public spec");
+	cr_assert_eq(rc_http_bind_is_local(&b), 0, "8.8.8.8 is not local");
+	cr_assert_eq(rc_http_parse_bind("unix:/tmp/rc.sock", &b), 0,
+		"unix spec");
+	cr_assert_eq(rc_http_bind_is_local(&b), 1, "unix socket is local");
+	cr_assert_eq(rc_http_bind_is_local(NULL), 0, "NULL fails closed");
+}
+
+Test(Http, block_signals_keeps_fatal_default)
+{
+	pid_t pid;
+	int status;
+
+	/* Child-only: blocking SIGTERM / ignoring SIGPIPE must not
+	 * leak into the test runner. Fatal synchronous signals keep
+	 * their default action (no SIG_IGN). */
+	pid = fork();
+	cr_assert(pid >= 0, "fork");
+	if (pid == 0) {
+		struct sigaction sa;
+		sigset_t mask;
+
+		rc_http_block_signals();
+		if ((sigaction(SIGSEGV, NULL, &sa) != 0) ||
+		        (sa.sa_handler != SIG_DFL)) {
+			_exit(1);
+		}
+		if ((sigaction(SIGABRT, NULL, &sa) != 0) ||
+		        (sa.sa_handler != SIG_DFL)) {
+			_exit(2);
+		}
+		if ((sigaction(SIGPIPE, NULL, &sa) != 0) ||
+		        (sa.sa_handler != SIG_IGN)) {
+			_exit(3);
+		}
+		if ((sigprocmask(SIG_BLOCK, NULL, &mask) != 0) ||
+		        (sigismember(&mask, SIGTERM) != 1)) {
+			_exit(4);
+		}
+		_exit(0);
+	}
+	cr_assert_eq(waitpid(pid, &status, 0), pid, "child reaped");
+	cr_assert(WIFEXITED(status) && (WEXITSTATUS(status) == 0),
+		"fatal signals default, SIGPIPE ignored, SIGTERM blocked");
+}
+
+Test(Http, serve_unix_refuses_regular_file)
+{
+	char sock_path[128];
+	FILE *f;
+	pid_t pid;
+	int status;
+	struct stat st;
+
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-unix-%ld.sock", ( long )getpid());
+	( void )unlink(sock_path);
+	f = fopen(sock_path, "w");
+	cr_assert_not_null(f, "plant regular file at socket path");
+	( void )fwrite("not a socket", 1, 12, f);
+	fclose(f);
+	pid = fork();
+	cr_assert(pid >= 0, "fork");
+	if (pid == 0) {
+		rc_http_bind_t bind;
+		rc_http_config_t cfg;
+
+		if (rc_http_parse_bind("unix:/tmp/rc.sock", &bind) == 0) {
+			/* use the planted path instead */
+			snprintf(bind.sock_path, sizeof(bind.sock_path),
+				"%s", sock_path);
+		}
+		memset(&cfg, 0, sizeof(cfg));
+		cfg.bind = bind;
+		_exit(rc_http_serve(&cfg, http_test_handler,
+			    ( void * )"/tmp/rc-dump-unused") == 0 ? 2 : 0);
+	}
+	cr_assert_eq(waitpid(pid, &status, 0), pid, "child reaped");
+	cr_assert(WIFEXITED(status) && (WEXITSTATUS(status) == 0),
+		"serve refused the pre-existing regular file");
+	cr_assert_eq(stat(sock_path, &st), 0, "planted file preserved");
+	cr_assert(!S_ISSOCK(st.st_mode), "regular file not clobbered");
+	( void )unlink(sock_path);
+}
+
+Test(Http, serve_global_body_budget_413)
+{
+	char sock_path[128];
+	char out_path[128];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[5];
+
+	/* Per-stream bound 16 would allow 10 bytes; the global budget
+	 * of 8 must poison the stream with 413. */
+	http_test_gate_base_nva(nva, 4, 0);
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-budget-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-budget-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_budget(sock_path, out_path,
+		    &pid, 16, 8), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_exchange_body(fd, nva, 4, "hello-body",
+		    10, &c), 0, "request completed");
+	close(fd);
+	cr_assert_eq(c.status, 413, "global budget exceeded → 413");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+Test(Http, serve_idle_connection_swept)
+{
+	char sock_path[128];
+	char out_path[128];
+	pid_t pid = -1;
+	int fd;
+	int dropped = 0;
+	struct timespec now;
+	int64_t deadline_ms;
+
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-idle-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-idle-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_idle(sock_path, out_path,
+		    &pid, 1), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	/* Connect and send nothing: the server must sweep the idle
+	 * connection within the 1 s timeout (3 s slack). */
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 3000;
+	for ( ;; ) {
+		uint8_t buf[64];
+		struct pollfd p;
+		ssize_t n;
+		int r;
+
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if ((now.tv_sec * 1000 +
+		        (now.tv_nsec / 1000000)) >= deadline_ms) {
+			break;
+		}
+		p.fd = fd;
+		p.events = POLLIN;
+		p.revents = 0;
+		r = poll(&p, 1, 200);
+		if ((r < 0) && (errno == EINTR)) {
+			continue;
+		}
+		if (r == 0) {
+			continue;
+		}
+		n = read(fd, buf, sizeof(buf));
+		if (n <= 0) {
+			dropped = 1;
+			break;
+		}
+	}
+	close(fd);
+	cr_assert(dropped, "idle connection swept by the server");
 	http_test_stop_server(pid, sock_path, out_path);
 }
