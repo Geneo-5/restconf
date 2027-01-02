@@ -21,7 +21,7 @@ utilisé au lieu du nœud action. Livrable : tests prouvant que seules les insta
 cibles sont modifiées et que NACM/exécution visent le bon nœud.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -47,7 +47,7 @@ absents, push operational non atomique, verrou fail-open et startup inscriptible
 Livrable : matrice datastore × représentation × précondition et tests de lost update.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -71,7 +71,7 @@ Couvrir `S11`, `S12` et `B13`–`B15` : décodage `%00`, troncature des queries 
 ambigus. Livrable : rejet strict ou conversion exacte avec tests de divergence proxy/serveur.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -106,7 +106,7 @@ faible, tests qui entérinent des bugs et e2e partagé/permissif. Livrable : ora
 corrigés, fixtures isolées et mesure de couverture unionnée.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs

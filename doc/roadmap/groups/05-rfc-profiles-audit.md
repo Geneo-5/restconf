@@ -36,7 +36,7 @@ RFC 8527 §3.1 définit le gabarit `{+restconf}/ds/<datastore>` avec identityref
 Références : RFC 8527 §§2, 3.1 et 3.2 ; RFC 8342 §§5.1–5.3, 6.2 et 7 ; RFC 8808 §§3–4 ; RFC 10016 ; RFC 8525 §3.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
@@ -132,7 +132,7 @@ RFC 8341 §3.2.4 et §3.4.5 prévoient l’omission silencieuse des données non
 Références : RFC 8341 §§3.2.1–3.2.5, 3.3.1–3.3.5, 3.4.1–3.4.6 ; RFC 8639 §§2.1 et 2.7.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
@@ -208,7 +208,7 @@ RFC 10099 ne se limite pas à un drapeau : §3 définit les datastores `system`,
 Références : RFC 10099 §§3, 4.1, 4.2.2, 5–6, 8 et 10.3 ; RFC 10016.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
@@ -284,7 +284,7 @@ aussi à ces erreurs. TLS est imposée par RFC 6750 §1, pas par §2.1.
 Références : RFC 6750 §§1, 2.1–2.3 et 3–3.1 ; RFC 9068 §4 ; RFC 8040 §2.5.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
@@ -334,7 +334,7 @@ Références : RFC 8641 §§3–5 ; RFC 8650 §3, §3.3 et appendice A ; RFC 863
 §§1.3, 2.4–2.9 et §7 ; RFC 8341 §3.4.6.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou

@@ -21,13 +21,13 @@ inconnues, Q&A et livrable avec preuve `fichier:ligne`. Le modèle est dans
 `doc/agent-audit.md`.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Passe en lecture seule : aucun build,
 test, sanitizer ou gate.
 Tu es un sous-agent explore en lecture seule. Avant de répondre, reprends ce contexte :
-projet /Users/melanie/Documents/restconf, branche muse/h2c, HEAD
+dépôt, branche muse/h2c, HEAD
 e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC, passe
 documentation sans build/test. Lis doc/agent-audit.md et le rapport audit-janvier-2027.
 Question : quelle est la qualité des preuves et des qualifications ? Ta mission : vérifier que chaque affirmation a une preuve fichier:ligne et distinguer
@@ -46,13 +46,13 @@ cohérence des slugs/index. Conserver les désaccords dans Q&A avant tout change
 statut ou de priorité.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Passe en lecture seule : aucun build,
 test, sanitizer ou gate.
 Tu es un reviewer indépendant en lecture seule. Ne modifie aucun fichier et n’exécute
-aucun build/test. Reprends le projet /Users/melanie/Documents/restconf, la branche muse/h2c, le HEAD
+aucun build/test. Reprends le dépôt, la branche muse/h2c, le HEAD
 e31b698fca7341324e6114693a36cbdeb4713b82 et le périmètre de doc/agent-audit.md. Question : peux-tu prouver faux les constats du rapport audit-janvier-2027 ? Pour cela, recherche un cycle de vie
 HTTP/SSE incorrect, un contrôle JWT/NACM manquant, un support backend supposé, un gate
 qui peut être vert sans test ou une référence documentaire erronée. Livrable : constats
@@ -69,7 +69,7 @@ que zéro test, skip, échec de pipeline, hang, leak ou échec `gcov` ne peut pr
 vert. Si l’exécution est autorisée, journaliser HEAD, commandes, codes de sortie et artefacts.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Passe en lecture seule : aucun build,

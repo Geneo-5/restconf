@@ -283,7 +283,7 @@ comme ancre, ou `first` si la cible est en tête. L’ancre de liste utilise
 `yang:key`; celle d’une leaf-list utilise `yang:value` (RFC 7950 §§7.8.6,
 7.7.9).
 
-Constat relus ( `/tmp/sysrepo/src/edit_diff.c` ) :
+Constat relus ( `build-ext/src/sysrepo/src/edit_diff.c` ) :
 
 - `sr_edit_apply_replace` pose `*flags_r |= EDIT_APPLY_REPLACE_R` en fin de
   fonction ( ligne ~1760 ) — propagation aux enfants.
@@ -314,7 +314,7 @@ Références :
   la position dans la liste/leaf-list ordered-by user. Erratum 6271 ( Rejected,
   remplacé par 6277 ) : insert/point seulement pour entrées NON EXISTANTES —
   REJETÉ.
-- sysrepo : `/tmp/sysrepo/src/edit_diff.c` lignes 99–180 ( `sr_edit_op` — lit
+- sysrepo : `build-ext/src/sysrepo/src/edit_diff.c` lignes 99–180 ( `sr_edit_op` — lit
   `yang:insert` + anchor meta ; BEFORE/AFTER sans anchor → VALIDATION_FAILED ),
   lignes 719–760 ( `sr_edit_userord_is_moved` — INSERT_DEFAULT jamais déplacé ;
   FIRST/AFTER vérifient le précédent ; LAST/BEFORE vérifient le suivant ),
@@ -327,7 +327,7 @@ Références :
   lignes 3161–3330 ( `sr_edit_add` — pose l’opération sur le nœud ET met à jour
   les descendants via `sr_edit_add_update_op` ; staging yang:insert + anchor ).
 - libyang : `lyd_compare_single` retourne `LY_ENOT` si l’un est NULL et l’autre
-  non ( `/tmp/ci-cold/build-ext/src/libyang/src/tree_data.c` ligne ~1924 ).
+  non ( `build-ext/src/libyang/src/tree_data.c` ligne ~1924 ).
 
 Plan d’implémentation : accepter `insert`/`point` uniquement pour POST
 datastore/data et PUT data sur des listes/leaf-lists `ordered-by user` ; rejeter

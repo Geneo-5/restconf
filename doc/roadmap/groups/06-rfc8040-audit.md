@@ -54,7 +54,7 @@ Le processus écoute en h2c et ne contient volontairement pas de TLS. RFC 8040 �
 Références à relire : RFC 8040 §§2.1–2.5 et §12 ; RFC 6750 §§1, 2.1 et 3–3.1 ; RFC 8650 §3.1 ; RFC 8639 §7.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
@@ -307,7 +307,7 @@ composants du key doivent être encodés (nombre de valeurs = nombre de clés, n
 de clés du schéma en child order, repli = feuilles LYS_KEY) ; leaf-list → une
 seule valeur ; autre nœud → rejet ; quoting `'` puis `"` puis rejet ; contrôles
 bruts (< 0x20) sur TOUS les octets décodés rejetés. Erreurs → 400 invalid-value
-côté routeur. Sondes jetables : `/tmp/rc-uri-harness/harness` (22 cas : chemins
+côté routeur. Sondes jetables : `harness` jetable (22 cas : chemins
 imbriqués, quotes, contrôles, clés multiples, rejets attendus). NB : lectures
 operational renvoient 404 sur le repo de dev vide — préexistant, consigné, non
 causé par la conversion.

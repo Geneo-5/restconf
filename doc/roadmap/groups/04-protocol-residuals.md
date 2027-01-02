@@ -21,7 +21,7 @@ construction du resource streams/URI relative. Livrable : tests de payload compl
 négociation SSE et URI absolue/qualifiée avec libyang.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -46,7 +46,7 @@ capabilities obligatoires, inventaire des modules/submodules, schemas, `content-
 et provenance YANG. Livrable : matrice capability → ressource → test → preuve backend.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -80,7 +80,7 @@ cycle de vie `configured`. Dépend de `filtered-notifications` et de `notificati
 ne pas débloquer tant que ces profils ne sont pas tranchés.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -132,7 +132,7 @@ token, token invalide, grammaire `1*SP` et chaîne actuelle `Bearer, error="inva
 Le challenge existe dans le chemin auth-only ; les validations précoces restent un résidu.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs

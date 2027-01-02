@@ -22,6 +22,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y uncrustify
       - name: Check formatting
         run: uncrustify -c .uncrustify.cfg --check src/*.c test/*.c
+      - name: Check no absolute machine-specific paths
+        run: scripts/check-no-absolute-paths.sh
 
   build:
     name: Build (Release)

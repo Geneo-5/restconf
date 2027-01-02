@@ -42,7 +42,7 @@ gcc16, ASan Http 19/19, e2e 11/11. Flake préexistant `Store::set_orig_*` et
 `Integration::write_without_token_*` (charge de suite, vert isolé) non aggravé.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -81,7 +81,7 @@ effacement des buffers clé/hex. Tests : 8 cas ajoutés dans `test/test_auth.c`
 (27/27), producteurs migrés (datastores, with-defaults, integration, e2e, fuzz).
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -137,7 +137,7 @@ couverture dynamique des règles à compléter en e2e) ; la découverte
 utilisateur (métadonnées de schéma, pas de données).
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -165,7 +165,7 @@ double validation JWT. Livrable : budgets, ordre d’authentification et tests d
 résistance aux clients lents/exposition.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -264,7 +264,7 @@ les suppressions LSan masquent une chaîne libyang allouée et non libérée
 par notre code — les fuzzers et la relecture portent ce cas.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -289,7 +289,7 @@ test non ignorées. Livrable : checklist de deployment isolé et corrections de 
 packaging à valider dans une VM ou un conteneur.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs

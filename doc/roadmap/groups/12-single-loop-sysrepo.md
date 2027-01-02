@@ -113,7 +113,7 @@ depuis le processus RESTCONF, et dans quel profil ? Si oui, quelle refonte
 (autre processus, autre mécanisme) ?
 
 ```export
-Contexte : projet /Users/melanie/Documents/restconf, branche muse/h2c, date
+Contexte : dépôt, branche muse/h2c, date
 2027-01-02 UTC. Serveur RESTCONF en C, sysrepo 5.5.2, NACM (RFC 8341).
 Objectif : une seule boucle epoll, zéro thread sysrepo. Constat statique :
 sr_nacm_init n'accepte que 0 ou SR_SUBSCR_NO_THREAD (opts=0 crée un worker,
@@ -163,7 +163,7 @@ module-change sous-jacentes (`src/utils/sn_yang_push.c:805-822`).
 thread les exclut-il explicitement ?
 
 ```export
-Contexte : projet /Users/melanie/Documents/restconf, branche muse/h2c, date
+Contexte : dépôt, branche muse/h2c, date
 2027-01-02 UTC. Serveur RESTCONF en C, sysrepo 5.5.2. Objectif propriétaire :
 une seule boucle epoll, zéro thread sysrepo. Constat statique (sysrepo v5.5.2) :
 YANG-Push / subscribed-notifications créent des threads utilitaires
@@ -235,7 +235,7 @@ propres threads ; le setup de dev active `ENABLE_SYSREPO_PLUGIND=ON`
 `sr_connect()`, mais ils faussent toute affirmation de « zéro thread système ».
 
 ```export
-Contexte : projet /Users/melanie/Documents/restconf, branche muse/h2c, date
+Contexte : dépôt, branche muse/h2c, date
 2027-01-02 UTC. Objectif propriétaire : une seule boucle epoll, zéro thread
 sysrepo. Constat : sysrepo-plugind et sysrepo-notifd sont des exécutables
 séparés avec leurs propres threads (src/notifd_dispatch.c:718,

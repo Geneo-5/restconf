@@ -77,7 +77,7 @@ propriétaire et documenter les modes `SR_SUBSCR_NO_THREAD` compatibles avec le
 drain de la boucle principale.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou

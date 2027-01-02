@@ -39,7 +39,7 @@ PUT préservant les frères, ETag/verrous/ring, réponse > 65535 octets avec flo
 `RST_STREAM`, clients lents, fermeture SSE, threads et absence de hangs/fuites.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
@@ -73,7 +73,7 @@ Prévoir libFuzzer court en gate après durcissement, AFL++ en soak et LSan déd
 suppressions revues. Ne jamais utiliser de clé de production.
 
 ```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
+Contexte commun : dépôt, branche muse/h2c,
 HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
 historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
 34c714b9997f6e685abebef48839895821ca8dec. Les alias S/B/T ne sont pas des slugs
