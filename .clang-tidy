@@ -1,0 +1,30 @@
+# clang-tidy gate configuration (CMakeLists.txt `clang-tidy` target,
+# run with -warnings-as-errors='*' so any warning fails the gate).
+#
+# The gate is an opt-in list, NOT `*`: enabling every check brings in
+# families written for other domains (altera FPGA, llvmlibc, include
+# hygiene, identifier length) whose thousands of diagnostics drown
+# the signal. Keep the families that catch real C defects: bugprone,
+# clang-analyzer, portability and the CERT C subset.
+#
+# Exclusions, each with a reason:
+# - clang-analyzer-security.insecureAPI.*: flags every Annex K *_s-less
+#   call (memcpy, memset, snprintf, ...) as insecure, but the *_s
+#   variants do not exist in glibc — pure false positives on POSIX.
+#   Bounds are enforced by the ANSSI flag set, gcc16 -fanalyzer and
+#   the fuzzers instead.
+# - cert-err33-c: ignored return values of fclose/free/memcpy on
+#   cleanup paths; requiring (void) casts there is noise, and the
+#   security-relevant returns are already checked at call sites.
+# - bugprone-reserved-identifier / cert-dcl37-c / cert-dcl51-cpp:
+#   _POSIX_C_SOURCE and _GNU_SOURCE are feature-test macros, not
+#   user identifiers.
+Checks: 'bugprone-*, clang-analyzer-*, portability-*, cert-*, -clang-analyzer-security.insecureAPI.*, -cert-err33-c, -bugprone-reserved-identifier, -cert-dcl37-c, -cert-dcl51-cpp'
+# Only flag runs of 3+ adjacent similar parameters (2-adjacent
+# const char * pairs are idiomatic C and unfixable without struct
+# wrappers); 3+ runs are the ones call sites actually get wrong.
+CheckOptions:
+  - key: bugprone-easily-swappable-parameters.MinimumLength
+    value: '3'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*(/src/|/test/)'

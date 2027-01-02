@@ -32,7 +32,7 @@ cmake --build "$BUILD" -j"$(nproc)"
 # Criterion + e2e, not the build itself.
 find "$BUILD" -name '*.gcda' -delete
 
-ctest --test-dir "$BUILD" --output-on-failure
+ctest --test-dir "$BUILD" --no-tests=error --timeout 600 --output-on-failure
 # e2e-gate takes BUILD_DIR/PREFIX; the instrumented binary must be the one
 # under test so its .gcda files are produced by the e2e run too.
 BUILD_DIR="$BUILD" PREFIX="$PREFIX" "$ROOT/scripts/e2e-gate.sh"

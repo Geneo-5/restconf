@@ -281,6 +281,9 @@ if(RESTCONF_TESTS)
             PkgConfig::LIBCONFIG
             Threads::Threads)
         add_test(NAME restconf-test COMMAND restconf-test)
+        # A hung suite must fail, not block the job until the runner
+        # timeout; CI additionally runs ctest --no-tests=error.
+        set_tests_properties(restconf-test PROPERTIES TIMEOUT 600)
     else()
         message(STATUS "criterion not found — 'restconf-test' disabled (install libcriterion-dev)")
     endif()
@@ -299,8 +302,10 @@ endif()
 if(RESTCONF_CPPCHECK)
     find_program(CPPCHECK_PROGRAM cppcheck)
     if(CPPCHECK_PROGRAM)
+        # --error-exitcode=1: cppcheck exits 0 on findings by default,
+        # which made the gate green despite diagnostics.
         add_custom_target(cppcheck
-            COMMAND ${CPPCHECK_PROGRAM} --enable=warning,performance,portability --std=c11 --inline-suppr --suppress=missingInclude ${CMAKE_SOURCE_DIR}/src
+            COMMAND ${CPPCHECK_PROGRAM} --enable=warning,performance,portability --std=c11 --inline-suppr --suppress=missingInclude --error-exitcode=1 ${CMAKE_SOURCE_DIR}/src
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
             COMMENT "Running cppcheck on src/")
     else()
@@ -311,8 +316,11 @@ endif()
 if(RESTCONF_CLANG_TIDY)
     find_program(CLANG_TIDY_PROGRAM clang-tidy)
     if(CLANG_TIDY_PROGRAM)
+        # -warnings-as-errors=*: clang-tidy exits 0 on warnings by
+        # default. The insecureAPI analyzer check is disabled in
+        # .clang-tidy (Annex K *_s functions do not exist in glibc).
         add_custom_target(clang-tidy
-            COMMAND ${CLANG_TIDY_PROGRAM} -p ${CMAKE_BINARY_DIR} --extra-arg=-Wno-unknown-warning-option ${CMAKE_SOURCE_DIR}/src/*.c
+            COMMAND ${CLANG_TIDY_PROGRAM} -p ${CMAKE_BINARY_DIR} -warnings-as-errors='*' --extra-arg=-Wno-unknown-warning-option ${CMAKE_SOURCE_DIR}/src/*.c
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
             COMMENT "Running clang-tidy on src/")
     else()

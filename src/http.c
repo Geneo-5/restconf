@@ -1367,8 +1367,8 @@ rc_conn_setup_session(rc_conn_t *c)
 }
 
 static int
-rc_conn_accept(rc_conn_t *conns, size_t max, int listen_fd, size_t max_body,
-	rc_budget_t *budget, rc_http_handler_t handler, void *user,
+rc_conn_accept(rc_conn_t *conns, int listen_fd, rc_budget_t *budget,
+	size_t max, size_t max_body, rc_http_handler_t handler, void *user,
 	rc_http_body_gate_t body_gate)
 {
 	struct sockaddr_storage ss;
@@ -1686,17 +1686,17 @@ rc_build_pfds(rc_conn_t *conns, struct pollfd *pfds, int listen_fd,
 }
 
 static void
-rc_serve_iteration(rc_conn_t *conns, struct pollfd *pfds, size_t npfds,
-	int listen_fd, size_t conn_offset,
-	size_t max_body, rc_budget_t *budget, rc_http_handler_t handler,
-	void *user, rc_http_body_gate_t body_gate)
+rc_serve_iteration(rc_conn_t *conns, struct pollfd *pfds, int listen_fd,
+	size_t npfds, size_t max_body, size_t conn_offset,
+	rc_budget_t *budget, rc_http_handler_t handler, void *user,
+	rc_http_body_gate_t body_gate)
 {
 	size_t i;
 	size_t j;
 
 	if (pfds[0].revents & POLLIN) {
-		( void )rc_conn_accept(conns, RC_HTTP_MAX_CONNS, listen_fd,
-			max_body, budget, handler, user, body_gate);
+		( void )rc_conn_accept(conns, listen_fd, budget,
+			RC_HTTP_MAX_CONNS, max_body, handler, user, body_gate);
 	}
 	for (i = 0; i < RC_HTTP_MAX_CONNS; i++) {
 		if (conns[i].fd < 0) {
@@ -1832,16 +1832,17 @@ static int
 rc_serve_setup(const rc_http_config_t *cfg, size_t *max_body_out,
 	rc_budget_t *budget, size_t *idle_timeout_out)
 {
-	size_t max_body = cfg->max_body ? cfg->max_body : RC_HTTP_MAX_BODY;
+	size_t max_body = cfg->max_body ? cfg->max_body :
+	        ( size_t )RC_HTTP_MAX_BODY;
 
-	if (max_body > RC_HTTP_MAX_BODY) {
-		max_body = RC_HTTP_MAX_BODY;
+	if (max_body > ( size_t )RC_HTTP_MAX_BODY) {
+		max_body = ( size_t )RC_HTTP_MAX_BODY;
 	}
 	*max_body_out = max_body;
 	/* The global cap is a hard ceiling even when it is below the
 	 * per-stream bound: a stream that alone exceeds it gets 413. */
 	budget->cap = cfg->global_body_budget ? cfg->global_body_budget :
-	        RC_HTTP_GLOBAL_BODY_BUDGET;
+	        ( size_t )RC_HTTP_GLOBAL_BODY_BUDGET;
 	budget->used = 0;
 	*idle_timeout_out = (cfg->idle_timeout_s &&
 	        (cfg->idle_timeout_s <= 86400)) ?
@@ -1896,8 +1897,8 @@ rc_serve_once(rc_conn_t *conns, int listen_fd, int signal_fd,
 	}
 	rc_pump_streams(conns, RC_HTTP_MAX_CONNS);
 
-	rc_serve_iteration(conns, pfds, npfds, listen_fd, conn_offset,
-		max_body, budget, handler, user, cfg->body_gate);
+	rc_serve_iteration(conns, pfds, listen_fd, npfds, max_body,
+		conn_offset, budget, handler, user, cfg->body_gate);
 	return 0;
 }
 

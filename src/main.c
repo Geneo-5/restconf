@@ -80,7 +80,7 @@ rc_usage(FILE *f)
 /* One flag (with its value when it takes one). Returns 1 handled,
  * 0 unknown, -1 missing value. */
 static int
-rc_parse_flag(char **argv, int i, const char **bind_spec,
+rc_parse_flag(char **argv, const char **bind_spec, int i,
 	const char **config_path, const char **external_url,
 	int *allow_non_loopback)
 {
@@ -129,7 +129,7 @@ rc_parse_args(int argc, char **argv, const char **bind_spec,
 			continue;
 		}
 		if ((strncmp(argv[i], "--", 2) == 0) && (i + 1 < argc)) {
-			if (rc_parse_flag(argv, i, bind_spec, config_path,
+			if (rc_parse_flag(argv, bind_spec, i, config_path,
 				    external_url, allow_non_loopback)) {
 				i++;
 				continue;

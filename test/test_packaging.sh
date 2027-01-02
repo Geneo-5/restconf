@@ -17,7 +17,9 @@ SRC_DIR=$1
 fail() { echo "packaging FAIL: $*" >&2; exit 1; }
 need() { [ -e "$1" ] || fail "missing $1"; }
 
-command -v dpkg-deb >/dev/null 2>&1 || { echo "packaging: dpkg-deb absent, skipping"; exit 0; }
+# CMake only registers this test when dpkg-deb was found at configure
+# time; if it vanished since, fail instead of passing vacuously.
+command -v dpkg-deb >/dev/null 2>&1 || fail "dpkg-deb absent — refusing to pass without the .deb checks"
 [ -d "$SRC_DIR/build-ext/install" ] || fail "build-ext/install absent (run scripts/bootstrap.sh)"
 
 export PKG_CONFIG_PATH="$SRC_DIR/build-ext/install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"

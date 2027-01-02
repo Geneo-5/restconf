@@ -13,6 +13,16 @@ set -u
 
 SRC_DIR="${1:-src}"
 fail=0
+# Fail closed on a vacuous pass: if the directory holds no sources
+# (typo, wrong cwd), every check below would trivially succeed.
+checked=0
+for file in "$SRC_DIR"/*.c "$SRC_DIR"/*.h; do
+	[ -e "$file" ] && checked=$((checked + 1))
+done
+if [ "$checked" -eq 0 ]; then
+	echo "layer-check: no .c/.h files under $SRC_DIR — refusing to pass" >&2
+	exit 1
+fi
 
 # code_lines FILE: drop comment-only lines (/* ... */, * ..., // ...).
 code_lines() {

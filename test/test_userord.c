@@ -624,6 +624,9 @@ Test(Userord, stage_then_reroot_preserves_meta)
 		"insert meta preserved");
 	cr_assert_str_eq(uo_meta_value(child, "yang:value"), "v1",
 		"anchor meta preserved");
+	/* rc_encode_re_root grafts body out of tree: both chains are
+	 * ours to free (leak found by LSan). */
+	lyd_free_siblings(tree);
 	lyd_free_siblings(out);
 	uo_teardown(ctx, dir, yang);
 }

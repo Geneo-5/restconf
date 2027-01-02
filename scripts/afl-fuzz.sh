@@ -13,7 +13,10 @@
 # intended for periodic background soaks:
 #   scripts/afl-fuzz.sh auth 600 daemon
 # Findings (crashes/hangs, queue) land in build-afl/out/<name>/ and
-# the script exits non-zero if any crash was recorded. Local only:
+# the script exits non-zero if any crash OR hang was recorded (AFL++
+# itself exits 0 on recorded hangs, so both directories are checked
+# explicitly). Fail-closed: an afl-fuzz failure (fork server, bad
+# input dir, ...) also aborts the run under set -e. Local only:
 # not wired into CI. The versioned corpora in fuzz/corpus/ are copied
 # into build-afl/in/ and never mutated in place.
 #
@@ -61,9 +64,9 @@ export UBSAN_OPTIONS="halt_on_error=1:abort_on_error=1"
 CFLAGS="-g -O1 -std=c11 -fPIE -fstack-protector-strong -fsanitize=address,undefined -fno-omit-frame-pointer -DAFL_STANDALONE"
 DEFINES='-DRESTCONF_VERSION="0.1.0" -DRESTCONF_JWT_ALG="HS256" -DRESTCONF_JWT_KEYRING_ROOT="restconf" -DRESTCONF_JWT_MAX_SIZE=16384 -DRESTCONF_JWT_KEYRING=0 -DRESTCONF_JWT_FILE_KEY_DIR="test-keys"'
 INCLUDES="-I$ROOT/src -isystem $PREFIX/include -isystem /usr/include/json-c"
-JSONC_CFLAGS=$(pkg-config --cflags json-c 2>/dev/null || true)
-LIBCONFIG_CFLAGS=$(pkg-config --cflags libconfig 2>/dev/null || true)
-OPENSSL_CFLAGS=$(pkg-config --cflags openssl 2>/dev/null || true)
+JSONC_CFLAGS=$(pkg-config --cflags json-c)
+LIBCONFIG_CFLAGS=$(pkg-config --cflags libconfig)
+OPENSSL_CFLAGS=$(pkg-config --cflags openssl)
 LIBS="-L$PREFIX/lib -lsysrepo -lyang -lnghttp2 -ljwt -lssl -lcrypto -ljson-c -lconfig -lpthread -lm -Wl,-rpath,$PREFIX/lib"
 
 compile_src() {
@@ -107,6 +110,9 @@ ensure_test_keys() {
 run_harness() {
 	name="$1"
 	shift
+	# $DICTS is set by the caller case arm; default it so a direct call
+	# cannot trip set -u on an unbound variable.
+	DICTS="${DICTS:-}"
 	build_harness "$name" "$@"
 	in_dir="$BUILD_DIR/in/$name"
 	out_dir="$BUILD_DIR/out/$name"
@@ -121,6 +127,11 @@ run_harness() {
 		rm -rf "$out_dir"
 	fi
 	mkdir -p "$out_dir"
+	# Refuse a vacuous run: no seed means zero inputs, yet AFL++ exits 0.
+	if [ -z "$(find "$in_dir" -type f -print -quit 2>/dev/null)" ]; then
+		echo "afl-fuzz: empty input corpus for $name — refusing to run" >&2
+		exit 1
+	fi
 	unset AFL_PYTHON_MODULE
 	case "$name" in
 	auth)
@@ -141,10 +152,21 @@ run_harness() {
 	# shellcheck disable=SC2086
 	# -m none: a memory cap starves ASan's shadow-memory reservation
 	# (RLIMIT_AS), the fork server then aborts before any input.
+	# -t 1000+ bounds each input at 1 s (+25%); a hung input is saved
+	# under out/hangs and AFL++ still exits 0 — check both dirs.
+	rc=0
 	afl-fuzz -i "$in_dir" -o "$out_dir" -V "$SECS" -t 1000+ -m none \
-		$DICTS -- "$BIN_DIR/afl_$name" @@
+		$DICTS -- "$BIN_DIR/afl_$name" @@ || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		echo "afl-fuzz: afl-fuzz failed for $name (exit $rc)" >&2
+		exit "$rc"
+	fi
 	if [ -n "$(find "$out_dir" -path '*/crashes/*' -type f -print -quit 2>/dev/null)" ]; then
 		echo "afl-fuzz: crashes recorded for $name under $out_dir/crashes" >&2
+		exit 1
+	fi
+	if [ -n "$(find "$out_dir" -path '*/hangs/*' -type f -print -quit 2>/dev/null)" ]; then
+		echo "afl-fuzz: hangs recorded for $name under $out_dir/hangs" >&2
 		exit 1
 	fi
 	echo "afl-fuzz: $name clean ($SECS s)"

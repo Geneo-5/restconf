@@ -564,6 +564,8 @@ rc_uri_emit_predicate(const char *key, const char *decoded, char *out,
 	out[cur++] = '[';
 	if (key) {
 		memcpy(out + cur, key, strlen(key));
+		/* Keep the accumulator a valid C string at every step. */
+		out[cur + strlen(key)] = '\0';
 		cur += strlen(key);
 		out[cur++] = '=';
 	} else {
@@ -571,6 +573,7 @@ rc_uri_emit_predicate(const char *key, const char *decoded, char *out,
 		out[cur++] = '=';
 	}
 	memcpy(out + cur, quoted, strlen(quoted));
+	out[cur + strlen(quoted)] = '\0';
 	cur += strlen(quoted);
 	out[cur++] = ']';
 	*out_len_io = cur;
@@ -774,10 +777,13 @@ rc_uri_write_name(const char *module, const char *node, char *out,
 	out[cur++] = '/';
 	if (module[0]) {
 		memcpy(out + cur, module, strlen(module));
+		/* Keep the accumulator a valid C string at every step. */
+		out[cur + strlen(module)] = '\0';
 		cur += strlen(module);
 		out[cur++] = ':';
 	}
 	memcpy(out + cur, node, strlen(node));
+	out[cur + strlen(node)] = '\0';
 	cur += strlen(node);
 	*cur_io = cur;
 	return 0;

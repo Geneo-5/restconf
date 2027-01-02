@@ -1411,12 +1411,16 @@ Test(Http, block_signals_keeps_fatal_default)
 		sigset_t mask;
 
 		rc_http_block_signals();
+		/* Fatal synchronous signals must not be SIG_IGN (that would
+		 * swallow memory errors). SIG_DFL in a plain build; under
+		 * ASan/UBSan the runtime installs its own handler, which
+		 * is also acceptable — the invariant is "not ignored". */
 		if ((sigaction(SIGSEGV, NULL, &sa) != 0) ||
-		        (sa.sa_handler != SIG_DFL)) {
+		        (sa.sa_handler == SIG_IGN)) {
 			_exit(1);
 		}
 		if ((sigaction(SIGABRT, NULL, &sa) != 0) ||
-		        (sa.sa_handler != SIG_DFL)) {
+		        (sa.sa_handler == SIG_IGN)) {
 			_exit(2);
 		}
 		if ((sigaction(SIGPIPE, NULL, &sa) != 0) ||

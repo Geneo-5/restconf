@@ -64,7 +64,9 @@ jobs:
             sleep 0.2
           done
           echo "smoke probe: HTTP $code"
-          [ "$code" != "000" ]
+          # Unauthenticated root must be a 401 Bearer challenge (any
+          # non-000 code, e.g. a 500, is not a smoke success).
+          [ "$code" = "401" ]
           kill $SERVER_PID 2>/dev/null || true
           wait $SERVER_PID 2>/dev/null || true
           trap - EXIT
@@ -102,7 +104,12 @@ jobs:
           # and friends — a bare bootstrap repo lacks them and error
           # responses degrade to status-only (NULL body).
           cmake --install $BUILD_DIR --prefix $PREFIX
-          cd $BUILD_DIR && ctest -V
+          # Fail closed: if criterion was missing at configure time the
+          # restconf-test target is silently skipped and a bare ctest
+          # would exit 0 with zero tests. Require the binary, and
+          # --no-tests=error + a timeout so an empty/hung suite fails.
+          test -x $BUILD_DIR/restconf-test
+          cd $BUILD_DIR && ctest --no-tests=error --timeout 600 -V
       - name: Summarize test failures
         if: failure()
         run: |
@@ -217,23 +224,32 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ env.PREFIX }}/lib
           # UBSan only prints by default: make any report fatal so the
-          # gate cannot pass on a silent UB hit. LeakSanitizer is off:
-          # its only hits are indirect, allocated inside the prebuilt
-          # (non-instrumented) libyang, and they flip the exit code
-          # nondeterministically. Memory-error and UB detection stay
-          # fatal; leaks in our own code are covered by the fuzzers
-          # (ASan on, local campaigns).
+          # gate cannot pass on a silent UB hit. LeakSanitizer is on
+          # (gate-integrity, T01): every leak seen locally was
+          # allocated inside a prebuilt, non-instrumented library
+          # (libyang lyd_*/lyht_*, libjwt jwt_encode_str) — those
+          # allocation sites are suppressed in
+          # test/leaks_suppressions.txt (bare `leak:` lines only: the
+          # sanitizer driver rejects comments in the file, and
+          # detect_leaks must live in LSAN_OPTIONS, not ASAN_OPTIONS);
+          # leaks allocated in src/ or test/ still fail the gate. The
+          # fork+exec'd server in the Integration tests clears the
+          # sanitizer options before exec.
           UBSAN_OPTIONS: halt_on_error=1:abort_on_error=1
-          ASAN_OPTIONS: abort_on_error=1:detect_leaks=0
+          ASAN_OPTIONS: abort_on_error=1
+          LSAN_OPTIONS: detect_leaks=1:suppressions=${{ github.workspace }}/test/leaks_suppressions.txt
         run: |
           cmake --build $BUILD_DIR
           cmake --install $BUILD_DIR --prefix $PREFIX
-          cd $BUILD_DIR && ctest -V
+          # Fail closed on an empty/hung suite (see the tests job).
+          test -x $BUILD_DIR/restconf-test
+          cd $BUILD_DIR && ctest --no-tests=error --timeout 600 -V
       - name: Run e2e gate (sanitizers)
         env:
           LD_LIBRARY_PATH: ${{ env.PREFIX }}/lib
           UBSAN_OPTIONS: halt_on_error=1:abort_on_error=1
-          ASAN_OPTIONS: abort_on_error=1:detect_leaks=0
+          ASAN_OPTIONS: abort_on_error=1
+          LSAN_OPTIONS: detect_leaks=1:suppressions=${{ github.workspace }}/test/leaks_suppressions.txt
         run: |
           python3 -m venv build-ext/e2e-venv
           build-ext/e2e-venv/bin/pip install --quiet -r test/e2e/requirements.txt

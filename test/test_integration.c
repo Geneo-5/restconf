@@ -157,6 +157,14 @@ it_start_server(const char *sock_path, pid_t *pid_out)
 		return -1;
 	}
 	if (pid == 0) {
+		/* The child is the real server, not a unit under test:
+		 * drop inherited sanitizer options so a parent run with
+		 * ASan/LSan suppressions (e.g. the sanitize CI gate)
+		 * does not make the server abort at startup while
+		 * parsing them. */
+		unsetenv("ASAN_OPTIONS");
+		unsetenv("LSAN_OPTIONS");
+		unsetenv("UBSAN_OPTIONS");
 		( void )execl(RESTCONF_TEST_SERVER_BIN, "restconf",
 			"--bind", spec, ( char * )NULL);
 		_exit(127);

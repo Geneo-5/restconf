@@ -326,7 +326,7 @@ rc_encode_parse_operation(const void *ctx, const char *body, size_t len,
 	if (!ctx || !body || !op_xpath || !tree_out) {
 		return -1;
 	}
-	if (rc_encode_new_operation(ctx, op_xpath, ( void * )&root) != 0) {
+	if (rc_encode_new_operation(ctx, op_xpath, ( void ** )&root) != 0) {
 		return 1;
 	}
 	if (rc_encode_operation_node(root, &op) != 0) {
@@ -1121,6 +1121,8 @@ rc_encode_append_name(const char *name, char *out, size_t cap,
 		return -1;
 	}
 	memcpy(out + *cur, name, n);
+	/* Keep the accumulator a valid C string at every step. */
+	out[*cur + n] = '\0';
 	*cur += n;
 	return 0;
 }

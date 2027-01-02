@@ -898,7 +898,7 @@ rc_router_parse_fields_param(char *rest, int *fields_seen, char *fields,
 /* Integer-valued read params: depth / content / with-origin. */
 static int
 rc_router_parse_read_kv_int(char *key, char *val, int *depth_seen,
-	int *content_seen, int *wo_seen, rc_router_read_opts_t *opts)
+	rc_router_read_opts_t *opts, int *content_seen, int *wo_seen)
 {
 	size_t klen = strlen(key);
 
@@ -943,8 +943,7 @@ rc_router_parse_read_kv(char *key, char *val, int *depth_seen, int *wd_seen,
 	rc_router_read_opts_t *opts)
 {
 	int ret = rc_router_parse_read_kv_int(key, val, depth_seen,
-		    content_seen,
-		    wo_seen, opts);
+		    opts, content_seen, wo_seen);
 
 	if (ret != -1) {
 		return ret;
@@ -1443,7 +1442,7 @@ rc_router_ymd_to_days(int y, int mo, int d)
 	        ( unsigned )(d - 1);
 	unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
 
-	return era * 146097 + ( long )doe;
+	return ( long )era * 146097 + ( long )doe;
 }
 
 /* RFC 9110 §5.6.7 — weekday/month tables (informational weekday validated
@@ -1565,7 +1564,7 @@ rc_router_parse_http_date(const char *s, time_t *out)
 		return -1;
 	}
 	*out = rc_router_ymd_to_days(year, month, day) * 86400 +
-	        hour * 3600 + min * 60 + sec;
+	        ( time_t )hour * 3600 + ( time_t )min * 60 + sec;
 	return 0;
 }
 
@@ -2015,8 +2014,8 @@ rc_router_read_fail(rc_router_t *r, const rc_http_request_t *req,
 /* Fill the 200 response: status, content-type, etag, last-modified, HEAD
  * content-length / body. Frees *out either way. */
 static void
-rc_router_pose_read(rc_http_response_t *resp, char *out,
-	size_t out_len, int is_head, rc_encode_format_t fmt,
+rc_router_pose_read(rc_http_response_t *resp, int is_head,
+	rc_encode_format_t fmt, char *out, size_t out_len,
 	rc_store_ds_t ds, uint64_t etag_ver, time_t modified)
 {
 	resp->status = 200;
@@ -2121,7 +2120,7 @@ rc_router_flux_read_pose(rc_router_t *r, const rc_http_request_t *req,
 		rc_encode_tree_free(pruned);
 	}
 	out_len = strlen(out);
-	rc_router_pose_read(resp, out, out_len, is_head, fmt, ds, etag_ver,
+	rc_router_pose_read(resp, is_head, fmt, out, out_len, ds, etag_ver,
 		r->last_modified[ds]);
 	rc_store_data_free(data);
 	rc_store_release_context(r->store);
@@ -2134,9 +2133,9 @@ static void
 rc_router_flux_read(rc_router_t *r, const rc_http_request_t *req,
 	rc_store_session_t *session,
 	const char *yang_path, rc_encode_format_t fmt, int is_head, int depth,
-	unsigned int wd_flags,
-	uint32_t oper_flags, rc_store_ds_t ds, uint64_t etag_ver,
-	const char *fields, rc_http_response_t *resp)
+	const char *fields, unsigned int wd_flags,
+	uint32_t oper_flags, rc_http_response_t *resp,
+	rc_store_ds_t ds, uint64_t etag_ver)
 {
 	rc_store_data_t *data = NULL;
 	const void *tree;
@@ -2382,10 +2381,9 @@ rc_router_flux_get(rc_router_t *r, const rc_http_request_t *req,
 		return;
 	}
 	rc_router_flux_read(r, req, session, xpath, fmt, is_head,
-		ropts.depth, wd_flags,
-		rc_router_read_oper_flags(&ropts), ds, r->etag_ver[ds],
-		ropts.fields,
-		resp);
+		ropts.depth, ropts.fields, wd_flags,
+		rc_router_read_oper_flags(&ropts), resp,
+		ds, r->etag_ver[ds]);
 	rc_router_flux_end(&id, session);
 }
 
@@ -3063,8 +3061,8 @@ rc_router_edit_stage_insert(rc_router_t *r, const rc_http_request_t *req,
 static int
 rc_router_edit_insert_sonde(rc_router_t *r, const rc_http_request_t *req,
 	rc_http_response_t *resp, rc_store_session_t *session,
-	const char *yang_path, const char *insert, const char *point,
-	const char *staged_anchor, int staged_first)
+	const char *yang_path, const char *insert, int staged_first,
+	const char *point, const char *staged_anchor)
 {
 	char anchor[RC_HTTP_PATH_MAX];
 	int first = 0;
@@ -3148,8 +3146,8 @@ rc_router_edit_stage_and_reroot(rc_router_t *r, const rc_http_request_t *req,
 		return -1;
 	}
 	if (anchored && (rc_router_edit_insert_sonde(r, req, resp, session,
-		    yang_path, insert, point, staged_anchor,
-		    staged_first) != 0)) {
+		    yang_path, insert, staged_first, point,
+		    staged_anchor) != 0)) {
 		return -1;
 	}
 	if (rc_router_edit_reroot(r, yang_path, tree, tree_out) != 0) {

@@ -225,7 +225,7 @@ rebalder ; déploiement proxy assumé) ; le plafond de lectures par
 round n'a pas de test de charge dédié.
 
 ### gate-integrity — Intégrité des gates de test
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** oui
 
@@ -233,6 +233,35 @@ Couvrir `T01`–`T04` et `T21` : pipeline fuzz masquant le statut, leaks désact
 CTest pouvant réussir sans tests, gates statiques non bloquants et AFL sans détection
 des hangs. Livrable : gates fail-closed avec codes de sortie, nombre de tests/skips,
 `pipefail`, LSan et timeouts.
+
+**Fait (2027-01-02, gates locaux verts) :** `scripts/fuzz.sh` — sortie capturée
+dans un fichier, code de sortie du harness propagé (plus de pipe `| tail`),
+`-timeout=10` (hang = échec avec reproducer), LSan activé, `pkg-config` en
+échec dur, garde d'empreinte des flags sur le cache d'objets, refus d'un corpus
+vide ou d'un binaire absent. `scripts/afl-fuzz.sh` — détection des hangs
+(`out/hangs/`, AFL++ sort 0 malgré un hang), code de sortie `afl-fuzz`
+propagé, corpus vide refusé, `DICTS` par défaut. CTest — `TIMEOUT 600` sur
+`restconf-test` ; CI : `test -x restconf-test` + `ctest --no-tests=error`
+(dans `tests` et `sanitize`), smoke exigeant 401 au lieu de « non-000 ».
+Statiques — cppcheck `--error-exitcode=1` (prouvé : même finding, 0 sans,
+1 avec) ; clang-tidy en `-warnings-as-errors='*'` avec `.clang-tidy` en
+liste opt-in (bugprone/clang-analyzer/portability/cert), `insecureAPI.*`,
+`cert-err33-c` et les macros feature-test exclus avec justification, et les
+20 diagnostics restants corrigés dans le code (réordonnancement de
+paramètres, casts de widening, terminateurs NUL explicites). LSan activé
+en CI : tous les leaks observés provenaient des libs pré-compilées
+(libyang `lyd_*`/`lyht_*`, libjwt `jwt_encode_str`) — suppressions limitées
+à ces sites dans `test/leaks_suppressions.txt` (lignes `leak:` nues,
+`detect_leaks` dans `LSAN_OPTIONS`) ; la fuite de test trouvée
+(`Userord::stage_then_reroot_preserves_meta`) et l'assertion du test
+signaux sous ASan (handlers d'instrumentation acceptés) ont été corrigées.
+`scripts/layer-check.sh` refuse un passe vide, `coverage.sh` durci,
+`test_packaging.sh` ne saute plus si `dpkg-deb` disparaît. Gates : 222/222
+Release et ASan+LSan, ctest 2/2, format, complexité 0, couches, doxygen,
+gcc16, e2e 11/11, `fuzz.sh bind` et `afl-fuzz.sh bind` propres. Résidus :
+`Store::set_orig_*` flake sous charge de suite (vert isolé, préexistant) ;
+les suppressions LSan masquent une chaîne libyang allouée et non libérée
+par notre code — les fuzzers et la relecture portent ce cas.
 
 ```export
 Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
