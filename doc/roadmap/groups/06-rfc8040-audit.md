@@ -179,6 +179,7 @@ Références : RFC 8040 §§3.4.1.1–3.4.1.3, 3.5.1–3.5.2, 4.3 et 5.5 ; RFC 9
 | Date | De | Question | Réponse |
 |---|---|---|---|
 | 2026-12-18 | Audit | conditional-metadata (RFC 8040 §3.4.1.2/§5.5 + RFC 7232) : quelle politique de validateurs retenir — ETag par représentation, If-None-Match→304 GET/HEAD seulement, 412 sinon ? | (Agent 2026-12-27) Oui : ETag par représentation (RFC 8040 §3.5.2), ordre et codes de RFC 9110 §13.2.2 (RFC 7232 obsolétée). `Last-Modified` optionnel (§3.5.1) : ne pas l'émettre est acceptable ; sans lui, ignorer If-Modified-Since et If-Unmodified-Since (RFC 9110 §13.1.3, §13.1.4). |
+| 2027-01-02 | Audit | Correction des citations de la ligne précédente | La phrase « each representation … requires a different entity-tag » est en **RFC 8040 §3.4.1.2**, pas §3.5.2 (qui traite de l'ETag par ressource de configuration et de son repli). Pour `Last-Modified` : MAY avec repli sur le timestamp du datastore pour les ressources de configuration (§3.5.1), mais **SHOULD** pour le datastore top-level (§3.4.1.1) → l'omission doit être actée comme écart explicite, pas présentée comme conforme littérale. Voir `doc/etag-strategies.md`. |
 
 ### error-contract — Corps d’erreur et table complète
 **Status:** todo

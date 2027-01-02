@@ -108,6 +108,12 @@ du script.
 
 ## Modèle de threads (objectif 1, maximum 2)
 
+> **Mise à jour du 2027-01-02 :** objectif propriétaire supersédé — **une seule
+> boucle `epoll`, zéro thread sysrepo**, atteignable seulement dans un profil
+> restreint. Contraintes sysrepo v5.5.2 et matrice API → thread → blocage :
+> `doc/single-loop-sysrepo.md` ; stratégie ETag de remplacement :
+> `doc/etag-strategies.md`. La section ci-dessous décrit l’état actuel.
+
 Le serveur tourne en **1 thread principal + 1 worker sysrepo** : la boucle
 `poll` de `http` fait l'acceptation, le dispatch, la validation JWT,
 l'application NACM et les réponses. Aucun `pthread_create` dans le code —
@@ -133,10 +139,11 @@ Contraintes sysrepo vérifiées dans les sources bootstrapées (v5.5.2) :
   un `pthread_create` par structure, tous les modules partagent la
   même structure ; `sr_unsubscribe` fait `pthread_join`). Un worker
   par souscription, pas par module.
-- `sr_nacm_init` rejette tout drapeau autre que `SR_SUBSCR_NO_THREAD`
-  et le propage à ses deux souscriptions internes (module-change
-  `ietf-netconf-acm` + oper get `sysrepo-monitoring`). NACM ne peut
-  donc pas avoir de worker propre.
+- `sr_nacm_init` n'accepte que `0` ou `SR_SUBSCR_NO_THREAD` (les autres bits
+  sont rejetés, `src/utils/nacm.c:1070` en v5.5.2) : **`opts=0` est accepté et
+  crée un worker** ; le projet passe `NO_THREAD`, ce qui impose le drain
+  manuel et propage ce drapeau à ses deux souscriptions internes
+  (module-change `ietf-netconf-acm` + oper get `sysrepo-monitoring`).
 - `oper get` (pull) exige d'être activement drainé pendant que les
   données opérationnelles sont demandées — impossible dans la boucle
   unique ; d'où la priorité oper push ci-dessous.

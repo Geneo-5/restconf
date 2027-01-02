@@ -140,87 +140,9 @@ cible exhaustive incluant NETCONF.
 
 Références : RFC 8040 §§1.4 et 4 ; RFC 6241 §§7.2 et 8.2–8.9.
 
-### etag-sans-thread — Validateurs sans souscription aux changements
-**Status:** blocked
-
-**Complexity:** ambiguous
-
-**Export:** oui
-
-But : calculer ETag et Last-Modified à la demande, sans thread abonné aux
-événements `change` de chaque module. Contrainte du propriétaire : le plugin
-de datastore JSON n'est pas garanti, la lecture du `mtime` des fichiers est
-donc exclue. Versions : sysrepo 5.5.2. Complète `conditional-metadata`.
-
-Solutions :
-
-1. `sysrepo-monitoring`
-   (`/sysrepo-monitoring:sysrepo-state/module/datastore/last-modified`) :
-   hacher les dates de tous les modules avec `sr_get_content_id()` pour
-   l'ETag du datastore, prendre la plus récente pour Last-Modified. Pour
-   candidate, inclure les entrées running et candidate.
-2. `sr_get_data()` avec `SR_GET_WITH_LAST_MODIF` : métadonnée
-   `sysrepo:last-modif` sur les nœuds racine, lue par `lyd_find_meta()`.
-3. Hachage du contenu sérialisé par libyang (`lyd_print_mem()`, format et
-   options fixes). Indépendant de tout horodatage.
-4. Hybride : solution 1 ou 2, repli sur 3 si la date vaut 0 ou n'est pas
-   fiable, et 3 pour operational.
-
-Écartées :
-
-- `stat()` sur les fichiers du plugin JSON (dépend du plugin).
-- Souscription `SR_SUBSCR_NO_THREAD` : reste une souscription par module, et
-  en `DONE_ONLY` chaque `sr_apply_changes()` du serveur attendrait le timeout.
-- Statu quo (`rc_store_subscribe_running_changes()` et son worker).
-
-Points de vigilance :
-
-- Les solutions 1 et 2 ne lisent pas le `mtime` elles-mêmes : elles passent
-  par `last_modif_cb`, obligatoire pour tout plugin de datastore. Sa valeur
-  dépend toutefois du plugin : JSON utilise le `mtime`, MongoDB et Redis
-  `CLOCK_REALTIME` (sensible aux sauts d'horloge et à la granularité).
-- Le contrat du callback autorise 0 (date inconnue, ou candidate et
-  operational sans données) : ne jamais en faire un validateur stable sans
-  repli.
-- `SR_GET_WITH_LAST_MODIF` est refusé sur operational, précis au module
-  seulement, et ne renvoie rien si la ressource est absente ou supprimée.
-- Retirer la métadonnée de chaque nœud racine avant l'encodage.
-- Inclure `sr_get_content_id()` pour suivre les changements de schéma.
-- ETag distinct par représentation (XML/JSON, paramètres de requête ; RFC
-  8040 §3.5.2). L'ETag du datastore ne suit que la configuration (§3.4.1.2).
-- Hachage après filtrage NACM : l'ETag dépend de l'utilisateur ; `If-Match`
-  doit être comparé sur la même vue.
-- `If-Match` : prendre `sr_lock()`, vérifier, appliquer, relâcher, et traiter
-  l'échec du verrou.
-- Coût : la solution 1 construit tout l'arbre de monitoring avant filtrage ;
-  la solution 3 lit et sérialise à chaque requête. À mesurer.
-- Retrait de la souscription : adapter `test_etag.c`,
-  `ThreadModel::router_init_spawns_one_sysrepo_worker` et le modèle de
-  threads d'`AGENTS.md`.
-
-```export
-Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,
-HEAD e31b698fca7341324e6114693a36cbdeb4713b82, date 2027-01-01 UTC. Rapport
-historique : doc/roadmap/archive/audit-janvier-2027.md, HEAD d’audit
-34c714b9997f6e685abebef48839895821ca8dec. Aucun build, test, sanitizer, fuzz ou
-packaging n’a été exécuté ; ne pas revendiquer de gate vert.
-Projet : serveur RESTCONF en C (RFC 8040/8527), sysrepo 5.5.2, libyang 6,
-NACM. Aujourd'hui un worker sysrepo suit les changements de running pour
-mettre à jour l'ETag. On veut le supprimer. Le plugin de datastore n'est pas
-forcément JSON. Options : (1) last-modified de sysrepo-monitoring ;
-(2) SR_GET_WITH_LAST_MODIF ; (3) hachage du contenu via libyang ; (4) hybride
-avec repli sur le hachage. Lis RFC 8040 §§3.4.1 et 3.5, RFC 9110 §13 et le
-contrat last_modif_cb de plugins_datastore.h. Recommande une option par type
-de ressource et par datastore, en traitant date nulle, sauts d'horloge,
-NACM, atomicité de If-Match et coût. Aucune modification de code.
-Question : quelle solution de validateurs retenons-nous par datastore et représentation ? Livrable : comparaison des options avec repli, coût, NACM et tests de concurrence.
-```
-
 ## Q&A
 
 | Date | De | Question | Réponse |
 |---|---|---|---|
-| 2027-01-01 | Propriétaire | Les ETag peuvent-ils s'appuyer sur le `mtime` ? | Non, le plugin JSON n'est pas garanti. |
-| 2027-01-01 | Agent | etag-sans-thread : quelle solution retenir ? | En attente. Les solutions 1 et 2 sont indépendantes du plugin par leur API, pas par la qualité de la date. |
 | 2026-12-18 | Audit | La feuille `yang-library-version` suffit-elle ? | Non. RFC 8040 §10 impose tous les modules/submodules et RFC 8527 §2 exige la découverte NMDA via operational ; `schema-resource` couvre séparément la récupération optionnelle des schemas. |
 | 2026-12-18 | Propriétaire | Faut-il un endpoint NETCONF co-localisé ? | Non. Les exigences conditionnelles de coexistence sont non activées dans le profil actuel ; RFC 8640 reste hors périmètre explicite et l’atomicité sysrepo est suivie dans `validator-datastore-contract`. |

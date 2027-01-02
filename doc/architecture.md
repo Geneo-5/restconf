@@ -11,8 +11,10 @@ cleartext) derrière un reverse proxy qui termine le HTTPS. Backend : **sysrepo*
 + **libyang** avec **NACM** (RFC 8341). Authentification :
 `Authorization: Bearer <JWT>` (émetteur hors scope). Le profil JWT local HMAC
 avec user keyring partagé est une dérogation explicitement documentée. Modèle de
-threads : objectif un thread si possible, maximum deux threads sysrepo compris
-(voir « Modèle de threads » ci-dessous).
+threads : objectif propriétaire du 2027-01-02 — **une seule boucle `epoll`,
+aucun thread sysrepo**, atteignable seulement dans un profil restreint
+(voir « Modèle de threads » ci-dessous et `doc/single-loop-sysrepo.md`) ; le
+code actuel reste à 1 thread principal + 1 worker sysrepo.
 
 **Audit 2026-12-18 :** la cible FULL n’est pas acquise en l’état. La demande initiale du
 propriétaire couvrait **toutes les options des RFC retenus**, y compris OPTIONAL/MAY ;
@@ -285,6 +287,13 @@ query avant l’authentification : le 401 n’est pas uniforme sur toutes les er
 push sysrepo. La limite de deux threads comprend les threads implicitement créés
 par sysrepo ; un second thread sysrepo est autorisé si une souscription l’exige.
 Tout troisième thread nécessite une nouvelle décision explicite du propriétaire.
+
+> **Mise à jour du 2027-01-02 :** l’objectif propriétaire est désormais **une
+> seule boucle `epoll` et aucun thread sysrepo**, qui supersède la décision
+> du 2026-12-18 ci-dessus. Atteignable seulement dans un profil restreint ;
+> contraintes et matrice API : `doc/single-loop-sysrepo.md`. Stratégie ETag de
+> remplacement (le worker RUNNING sert aujourd’hui aux ETag) :
+> `doc/etag-strategies.md`. Le texte ci-dessous décrit l’état actuel du code.
 
 - **Thread principal** : boucle h2c — acceptation, sessions nghttp2, assemblage,
   dispatch, validation JWT, application NACM (interne sysrepo), réponses.
