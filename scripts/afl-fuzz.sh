@@ -97,10 +97,10 @@ done
 
 ensure_test_keys() {
 	# Test-only file keyring, same hex as TEST_KEY in test/test_auth.c.
-	if [ ! -f "$ROOT/test-keys/issuer-a" ]; then
-		mkdir -p "$ROOT/test-keys"
+	if [ ! -f "$ROOT/test-keys/6973737565722d61/HS256_key-1" ]; then
+		mkdir -p "$ROOT/test-keys/6973737565722d61"
 		printf '%s\n' "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff" \
-			> "$ROOT/test-keys/issuer-a"
+			> "$ROOT/test-keys/6973737565722d61/HS256_key-1"
 	fi
 }
 

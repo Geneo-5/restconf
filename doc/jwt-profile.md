@@ -11,17 +11,17 @@ que les deux côtés s’alignent.
 > est une dérogation explicite à la cible exhaustive RFC 9068/RFC 6750, pas une
 > alternative conforme. `aud` doit identifier `restconf` ; l’absence ou toute
 > autre audience produit 401. Les règles ci-dessous séparent cette cible décidée
-> de l’implémentation actuelle, qui ne vérifie pas encore `aud` ni `kid`. Une
+> de l’implémentation ; `aud` et `kid` sont implémentés (point
+> `jwt-keyring-audience`, 2027-01-02). Une
 > propriété post-quantique ne doit pas être déduite automatiquement du seul choix
 > HMAC.
 
-> **État actuel au HEAD `e31b698` (2027-01-01)** : les claims actuellement
-> exigés sont `iss`, `sub` et `exp` (`src/auth.c:329-350`) ; `aud` et `kid` ne
-> sont pas validés. Le challenge Bearer est implémenté dans le chemin auth-only
-> (`src/router.c:1815-1847`). Le backend fichier utilise actuellement
-> `<dir>/<iss>` et ne lit pas `kid`. Le claim `nc-id` est extrait et propagé à
-> sysrepo ; sa validation runtime reste à faire. Les formats `<ALG>:<kid>` et
-> `<hex(iss)>/<ALG>_<kid>` sont la **cible**, pas l’état actuel.
+> **État actuel (2027-01-02)** : les claims exigés sont `iss`, `sub`, `exp` et
+> `aud` ; `aud` est vérifié après signature (chaîne `restconf` ou tableau la
+> contenant) et `kid` est lu avant vérification pour la sélection de clé
+> uniquement. Le challenge Bearer est implémenté dans le chemin auth-only
+> (`src/router.c:1815-1847`). Le backend fichier utilise `<dir>/<hex(iss)>/<ALG>_<kid>`. Le claim `nc-id` est extrait et propagé à
+> sysrepo ; sa validation runtime reste à faire. Les formats `<ALG>:<kid>` et `<hex(iss)>/<ALG>_<kid>` sont implémentés.
 
 ## Règles
 
@@ -40,8 +40,9 @@ que les deux côtés s’alignent.
 3. **Sélection — cible et état actuel** : la cible lit `iss` et l’en-tête protégé
    `kid` avant la vérification pour sélectionner une clé candidate : sous-keyring
    `<iss>`, puis clé de type noyau `user` dont la description est
-   `<ALG>:<kid>`. **État actuel** : le code lit `iss`, recherche la clé par
-   `RESTCONF_JWT_ALG` et ne lit pas `kid` (`src/auth.c:182-188,431-440`).
+   `<ALG>:<kid>`. **État actuel** : le code lit `iss` et `kid` (borné à
+   `[A-Za-z0-9_-]{1,64}`) avant vérification et cherche la clé par
+   description `<ALG>:<kid>`.
    `kid` doit être borné avant la recherche (format recommandé
    `[A-Za-z0-9_-]{1,64}`) ; absent, inconnu ou invalide → 401 dans la cible.
    Les sous-keyrings provisionnés constituent la liste locale des issuers
@@ -54,9 +55,8 @@ que les deux côtés s’alignent.
    a signés ; le plafond précis de durée de token reste à confirmer.
 5. **Claims requis — cible et état actuel** : la cible exige `iss`, `sub`, `exp`
    et `aud`. L’audience attendue est `restconf` : elle doit être présente et
-   identifier ce serveur de ressources, sinon 401. **État actuel** : seuls
-   `iss`, `sub` et `exp` sont exigés et aucun contrôle `aud` n’est effectué
-   (`src/auth.c:329-350`). `iat` et `jti` restent des résidus du profil local ;
+   identifier ce serveur de ressources, sinon 401. **État actuel** : `iss`,
+   `sub`, `exp` et `aud` sont exigés ; `aud` est vérifié après signature. `iat` et `jti` restent des résidus du profil local ;
    `client_id` est OPTIONAL dans RFC 9068 §2.2 et son absence n’est pas un écart.
    Leeway `exp`/`nbf` : **tolérance 0** (propriétaire, 2026-12-16) — service d'auth
    local dont l'horloge peut ne pas être à jour au démarrage ; on reste strict
@@ -108,7 +108,7 @@ HMAC/keyring local le 2026-12-18 ; les écarts suivants restent documentés :
 | Sujet | Profil actuel | Référence et conséquence |
 |---|---|---|
 | Algorithmes | HS256/HS384/HS512 uniquement | RFC 9068 §2.1 exige RS256 parmi les algorithmes supportés pour un serveur conforme ; l’asymétrique est RECOMMENDED, pas imposé à chaque token. |
-| Claims | État actuel : `iss`, `sub`, `exp` ; cible : ajouter `aud=restconf`. `iat` et `jti` restent des résidus ; `client_id` est OPTIONAL. | RFC 9068 §2.2 distingue les claims requis de `client_id` OPTIONAL ; §4 demande la validation de `aud` ; RFC 8725 §3.9 traite l’audience. |
+| Claims | État actuel : `iss`, `sub`, `exp`, `aud` (vérifié après signature). `iat` et `jti` restent des résidus ; `client_id` est OPTIONAL. | RFC 9068 §2.2 distingue les claims requis de `client_id` OPTIONAL ; §4 demande la validation de `aud` ; RFC 8725 §3.9 traite l’audience. |
 | Émetteur et clés | La cible est `iss` pour le sous-keyring et `kid` pour la clé ; **état actuel** : sélection par `iss` + algorithme, sans lecture de `kid`. Les sous-keyrings provisionnés sont la liste locale d’issuers autorisés. Aucun domaine ou issuer attendu distinct n’est configuré : l’émetteur et RESTCONF sont deux services système du même équipement. | RFC 9068 §4 exige l’issuer exact attendu et prévoit AS Metadata SHOULD ou OpenID Connect discovery MAY. Le profil local lie l’issuer aux clés par le provisionnement du sous-keyring, sans domaine externe ; c’est la source de confiance locale. RFC 8725 §3.8 rappelle de lier les clés à l’issuer. |
 | Audience | Décision cible `aud=restconf`; il s’agit de l’identifiant logique du service RESTCONF, pas d’un nom de domaine. Le contrôle est absent du code actuel. | RFC 9068 §4 exige de valider que `aud` contient l’identifiant attendu du serveur de ressources ; RFC 8725 §3.9 traite aussi la validation de l’audience. |
 | Rotation de clés | Clé unique par équipement, nouvel identifiant `kid` toutes les 5 min, expiration keyring à 10 min ; l’émetteur et le serveur statique partagent la clé. | `kid` identifie la clé (RFC 7515 §4.1.4) ; le serveur doit conserver les anciennes clés jusqu’à leur expiration pour terminer le recouvrement de rotation. |
@@ -171,9 +171,8 @@ l’intégrateur, hors processus) :
   `iss`. Ne pas appliquer l’ancienne limite de 31 caractères : pour `add_key(2)`
   et `keyctl_search(2)`, 32 octets concernent le paramètre `type`, tandis que
   la description est limitée à 4096 octets, terminateur NUL compris. Le
-  provisionnement borne donc `iss` à 4095 octets UTF-8 au plus. **Écart actuel** :
-  `RC_ISS_MAX` vaut 31 dans `src/auth.c:40`, donc les issuers plus longs sont
-  rejetés par le code ; la limite de provisionnement n’est pas encore implémentée.
+  provisionnement borne donc `iss` à 4095 octets UTF-8 au plus. `RC_ISS_MAX`
+  vaut 4095 dans `src/auth.c`, conformément à cette limite.
   Sources :
   [add_key(2)](https://man7.org/linux/man-pages/man2/add_key.2.html) et
   [KEYCTL_SEARCH(2)](https://man7.org/linux/man-pages/man2/KEYCTL_SEARCH.2const.html).
@@ -195,15 +194,15 @@ un backend fichier **réservé aux tests/CI** — jamais pour la production. Qua
 il est sélectionné : libkeyutils n'est ni requis ni lié ; le configure émet un
 avertissement explicite.
 
-- **Format cible** : répertoire (option CMake `RESTCONF_JWT_FILE_KEY_DIR`,
+- **Format** : répertoire (option CMake `RESTCONF_JWT_FILE_KEY_DIR`,
   défaut `test-keys`) avec un fichier par couple issuer/clé, chemin
-  `<hex(iss)>/<ALG>_<kid>`. **État actuel** : le code construit
-  `<dir>/<iss>` avec `iss` brut et ne lit pas `kid` (`src/auth.c:261-266,431-440`).
+  `<hex(iss)>/<ALG>_<kid>` (hexadécimal minuscule de `iss` ; le `kid` brut
+  n’est jamais placé dans un chemin sans validation).
   Chaque fichier contient la clé symétrique **en hexadécimal**, décodée sur au
   plus 512 octets. L’encodage hex est la cible qui empêche la traversée de chemin.
-- **Sélection — cible** : parse non vérifié de `iss` et `kid`, lookup du fichier
+- **Sélection** : parse non vérifié de `iss` et `kid`, lookup du fichier
   `<dir>/<hex(iss)>/<ALG>_<kid>`, décodage hex, puis même vérification libjwt.
-  Issuer/key inconnus, `kid` absent ou malformé → 401 dans la cible.
+  Issuer/key inconnus, `kid` absent ou malformé → 401.
 - **Fraîcheur** : relue à chaque validation (identique au keyring).
 - **Provisionnement en CI** : écrire les fichiers (script de test, hors
   processus) ; permissions attendues : lisibles par le processus de test
@@ -217,7 +216,7 @@ avertissement explicite.
   `iat`/`jti` absents (`client_id` est OPTIONAL) ; aucun domaine ou issuer attendu externe
   n’est configuré, les sous-keyrings provisionnés font office de liste locale
   d’issuers autorisés ;
-  contrôle `aud=restconf` décidé mais non implémenté ; leeway 0 ; source locale
+  leeway 0 ; source locale
   de clés au lieu d’AS Metadata/OpenID discovery ; chiffrement et claims
   d’authentification non couverts le cas échéant. Form-body/query sont exclus
   explicitement ; le challenge est implémenté dans le chemin auth-only. `/auth` appartient à

@@ -42,7 +42,7 @@ correctif proposé et matrice de tests, sans qualifier d’exploit non reproduit
 ```
 
 ### jwt-keyring-audience — JWT, audience, clés et backend fichier
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** oui
 
@@ -51,6 +51,16 @@ sélection par algorithme au lieu de `<ALG>:<kid>`, `RC_ISS_MAX` limité à 31,
 `keyctl_read()` avec retour supérieur au tampon, traversée du backend fichier et
 clé HMAC non effacée. Livrable : matrice de tests JWT/clés et correctifs d’authentification
 à valider sur keyring Linux et backend test/CI.
+
+
+**Fait (2027-01-02, gates locaux verts) :** `aud` requis par le checker et
+vérifié après signature (chaîne `restconf` ou tableau la contenant) ; `iss`/`kid`
+lus avant vérification pour la sélection uniquement, `kid` borné à
+`[A-Za-z0-9_-]{1,64}`, description keyring `<ALG>:<kid>`, `RC_ISS_MAX` porté à
+4095 ; `keyctl_read` borné (refus si retour > tampon, buffer effacé) ; backend
+fichier `<dir>/<hex(iss)>/<ALG>_<kid>` (fin de la traversée de chemin) ;
+effacement des buffers clé/hex. Tests : 8 cas ajoutés dans `test/test_auth.c`
+(27/27), producteurs migrés (datastores, with-defaults, integration, e2e, fuzz).
 
 ```export
 Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,

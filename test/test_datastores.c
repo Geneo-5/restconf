@@ -44,7 +44,12 @@ ensure_keys(void)
 	if ((mkdir("test-keys", 0755) != 0) && (errno != EEXIST)) {
 		perror("mkdir test-keys");
 	}
-	snprintf(tmp, sizeof(tmp), "test-keys/.issuer-a.%d.tmp", getpid());
+	if ((mkdir("test-keys/6973737565722d61", 0755) != 0) &&
+	        (errno != EEXIST)) {
+		perror("mkdir test-keys/hex(issuer-a)");
+	}
+	snprintf(tmp, sizeof(tmp),
+		"test-keys/6973737565722d61/.HS256_key-1.%d.tmp", getpid());
 	f = fopen(tmp, "w");
 	cr_assert_not_null(f, "open key temp file");
 	for (size_t i = 0; i < sizeof(TEST_KEY); i++) {
@@ -52,7 +57,8 @@ ensure_keys(void)
 	}
 	fprintf(f, "\n");
 	fclose(f);
-	cr_assert_eq(rename(tmp, "test-keys/issuer-a"), 0, "rename key file");
+	cr_assert_eq(rename(tmp, "test-keys/6973737565722d61/HS256_key-1"), 0,
+		"rename key file");
 }
 
 static char *
@@ -81,6 +87,20 @@ mint_token(void)
 	}
 	jwt_builder_setkey(b, JWT_ALG_HS256, item);
 	jwt_builder_settyp(b, "at+jwt");
+	{
+		jwt_value_t kidv;
+
+		jwt_set_SET_STR(&kidv, "kid", "key-1");
+		kidv.replace = 1;
+		jwt_builder_header_set(b, &kidv);
+	}
+	{
+		jwt_value_t audv;
+
+		jwt_set_SET_STR(&audv, "aud", "restconf");
+		audv.replace = 1;
+		jwt_builder_claim_set(b, &audv);
+	}
 	jwt_set_SET_STR(&issv, "iss", "issuer-a");
 	issv.replace = 1;
 	jwt_builder_claim_set(b, &issv);

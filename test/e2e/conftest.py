@@ -13,7 +13,7 @@ RESTCONF_E2E_BASE_URL (default https://127.0.0.1), RESTCONF_E2E_ROOT
 
 JWTs are minted in-process with the stdlib only (HMAC-SHA256), using the
 same key material as the Criterion tests: the hex secret written by
-scripts/e2e-gate.sh to <workdir>/test-keys/issuer-a, read by the server
+scripts/e2e-gate.sh to <workdir>/test-keys/<hex(iss)>/HS256_key-1, read by the server
 through the file keyring backend (RESTCONF_JWT_KEYRING=OFF). The subject
 is the sysrepo NACM recovery user (SR_NACM_RECOVERY_USER="root"), which
 has unrestricted access — the dev repo carries no NACM rules.
@@ -45,7 +45,7 @@ def _b64url(data: bytes) -> str:
 def mint_jwt(exp_seconds: int = 600) -> str:
     """Mint a HS256 JWT accepted by the file-backend keyring."""
     now = int(time.time())
-    header = {"alg": "HS256", "typ": "at+jwt"}
+    header = {"alg": "HS256", "typ": "at+jwt", "kid": "key-1"}
     payload = {
         "iss": ISSUER,
         "sub": SUBJECT,

@@ -34,7 +34,7 @@ PREFIX="$(abs_path "$PREFIX")"
 OVEN_SO="$(abs_path "$OVEN_SO")"
 
 # Same key material as the Criterion tests (test/test_datastores.c):
-# written as hex to <workdir>/test-keys/issuer-a, read by the server
+# written as hex to <workdir>/test-keys/<hex(iss)>/HS256_key-1, read by the server
 # through the file keyring backend (RESTCONF_JWT_KEYRING=OFF).
 KEY_HEX="00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 
@@ -90,8 +90,8 @@ EOF
 "$PREFIX/bin/sysrepocfg" -d candidate -f json --edit="$WORK/oven-put.json"
 
 # Keyring file for the server (cwd is the workdir).
-mkdir -p "$WORK/test-keys"
-printf '%s\n' "$KEY_HEX" > "$WORK/test-keys/issuer-a"
+mkdir -p "$WORK/test-keys/6973737565722d61"
+printf '%s\n' "$KEY_HEX" > "$WORK/test-keys/6973737565722d61/HS256_key-1"
 
 log "start sysrepo-plugind"
 "$PREFIX/bin/sysrepo-plugind" >"$WORK/plugind.log" 2>&1

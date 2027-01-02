@@ -37,11 +37,16 @@ ensure_keys(void)
 	if ((mkdir("test-keys", 0755) != 0) && (errno != EEXIST)) {
 		perror("mkdir test-keys");
 	}
+	if ((mkdir("test-keys/6973737565722d61", 0755) != 0) &&
+	        (errno != EEXIST)) {
+		perror("mkdir test-keys/hex(issuer-a)");
+	}
 	/* Tests run in parallel — write to a private temp and rename so a
 	 * concurrent rc_auth_validate never sees a truncated key file. */
 	char tmp[256];
 
-	snprintf(tmp, sizeof(tmp), "test-keys/.issuer-a.%d.tmp", getpid());
+	snprintf(tmp, sizeof(tmp),
+		"test-keys/6973737565722d61/.HS256_key-1.%d.tmp", getpid());
 	FILE *f = fopen(tmp, "w");
 
 	cr_assert_not_null(f, "open issuer-a key temp file");
@@ -50,16 +55,17 @@ ensure_keys(void)
 	}
 	fprintf(f, "\n");
 	fclose(f);
-	cr_assert_eq(rename(tmp, "test-keys/issuer-a"), 0,
+	cr_assert_eq(rename(tmp, "test-keys/6973737565722d61/HS256_key-1"), 0,
 		"rename issuer-a key file");
 }
 
 /* Mint a token. set_sub/set_exp control claim presence; typ defaults to
  * "at+jwt". Returns a malloc'd token (caller frees) or NULL. */
 static char *
-mint(const char *iss, const char *sub, int set_sub, int set_exp,
+mint_full(const char *iss, const char *sub, int set_sub, int set_exp,
 	int exp_offset, const char *typ, const unsigned char *key,
-	size_t keylen, int nc_kind, long nc_id)
+	size_t keylen, int nc_kind, long nc_id, const char *kid,
+	const char *aud)
 {
 	jwk_set_t *ring = jwks_create_fromkey(( const char * )key, keylen,
 		    JWK_KEY_TRY_HMAC);
@@ -81,6 +87,27 @@ mint(const char *iss, const char *sub, int set_sub, int set_exp,
 	}
 	jwt_builder_setkey(b, JWT_ALG_HS256, item);
 	jwt_builder_settyp(b, typ ? typ : "at+jwt");
+
+	if (kid) {
+		jwt_value_t kidv;
+
+		jwt_set_SET_STR(&kidv, "kid", kid);
+		kidv.replace = 1;
+		jwt_builder_header_set(b, &kidv);
+	}
+	if (aud && (aud[0] == '[')) {
+		jwt_value_t audv;
+
+		jwt_set_SET_JSON(&audv, "aud", ( char * )aud);
+		audv.replace = 1;
+		jwt_builder_claim_set(b, &audv);
+	} else if (aud) {
+		jwt_value_t audv;
+
+		jwt_set_SET_STR(&audv, "aud", aud);
+		audv.replace = 1;
+		jwt_builder_claim_set(b, &audv);
+	}
 
 	jwt_value_t issv;
 
@@ -116,6 +143,16 @@ mint(const char *iss, const char *sub, int set_sub, int set_exp,
 	jwt_builder_free(b);
 	jwks_free(ring);
 	return tok;
+}
+
+/* Default mint: kid "key-1", aud "restconf" (the profile target). */
+static char *
+mint(const char *iss, const char *sub, int set_sub, int set_exp,
+	int exp_offset, const char *typ, const unsigned char *key,
+	size_t keylen, int nc_kind, long nc_id)
+{
+	return mint_full(iss, sub, set_sub, set_exp, exp_offset, typ, key,
+		    keylen, nc_kind, nc_id, "key-1", "restconf");
 }
 
 /* Build "Authorization: Bearer <token>" into a malloc'd buffer. */
@@ -446,6 +483,124 @@ Test(Auth, nc_id_string_type_rejected)
 
 	cr_assert_not_null(tok, "mint string nc-id");
 	cr_assert_eq(rc_auth_validate(h, &id), -1, "string nc-id rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, missing_aud_rejected)
+{
+	ensure_keys();
+	char *tok = mint_full("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0, "key-1", NULL);
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token without aud");
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "missing aud rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, wrong_aud_rejected)
+{
+	ensure_keys();
+	char *tok = mint_full("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0, "key-1", "static-site");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token with foreign aud");
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "foreign aud rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, aud_array_containing_restconf_accepted)
+{
+	ensure_keys();
+	char *tok = mint_full("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0, "key-1",
+		    "[\"static-site\", \"restconf\"]");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token with aud array");
+	cr_assert_eq(rc_auth_validate(h, &id), 0,
+		"aud array containing restconf accepted");
+	cr_assert_str_eq(id.sub, "user-1", "sub claim");
+	rc_identity_free(&id);
+	free(h);
+	free(tok);
+}
+
+Test(Auth, aud_array_without_restconf_rejected)
+{
+	ensure_keys();
+	char *tok = mint_full("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0, "key-1", "[\"static-site\"]");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token with foreign aud array");
+	cr_assert_eq(rc_auth_validate(h, &id), -1,
+		"aud array without restconf rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, missing_kid_rejected)
+{
+	ensure_keys();
+	char *tok = mint_full("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0, NULL, "restconf");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token without kid");
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "missing kid rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, unknown_kid_rejected)
+{
+	ensure_keys();
+	char *tok = mint_full("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0, "key-unknown", "restconf");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token with unknown kid");
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "unknown kid rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, malformed_kid_rejected)
+{
+	ensure_keys();
+	char *tok = mint_full("issuer-a", "user-1", 1, 1, 3600, NULL, TEST_KEY,
+		    sizeof(TEST_KEY), 0, 0, "../key-1", "restconf");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token with traversal kid");
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "malformed kid rejected");
+	free(h);
+	free(tok);
+}
+
+Test(Auth, traversal_iss_rejected)
+{
+	ensure_keys();
+	char *tok = mint_full("../6973737565722d61", "user-1", 1, 1, 3600, NULL,
+		    TEST_KEY, sizeof(TEST_KEY), 0, 0, "key-1",
+		    "restconf");
+	char *h = bearer(tok);
+	rc_identity_t id;
+
+	cr_assert_not_null(tok, "mint token with traversal iss");
+	cr_assert_eq(rc_auth_validate(h, &id), -1, "traversal iss rejected");
 	free(h);
 	free(tok);
 }

@@ -37,8 +37,23 @@
 #define RESTCONF_JWT_FILE_KEY_DIR "test-keys"
 #endif
 
-#define RC_ISS_MAX      31      /* kernel key description limit minus NUL */
+/* Key description limit for add_key(2)/keyctl_search(2): 4096 bytes
+ * including the NUL terminator. The 32-byte limit applies to the type
+ * parameter, not to the description. */
+#define RC_ISS_MAX      4095
+#define RC_KID_MAX      64      /* profile bound on the protected "kid" */
 #define RC_KEY_MAX      512     /* symmetric key payload bound */
+#define RC_AUD          "restconf"
+
+static void
+rc_wipe(void *buf, size_t len)
+{
+	if (!buf) {
+		return;
+	}
+	memset(buf, 0, len);
+	__asm__ volatile("" : : : "memory");
+}
 
 static jwt_alg_t
 rc_alg_from_name(const char *name)
@@ -107,67 +122,129 @@ rc_b64url_decode(const char *in, size_t in_len, char *out, size_t cap,
 	return 0;
 }
 
-static int rc_iss_from_payload(const char *payload, char *iss, size_t cap);
-
+/* Decode segment `segment` (0 = protected header, 1 = payload) of a
+ * three-segment token. Unverified: selection only, never authorization. */
 static int
-rc_payload_iss(const char *token, char *iss, size_t cap)
+rc_decode_segment(const char *token, int segment, char **out, size_t *out_len)
 {
-	const char *p1 = strchr(token, '.');
+	const char *seg = token;
+	const char *end;
 
-	if (!p1) {
+	for (int i = 0; i < segment; i++) {
+		seg = strchr(seg, '.');
+
+		if (!seg) {
+			return -1;
+		}
+		seg++;
+	}
+	end = strchr(seg, '.');
+
+	/* Only the last segment must be followed by no further dot; the
+	 * header segment is legitimately followed by the payload dot. */
+	if (!end || ((segment == 1) && strchr(end + 1, '.'))) {
 		return -1;
 	}
-	const char *p2 = strchr(p1 + 1, '.');
+	size_t len = ( size_t )(end - seg);
+	char *buf = malloc(len + 1);
 
-	if (!p2 || strchr(p2 + 1, '.')) {
-		return -1;
-	}
-
-	size_t plen = ( size_t )(p2 - (p1 + 1));
-	char *payload = malloc(plen + 1);
-
-	if (!payload) {
+	if (!buf) {
 		return -1;
 	}
 	size_t dlen;
 
-	if (rc_b64url_decode(p1 + 1, plen, payload, plen + 1, &dlen)) {
-		free(payload);
+	if (rc_b64url_decode(seg, len, buf, len + 1, &dlen)) {
+		free(buf);
 		return -1;
 	}
-	payload[dlen] = '\0';
-	int rc = rc_iss_from_payload(payload, iss, cap);
+	buf[dlen] = '\0';
+	*out = buf;
+	*out_len = dlen;
+	return 0;
+}
 
+static int
+rc_json_field(const char *json, const char *name, char *out, size_t cap)
+{
+	struct json_object *root = json_tokener_parse(json);
+
+	if (!root) {
+		return -1;
+	}
+	struct json_object *obj = json_object_object_get(root, name);
+	const char *str = obj ? json_object_get_string(obj) : NULL;
+	size_t len = str ? strlen(str) : 0;
+
+	if (!str || (len == 0) || (len >= cap)) {
+		json_object_put(root);
+		return -1;
+	}
+	memcpy(out, str, len + 1);
+	json_object_put(root);
+	return 0;
+}
+
+static int
+rc_payload_iss(const char *token, char *iss, size_t cap)
+{
+	char *payload = NULL;
+	size_t dlen;
+	int rc = rc_decode_segment(token, 1, &payload, &dlen);
+
+	if (rc) {
+		return -1;
+	}
+	rc = rc_json_field(payload, "iss", iss, cap);
 	free(payload);
 	return rc;
 }
 
 static int
-rc_iss_from_payload(const char *payload, char *iss, size_t cap)
+rc_header_kid(const char *token, char *kid, size_t cap)
 {
-	struct json_object *root = json_tokener_parse(payload);
+	char *header = NULL;
+	size_t dlen;
+	int rc = rc_decode_segment(token, 0, &header, &dlen);
 
-	if (!root) {
+	if (rc) {
 		return -1;
 	}
-	struct json_object *iss_obj = json_object_object_get(root, "iss");
-	const char *iss_str = iss_obj ? json_object_get_string(iss_obj) : NULL;
-	size_t iss_len = iss_str ? strlen(iss_str) : 0;
+	rc = rc_json_field(header, "kid", kid, cap);
+	free(header);
+	return rc;
+}
 
-	if (!iss_str || (iss_len == 0) || (iss_len >= cap)) {
-		json_object_put(root);
-		return -1;
+static int
+rc_kid_valid(const char *kid)
+{
+	size_t len = strlen(kid);
+
+	if ((len == 0) || (len > RC_KID_MAX)) {
+		return 0;
 	}
-	memcpy(iss, iss_str, iss_len + 1);
-	json_object_put(root);
-	return 0;
+	static const char allowed[] =
+	        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+
+	for (size_t i = 0; i < len; i++) {
+		if (!strchr(allowed, kid[i])) {
+			return 0;
+		}
+	}
+	return 1;
 }
 
 #if RESTCONF_JWT_KEYRING
 
 static int
-rc_key_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out)
+rc_key_read(const char *iss, const char *kid, const char *alg_name,
+	unsigned char *buf, size_t cap, size_t *len_out)
 {
+	char desc[RC_ISS_MAX + RC_KID_MAX + 2];
+	int n = snprintf(desc, sizeof(desc), "%s:%s", alg_name, kid);
+
+	if ((n < 0) || (( size_t )n >= sizeof(desc))) {
+		return -1;
+	}
 	long root = keyctl_search(KEY_SPEC_USER_KEYRING, "keyring",
 		    RESTCONF_JWT_KEYRING_ROOT, 0);
 
@@ -179,18 +256,18 @@ rc_key_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out)
 	if (sub == -1) {
 		return -1;
 	}
-	long key = keyctl_search(( key_serial_t )sub, "user", RESTCONF_JWT_ALG,
-		    0);
+	long key = keyctl_search(( key_serial_t )sub, "user", desc, 0);
 
 	if (key == -1) {
 		return -1;
 	}
-	long n = keyctl_read(( key_serial_t )key, ( char * )buf, cap);
+	long got = keyctl_read(( key_serial_t )key, ( char * )buf, cap);
 
-	if (n <= 0) {
+	if ((got <= 0) || (( size_t )got > cap)) {
+		rc_wipe(buf, cap);
 		return -1;
 	}
-	*len_out = ( size_t )n;
+	*len_out = ( size_t )got;
 	return 0;
 }
 
@@ -259,11 +336,34 @@ rc_hex_decode(const char *hex, size_t hex_len, unsigned char *out, size_t cap,
 }
 
 static int
-rc_key_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out)
+rc_hex_encode(const char *in, char *out, size_t cap)
 {
+	static const char digits[] = "0123456789abcdef";
+	size_t len = strlen(in);
+
+	if ((len * 2 + 1) > cap) {
+		return -1;
+	}
+	for (size_t i = 0; i < len; i++) {
+		out[2 * i] = digits[( unsigned char )in[i] >> 4];
+		out[2 * i + 1] = digits[( unsigned char )in[i] & 0x0f];
+	}
+	out[2 * len] = '\0';
+	return 0;
+}
+
+static int
+rc_key_read(const char *iss, const char *kid, const char *alg_name,
+	unsigned char *buf, size_t cap, size_t *len_out)
+{
+	char hex_iss[2 * RC_ISS_MAX + 1];
+
+	if (rc_hex_encode(iss, hex_iss, sizeof(hex_iss))) {
+		return -1;
+	}
 	char path[4096];
-	int n = snprintf(path, sizeof(path), "%s/%s", RESTCONF_JWT_FILE_KEY_DIR,
-		    iss);
+	int n = snprintf(path, sizeof(path), "%s/%s/%s_%s",
+		    RESTCONF_JWT_FILE_KEY_DIR, hex_iss, alg_name, kid);
 
 	if ((n < 0) || (( size_t )n >= sizeof(path))) {
 		return -1;
@@ -286,11 +386,13 @@ rc_key_read(const char *iss, unsigned char *buf, size_t cap, size_t *len_out)
 	fclose(f);
 	hex[rd] = '\0';
 	if (rd >= hex_cap) {
+		rc_wipe(hex, rd + 1);
 		free(hex);
 		return -1;
 	}
 	int rc = rc_hex_decode(hex, rd, buf, cap, len_out);
 
+	rc_wipe(hex, rd + 1);
 	free(hex);
 	return rc;
 }
@@ -330,12 +432,12 @@ static int
 rc_checker_setup(jwt_checker_t *checker, const jwk_item_t *item, jwt_alg_t alg)
 {
 	jwt_alg_t algs[] = {alg};
-	const char *required[] = {"iss", "sub", "exp"};
+	const char *required[] = {"iss", "sub", "exp", "aud"};
 
 	if (jwt_checker_setalgs(checker, algs, 1)) {
 		return -1;
 	}
-	if (jwt_checker_require(checker, required, 3)) {
+	if (jwt_checker_require(checker, required, 4)) {
 		return -1;
 	}
 	if (jwt_checker_setmaxsize(checker, RESTCONF_JWT_MAX_SIZE)) {
@@ -377,6 +479,65 @@ rc_extract_nc_id(jwt_t *jwt, uint32_t *out)
 }
 
 static int
+rc_aud_array_ok(const char *json)
+{
+	struct json_object *root = json_tokener_parse(json);
+
+	if (!root || (json_object_get_type(root) != json_type_array)) {
+		if (root) {
+			json_object_put(root);
+		}
+		return 0;
+	}
+	int ok = 0;
+	size_t n = json_object_array_length(root);
+
+	for (size_t i = 0; i < n; i++) {
+		struct json_object *obj = json_object_array_get_idx(root, i);
+		const char *str = obj ? json_object_get_string(obj) : NULL;
+
+		if (!obj || (json_object_get_type(obj) != json_type_string) ||
+		        !str) {
+			ok = -1;
+			break;
+		}
+		if (strcmp(str, RC_AUD) == 0) {
+			ok = 1;
+		}
+	}
+	json_object_put(root);
+	return ok > 0;
+}
+
+static int
+rc_aud_ok(jwt_t *jwt)
+{
+	jwt_value_t aud = {0};
+
+	aud.type = JWT_VALUE_STR;
+	aud.name = "aud";
+	switch (jwt_claim_get(jwt, &aud)) {
+	case JWT_VALUE_ERR_NONE:
+		return aud.str_val && strcmp(aud.str_val, RC_AUD) == 0;
+	case JWT_VALUE_ERR_TYPE:
+		break;
+	default:
+		return 0;
+	}
+	jwt_value_t arr = {0};
+
+	arr.type = JWT_VALUE_JSON;
+	arr.name = "aud";
+	if ((jwt_claim_get(jwt, &arr) != JWT_VALUE_ERR_NONE) || !arr.json_val) {
+		return 0;
+	}
+	int ok = rc_aud_array_ok(arr.json_val);
+
+	free(arr.json_val);
+	return ok;
+}
+
+static int
 rc_extract(jwt_t *jwt, rc_identity_t *identity)
 {
 	jwt_value_t sub = {
@@ -392,6 +553,9 @@ rc_extract(jwt_t *jwt, rc_identity_t *identity)
 		return -1;
 	}
 	if ((jwt_claim_get(jwt, &iss) != JWT_VALUE_ERR_NONE) || !iss.str_val) {
+		return -1;
+	}
+	if (!rc_aud_ok(jwt)) {
 		return -1;
 	}
 	if (rc_extract_nc_id(jwt, &identity->nc_id) != 0) {
@@ -433,11 +597,15 @@ rc_select_key(const char *token, unsigned char *key, size_t cap,
 	size_t *len_out)
 {
 	char iss[RC_ISS_MAX + 1];
+	char kid[RC_KID_MAX + 1];
 
 	if (rc_payload_iss(token, iss, sizeof(iss))) {
 		return -1;
 	}
-	return rc_key_read(iss, key, cap, len_out);
+	if (rc_header_kid(token, kid, sizeof(kid)) || !rc_kid_valid(kid)) {
+		return -1;
+	}
+	return rc_key_read(iss, kid, RESTCONF_JWT_ALG, key, cap, len_out);
 }
 
 static int
@@ -504,6 +672,7 @@ rc_auth_validate(const char *authorization, rc_identity_t *identity)
 
 	int rc = rc_verify(token, key, key_len, identity);
 
+	rc_wipe(key, sizeof(key));
 	if (rc != 0) {
 		rc_identity_free(identity);
 	}

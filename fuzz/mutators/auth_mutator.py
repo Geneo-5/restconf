@@ -4,7 +4,7 @@
 Crypto boundary (hard rule, do not relax): this module never mutates,
 implements or weakens any crypto. It only *recomputes* the HMAC-SHA256
 signature of a JWT whose header/payload were mutated, using the known
-test-only key (test-keys/issuer-a, the same hex test_auth.c mints
+test-only key (test-keys/<hex(iss)>/HS256_<kid>, the same hex test_auth.c mints
 with), so mutated tokens stay well-formed and execution reaches the
 post-verification code in src/auth.c (claim extraction, nc-id checks)
 instead of dying at libjwt's signature check. libjwt's verification
@@ -31,7 +31,7 @@ import os
 import random
 
 # Same 32-byte test key as TEST_KEY in test/test_auth.c, used only as
-# a fallback when test-keys/issuer-a cannot be read.
+# a fallback when test-keys/<hex(iss)>/HS256_<kid> cannot be read.
 _FALLBACK_KEY_HEX = "00112233445566778899aabbccddeeff" * 2
 _SUBS = ["root", "alice", "bob", "", "a" * 64, "ünïcødé", "root\n", " root"]
 _ISSUERS = ["issuer-a", "issuer-b", "unknown", "ISSUER-A", ""]
@@ -42,7 +42,7 @@ _key = bytes.fromhex(_FALLBACK_KEY_HEX)
 
 
 def _load_key():
-    path = os.environ.get("AFL_MUTATOR_KEY_FILE", "test-keys/issuer-a")
+    path = os.environ.get("AFL_MUTATOR_KEY_FILE", "test-keys/6973737565722d61/HS256_key-1")
     try:
         with open(path, "rb") as fh:
             return bytes.fromhex(fh.read().decode("ascii", "ignore").strip())
