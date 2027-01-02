@@ -6,6 +6,7 @@
  */
 
 #include <criterion/criterion.h>
+#include <libyang/libyang.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -612,6 +613,340 @@ Test(Nacm, enabled_deny_defaults_deny_edit_and_execute)
 		"disable NACM again");
 	cr_assert_eq(nacm_poll_edit(sub, 0, &value), 0,
 		"edit allowed once NACM disabled");
+	rc_nacm_unsubscribe(sub);
+	rc_nacm_destroy();
+	rc_store_session_stop(nacm_sess);
+	rc_store_disconnect(store);
+}
+
+/* Apply one XML edit batch in a child session. Returns 0 on success. */
+static int
+nacm_edit_batch_xml(sr_conn_ctx_t *conn, sr_session_ctx_t *sess,
+	const char *xml)
+{
+	const struct ly_ctx *ctx;
+	struct lyd_node *edit = NULL;
+	int rc;
+
+	ctx = sr_acquire_context(conn);
+	if (!ctx) {
+		return -1;
+	}
+	if (lyd_parse_data_mem(ctx, xml, LYD_XML,
+		    LYD_PARSE_STRICT | LYD_PARSE_ONLY, 0,
+		    &edit) != 0) {
+		sr_release_context(conn);
+		return -1;
+	}
+	rc = sr_edit_batch(sess, edit, "merge");
+	lyd_free_siblings(edit);
+	sr_release_context(conn);
+	if (rc != SR_ERR_OK) {
+		return -1;
+	}
+	return (sr_apply_changes(sess, 30000) == SR_ERR_OK) ? 0 : -1;
+}
+
+/* Child side of nacm_read_rules_install(): enable NACM with
+ * read-default=deny and one permit rule for alice on
+ * /oven:oven/turned-on only, plus explicit oven data so both leaves
+ * are stored (not just YANG defaults). The first apply flips
+ * enable-nacm to the opposite value, guaranteeing a real diff (as in
+ * nacm_globals_writer). Rules are installed as one XML edit batch:
+ * sr_set_item_str() rejects key leaves. Exits 0 only if both applies
+ * succeed. */
+static void
+nacm_read_rules_writer(void)
+{
+	sr_conn_ctx_t *conn = NULL;
+	sr_session_ctx_t *sess = NULL;
+	static const char edit[] =
+	        "<nacm xmlns:o=\"urn:sysrepo:oven\" "
+	        "xmlns=\"urn:ietf:params:xml:ns:yang:ietf-netconf-acm\">"
+	        "<enable-nacm>true</enable-nacm>"
+	        "<read-default>deny</read-default>"
+	        "<groups><group><name>readers</name>"
+	        "<user-name>alice</user-name></group></groups>"
+	        "<rule-list><name>readers-rules</name>"
+	        "<group>readers</group>"
+	        "<rule><name>permit-turned-on</name>"
+	        "<module-name>oven</module-name>"
+	        "<path>/o:oven/o:turned-on</path>"
+	        "<access-operations>read</access-operations>"
+	        "<action>permit</action></rule></rule-list></nacm>"
+	        "<oven xmlns=\"urn:sysrepo:oven\">"
+	        "<turned-on>true</turned-on>"
+	        "<temperature>42</temperature></oven>";
+
+	if (sr_connect(0, &conn) != 0) {
+		_exit(90);
+	}
+	if (sr_session_start(conn, SR_DS_RUNNING, &sess) != 0) {
+		_exit(91);
+	}
+	if ((sr_set_item_str(sess, "/ietf-netconf-acm:nacm/enable-nacm",
+		    "false", NULL, SR_EDIT_DEFAULT) != SR_ERR_OK) ||
+	        (sr_apply_changes(sess, 30000) != SR_ERR_OK)) {
+		sr_session_stop(sess);
+		sr_disconnect(conn);
+		_exit(92);
+	}
+	if (nacm_edit_batch_xml(conn, sess, edit) != 0) {
+		sr_session_stop(sess);
+		sr_disconnect(conn);
+		_exit(93);
+	}
+	sr_session_stop(sess);
+	sr_disconnect(conn);
+	_exit(0);
+}
+
+/* Child side of nacm_read_rules_cleanup(): disable NACM, restore
+ * read-default=permit, then delete the rule-list and group. */
+static void
+nacm_read_rules_cleanup_writer(void)
+{
+	sr_conn_ctx_t *conn = NULL;
+	sr_session_ctx_t *sess = NULL;
+	int rc;
+
+	if (sr_connect(0, &conn) != 0) {
+		_exit(90);
+	}
+	if (sr_session_start(conn, SR_DS_RUNNING, &sess) != 0) {
+		_exit(91);
+	}
+	if ((sr_set_item_str(sess, "/ietf-netconf-acm:nacm/enable-nacm",
+		    "false", NULL, SR_EDIT_DEFAULT) != SR_ERR_OK) ||
+	        (sr_set_item_str(sess, "/ietf-netconf-acm:nacm/read-default",
+			    "permit", NULL, SR_EDIT_DEFAULT) != SR_ERR_OK)) {
+		_exit(92);
+	}
+	rc = sr_apply_changes(sess, 30000);
+	if (rc != SR_ERR_OK) {
+		sr_session_stop(sess);
+		sr_disconnect(conn);
+		_exit(93);
+	}
+	if ((sr_delete_item(sess,
+		    "/ietf-netconf-acm:nacm/rule-list[name='readers-rules']",
+		    SR_EDIT_DEFAULT) != SR_ERR_OK) ||
+	        (sr_delete_item(sess,
+			    "/ietf-netconf-acm:nacm/groups/group[name='readers']",
+			    SR_EDIT_DEFAULT) != SR_ERR_OK)) {
+		_exit(92);
+	}
+	rc = sr_apply_changes(sess, 30000);
+	sr_session_stop(sess);
+	sr_disconnect(conn);
+	_exit((rc == SR_ERR_OK) ? 0 : 93);
+}
+
+/* Run a void writer in a forked child while draining this process's
+ * NO_THREAD subscription (DONE_ONLY ack). Returns 0 on success. */
+static int
+nacm_run_writer(rc_nacm_sub_t *sub, void (*writer)(void))
+{
+	pid_t pid = fork();
+	struct timespec deadline, now;
+	struct timespec pause = {0, 2000000L}; /* 2 ms */
+	int status = 0;
+	int reaped = 0;
+
+	if (pid < 0) {
+		return -1;
+	}
+	if (pid == 0) {
+		writer();
+	}
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += 45;
+	while (!reaped) {
+		if (rc_nacm_process_events(sub) != SR_ERR_OK) {
+			break;
+		}
+		if (waitpid(pid, &status, WNOHANG) == pid) {
+			reaped = 1;
+			break;
+		}
+		if ((clock_gettime(CLOCK_MONOTONIC, &now) != 0) ||
+		        (now.tv_sec > deadline.tv_sec) ||
+		        ((now.tv_sec == deadline.tv_sec) &&
+		        (now.tv_nsec >= deadline.tv_nsec))) {
+			break;
+		}
+		nanosleep(&pause, NULL);
+	}
+	if (!reaped) {
+		( void )kill(pid, SIGKILL);
+		( void )waitpid(pid, &status, 0);
+		return -1;
+	}
+	return (WIFEXITED(status) && (WEXITSTATUS(status) == 0)) ? 0 : -1;
+}
+
+/* One filtered-read probe for @p sess (NACM user alice): read
+ * /oven:oven, check the raw sr_get_data result and the result after
+ * the router's second filter (rc_nacm_filter_data_read), then read
+ * the denied leaf directly. Returns 1 only when the ancestor and the
+ * permitted leaf are present and the denied leaf is silently absent
+ * at both stages. */
+static int
+nacm_probe_filtered_read(rc_store_session_t *sess)
+{
+	rc_store_data_t *data = NULL;
+	const void *tree;
+	int leaf_ok;
+	int ok = 0;
+
+	if (rc_store_get_data(sess, "/oven:oven", 0, RC_OPER_DEFAULT,
+		    &data) != 0) {
+		return 0;
+	}
+	if (!data) {
+		return 0;
+	}
+	tree = rc_store_data_tree(data);
+	if (!tree || !rc_encode_find_instance(tree, "/oven:oven") ||
+	        !rc_encode_find_instance(tree, "/oven:oven/turned-on") ||
+	        rc_encode_find_instance(tree, "/oven:oven/temperature")) {
+		goto out;
+	}
+	/* Second filter (router re-filter): must be a no-op on an
+	 * already-filtered tree and must not resurrect the leaf. */
+	{
+		void *mut = rc_store_data_tree_mut(data);
+
+		if (!mut ||
+		        (rc_nacm_filter_data_read(sess, &mut) != SR_ERR_OK)) {
+			goto out;
+		}
+	}
+	tree = rc_store_data_tree(data);
+	if (!tree || !rc_encode_find_instance(tree, "/oven:oven/turned-on") ||
+	        rc_encode_find_instance(tree, "/oven:oven/temperature")) {
+		goto out;
+	}
+	ok = 1;
+out:
+	rc_store_data_free(data);
+	/* Denied leaf read directly: silently no data (the router maps
+	 * this to 404 unknown-element, never 403). */
+	data = NULL;
+	leaf_ok = (rc_store_get_data(sess, "/oven:oven/temperature", 0,
+		    RC_OPER_DEFAULT, &data) == 0) && !data;
+	if (data) {
+		rc_store_data_free(data);
+	}
+	return ok && leaf_ok;
+}
+
+/* Poll the filtered read for user alice until the rules take effect,
+ * draining the NACM subscription between attempts (the DONE ack is
+ * delivered before the callback's state update is visible). */
+static int
+nacm_poll_filtered_read(rc_nacm_sub_t *sub, rc_store_session_t *sess)
+{
+	struct timespec deadline, now;
+	struct timespec pause = {0, 50000000L}; /* 50 ms */
+
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += 45;
+	while (1) {
+		if ((rc_nacm_process_events(sub) == SR_ERR_OK) &&
+		        nacm_probe_filtered_read(sess)) {
+			return 0;
+		}
+		if ((clock_gettime(CLOCK_MONOTONIC, &now) != 0) ||
+		        (now.tv_sec > deadline.tv_sec) ||
+		        ((now.tv_sec == deadline.tv_sec) &&
+		        (now.tv_nsec >= deadline.tv_nsec))) {
+			return -1;
+		}
+		nanosleep(&pause, NULL);
+	}
+}
+
+/* Filtered reads (RFC 8341 §3.2.4 / §3.4.5): with read-default=deny
+ * and a single permit rule on /oven:oven/turned-on, a read for alice
+ * returns the ancestor container and the permitted leaf, and silently
+ * omits the denied leaf — no error, no 403. A session without a NACM
+ * user still sees both leaves (control). */
+Test(Nacm, filtered_read_omits_denied_leaf_keeps_ancestors)
+{
+	rc_store_t *store = NULL;
+	rc_store_session_t *nacm_sess = NULL;
+	rc_store_session_t *sess = NULL;
+	rc_store_session_t *anon = NULL;
+	rc_nacm_sub_t *sub = NULL;
+	rc_store_data_t *data = NULL;
+	const void *tree;
+
+	if (rc_store_connect(&store) != 0) {
+		cr_skip("sysrepo unavailable");
+	}
+	if (rc_store_session_start(store, RC_DS_RUNNING, &nacm_sess) != 0) {
+		rc_store_disconnect(store);
+		cr_skip("session unavailable");
+	}
+	{
+		sr_session_ctx_t *raw = ( sr_session_ctx_t * )
+		        rc_store_session_raw(nacm_sess);
+		sr_val_t *val = NULL;
+
+		if (sr_get_item(raw, "/oven:oven/temperature", 0, &val) !=
+		        SR_ERR_OK) {
+			rc_store_session_stop(nacm_sess);
+			rc_store_disconnect(store);
+			cr_skip("oven module not installed");
+		}
+		sr_free_val(val);
+	}
+	if (rc_nacm_init(nacm_sess, &sub) != 0) {
+		rc_store_session_stop(nacm_sess);
+		rc_store_disconnect(store);
+		cr_skip("nacm init unavailable");
+	}
+	if (nacm_run_writer(sub, nacm_read_rules_writer) != 0) {
+		( void )nacm_run_writer(sub, nacm_read_rules_cleanup_writer);
+		rc_nacm_unsubscribe(sub);
+		rc_nacm_destroy();
+		rc_store_session_stop(nacm_sess);
+		rc_store_disconnect(store);
+		cr_skip("could not install NACM read rules");
+	}
+	if (rc_store_session_start(store, RC_DS_RUNNING, &sess) != 0) {
+		( void )nacm_run_writer(sub, nacm_read_rules_cleanup_writer);
+		rc_nacm_unsubscribe(sub);
+		rc_nacm_destroy();
+		rc_store_session_stop(nacm_sess);
+		rc_store_disconnect(store);
+		cr_skip("session unavailable");
+	}
+	cr_assert_eq(rc_nacm_set_user(sess, "alice"), SR_ERR_OK,
+		"set NACM user on store session");
+	cr_assert_eq(nacm_poll_filtered_read(sub, sess), 0,
+		"denied leaf omitted, ancestors kept for alice");
+
+	/* Control: no NACM user sees both leaves (filtering is
+	 * per-session, not a global removal). */
+	if (rc_store_session_start(store, RC_DS_RUNNING, &anon) != 0) {
+		cr_skip("session unavailable");
+	}
+	cr_assert_eq(rc_store_get_data(anon, "/oven:oven", 0,
+		    RC_OPER_DEFAULT, &data),
+		0, "anonymous read succeeds");
+	tree = data ? rc_store_data_tree(data) : NULL;
+	cr_assert_not_null(tree, "anonymous tree present");
+	cr_assert_not_null(rc_encode_find_instance(tree,
+		    "/oven:oven/temperature"),
+		"anonymous read sees the denied-for-alice leaf");
+	rc_store_data_free(data);
+	rc_store_session_stop(anon);
+	rc_store_session_stop(sess);
+
+	cr_assert_eq(nacm_run_writer(sub, nacm_read_rules_cleanup_writer),
+		0, "cleanup of NACM read rules");
 	rc_nacm_unsubscribe(sub);
 	rc_nacm_destroy();
 	rc_store_session_stop(nacm_sess);
