@@ -13,7 +13,7 @@ seule avec livrable de correctif/tests à valider dans un environnement de build
 ## Items
 
 ### http2-sse-memory — Cycle de vie HTTP/2, SSE et ownership mémoire
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** oui
 
@@ -22,6 +22,24 @@ valide jusqu’à EOF/`on_stream_close`, double free SSE, préconditions sur str
 arrêt sans teardown, fuite du pré-vol et perte du pointeur `realloc`, ownership du
 corps et du flag d’arrêt. Livrable : correctif de cycle de vie et tests ASan avec
 réponse > 65535 octets, `WINDOW_UPDATE` différé, `RST_STREAM` et fermeture SSE.
+
+
+**Fait (2027-01-02, gates locaux verts) :** slots HTTP/2 conservés jusqu’au
+`resp_done` (EOF signalé par `rc_mem_read`) ou à `on_stream_close` (chemin unique,
+idempotent) ; `ready` remis à 0 après chaque dispatch (double dispatch corrigé,
+régression trouvée par le nouveau test) ; RST_STREAM ne libère plus les providers
+SSE ; échecs de submit/flush nettoyés par disposition du provider ou teardown de
+connexion ; sortie de `rc_http_serve()` avec teardown de toutes les connexions
+actives et `rc_stop_requested` réinitialisé. Ownership SSE clarifié : `on_close`
+prend possession de `provider->user` (fin du double free), `rc_provider_dispose()`
+unique point de disposition ; contrat `resp.body` corrigé dans `http.h`. B01 :
+pré-vol libère l’arbre sur échec ; B02 : `rc_fields_push` conserve l’ancien
+pointeur sur échec `realloc` ; garde `cap == 0` dans `rc_sse_buf_grow`. Tests :
+3 cas `Http` (100000 octets avec fenêtre 1024 et `WINDOW_UPDATE` différé,
+`RST_STREAM` puis requête suivante intacte, fermeture SSE sur RST avec
+`on_close` unique). Gates : 212/212, format, complexité 0, couches, doxygen,
+gcc16, ASan Http 19/19, e2e 11/11. Flake préexistant `Store::set_orig_*` et
+`Integration::write_without_token_*` (charge de suite, vert isolé) non aggravé.
 
 ```export
 Contexte commun : projet /Users/melanie/Documents/restconf, branche muse/h2c,

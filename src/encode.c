@@ -1442,7 +1442,7 @@ static int
 rc_sse_buf_grow(rc_sse_buf_t *b, size_t need)
 {
 	while ((b->len + need + 1) > b->cap) {
-		size_t nc = b->cap * 2;
+		size_t nc = b->cap ? b->cap * 2 : 1024;
 		char *nr = realloc(b->buf, nc);
 
 		if (!nr) {
@@ -2000,9 +2000,15 @@ rc_fields_push(rc_fields_sel_t **sels_io, size_t *count_io, size_t *cap_io,
 		if (new_cap > RC_FIELDS_MAX_SEL) {
 			return -1;
 		}
-		*sels_io = realloc(*sels_io, new_cap * sizeof(**sels_io));
-		if (!*sels_io) {
-			return -1;
+		{
+			rc_fields_sel_t *nr = realloc(*sels_io,
+				    new_cap * sizeof(**sels_io));
+
+			if (!nr) {
+				return -1; /* keep *sels_io valid for the caller
+				            */
+			}
+			*sels_io = nr;
 		}
 		*cap_io = new_cap;
 	}

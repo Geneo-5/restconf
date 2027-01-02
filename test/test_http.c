@@ -141,6 +141,10 @@ typedef struct {
 	char body[64];
 	size_t body_len;
 	int closed;      /* on_stream_close fired */
+	size_t total;    /* bytes counted by the large/SSE data callback */
+	int bad;         /* pattern mismatch seen by the large data callback */
+	int rst_sent;    /* client reset the stream after first data */
+	int window_sent; /* client released flow-control window */
 } http_test_client_t;
 
 static int
@@ -257,9 +261,101 @@ http_test_gate_handler(const rc_http_request_t *req,
 	return 0;
 }
 
+#define HTTP_TEST_BIG_LEN 100000 /* > 65535 default flow-control window */
+
 static int
-http_test_start_server_ex(const char *sock_path, const char *out_path,
-	pid_t *pid_out, size_t max_body, int use_gate)
+http_test_big_handler(const rc_http_request_t *req, rc_http_response_t *resp,
+	void *user)
+{
+	size_t i;
+
+	( void )req;
+	( void )user;
+	resp->status = 200;
+	resp->body = malloc(HTTP_TEST_BIG_LEN);
+	if (!resp->body) {
+		return -1;
+	}
+	for (i = 0; i < HTTP_TEST_BIG_LEN; i++) {
+		resp->body[i] = ( unsigned char )('A' + (i % 26));
+	}
+	resp->body_len = HTTP_TEST_BIG_LEN;
+	return 0;
+}
+
+typedef struct {
+	char *out_path; /* heap copy — owned by on_close */
+	int served;
+} http_test_sse_user_t;
+
+static int
+http_test_sse_next(void *user, unsigned char **buf, size_t *len)
+{
+	http_test_sse_user_t *u = ( http_test_sse_user_t * )user;
+
+	if (!u || u->served) {
+		return 0; /* defer: no more data for this test */
+	}
+	u->served = 1;
+	*buf = ( unsigned char * )strdup("data: hello\n\n");
+	if (!*buf) {
+		return 0;
+	}
+	*len = strlen(( const char * )*buf);
+	return 1;
+}
+
+static void
+http_test_sse_on_close(void *user)
+{
+	http_test_sse_user_t *u = ( http_test_sse_user_t * )user;
+	FILE *f;
+
+	if (u) {
+		f = fopen(u->out_path, "w");
+		if (f) {
+			fprintf(f, "closed=1\n");
+			fclose(f);
+		}
+		free(u->out_path);
+		free(u);
+	}
+}
+
+static int
+http_test_sse_handler(const rc_http_request_t *req, rc_http_response_t *resp,
+	void *user)
+{
+	http_test_sse_user_t *u;
+	rc_http_stream_t *provider;
+
+	( void )req;
+	u = calloc(1, sizeof(*u));
+	if (!u) {
+		return -1;
+	}
+	u->out_path = strdup(( const char * )user);
+	if (!u->out_path) {
+		free(u);
+		return -1;
+	}
+	provider = malloc(sizeof(*provider));
+	if (!provider) {
+		free(u->out_path);
+		free(u);
+		return -1;
+	}
+	provider->user = u;
+	provider->next = http_test_sse_next;
+	provider->on_close = http_test_sse_on_close;
+	resp->status = 200;
+	resp->stream = provider;
+	return 0;
+}
+
+static int
+http_test_start_server_impl(const char *sock_path, const char *out_path,
+	pid_t *pid_out, size_t max_body, int use_gate, int mode)
 {
 	char spec[320];
 	char bind_spec[340];
@@ -287,6 +383,12 @@ http_test_start_server_ex(const char *sock_path, const char *out_path,
 		if (use_gate) {
 			cfg.body_gate = http_test_gate;
 			( void )rc_http_serve(&cfg, http_test_gate_handler,
+				( void * )out_path);
+		} else if (mode == 1) {
+			( void )rc_http_serve(&cfg, http_test_big_handler,
+				( void * )out_path);
+		} else if (mode == 2) {
+			( void )rc_http_serve(&cfg, http_test_sse_handler,
 				( void * )out_path);
 		} else {
 			( void )rc_http_serve(&cfg, http_test_handler,
@@ -335,11 +437,31 @@ http_test_start_server_ex(const char *sock_path, const char *out_path,
 	return -1;
 }
 
+static int http_test_start_server_ex(const char *sock_path,
+	const char *out_path, pid_t *pid_out, size_t max_body, int use_gate);
+
 static int
 http_test_start_server(const char *sock_path, const char *out_path,
 	pid_t *pid_out)
 {
 	return http_test_start_server_ex(sock_path, out_path, pid_out, 0, 0);
+}
+
+static int
+http_test_start_server_ex(const char *sock_path, const char *out_path,
+	pid_t *pid_out, size_t max_body, int use_gate)
+{
+	return http_test_start_server_impl(sock_path, out_path, pid_out,
+		    max_body, use_gate, 0);
+}
+
+/* mode 1 = >65535-byte body handler, 2 = SSE provider handler. */
+static int
+http_test_start_server_mode(const char *sock_path, const char *out_path,
+	pid_t *pid_out, int mode)
+{
+	return http_test_start_server_impl(sock_path, out_path, pid_out, 0,
+		    0, mode);
 }
 
 static void
@@ -594,6 +716,176 @@ http_test_exchange_body(int fd, const nghttp2_nv *nva, size_t nva_len,
 					}
 					goto out;
 				}
+			}
+		}
+		p.fd = fd;
+		p.events = POLLIN;
+		p.revents = 0;
+		r = poll(&p, 1, 200);
+		if (r < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			break;
+		}
+		if (r == 0) {
+			continue;
+		}
+		n = read(fd, buf, sizeof(buf));
+		if (n <= 0) {
+			break;
+		}
+		if ((nghttp2_session_mem_recv(session, buf, ( size_t )n) <
+		        0) && !c->closed) {
+			break;
+		}
+	}
+out:
+	nghttp2_session_del(session);
+	return rc;
+}
+
+/* Counting data callback for the large/SSE tests. Every byte is
+ * checked against the big handler's 'A'+(i%26) pattern at its
+ * absolute offset (SSE tests ignore the bad flag). */
+static int
+http_test_count_data_cb(nghttp2_session *session, uint8_t flags,
+	int32_t stream_id, const uint8_t *data, size_t len, void *user_data)
+{
+	http_test_client_t *c = user_data;
+	size_t i;
+
+	( void )session;
+	( void )flags;
+	( void )stream_id;
+	if (c->body_len + len < sizeof(c->body)) {
+		memcpy(c->body + c->body_len, data, len);
+		c->body_len += len;
+		c->body[c->body_len] = '\0';
+	}
+	for (i = 0; i < len; i++) {
+		if (c->bad) {
+			break;
+		}
+		if (data[i] != ( unsigned char )('A' + ((c->total + i) % 26))) {
+			c->bad = 1;
+		}
+	}
+	c->total += len;
+	return 0;
+}
+
+/* One request driven with flow-control control: initial_window (0 =
+ * default) caps the server's first send; the first received chunk
+ * releases the window with a deferred WINDOW_UPDATE, or resets the
+ * stream when rst_after_data is set. Returns 0 when the stream
+ * closed or the reset was sent, -1 on transport failure/timeout. */
+static int
+http_test_run_controlled(int fd, const nghttp2_nv *nva, size_t nva_len,
+	http_test_client_t *c, int initial_window, int rst_after_data)
+{
+	nghttp2_session_callbacks *cbs = NULL;
+	nghttp2_session *session = NULL;
+	nghttp2_settings_entry iv[2];
+	size_t iv_len = 1;
+	struct timespec now;
+	int64_t deadline_ms;
+	int32_t stream_id = -1;
+	int rc = -1;
+
+	memset(c, 0, sizeof(*c));
+	c->fd = fd;
+	if (nghttp2_session_callbacks_new(&cbs) != 0) {
+		return -1;
+	}
+	nghttp2_session_callbacks_set_on_header_callback(cbs,
+		http_test_on_header_cb);
+	nghttp2_session_callbacks_set_on_data_chunk_recv_callback(cbs,
+		http_test_count_data_cb);
+	nghttp2_session_callbacks_set_on_stream_close_callback(cbs,
+		http_test_on_stream_close_cb);
+	if (nghttp2_session_client_new(&session, cbs, c) != 0) {
+		nghttp2_session_callbacks_del(cbs);
+		return -1;
+	}
+	nghttp2_session_callbacks_del(cbs);
+	iv[0] = ( nghttp2_settings_entry ) {
+		NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS, 100
+	};
+	if (initial_window > 0) {
+		iv[1] = ( nghttp2_settings_entry ) {
+			NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE,
+			( uint32_t )initial_window
+		};
+		iv_len = 2;
+	}
+	if (nghttp2_submit_settings(session, NGHTTP2_FLAG_NONE, iv,
+		    iv_len) != 0) {
+		goto out;
+	}
+	stream_id = nghttp2_submit_request(session, NULL, nva, nva_len,
+		    NULL, NULL);
+	if (stream_id < 0) {
+		goto out;
+	}
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	deadline_ms = now.tv_sec * 1000 + (now.tv_nsec / 1000000) + 30000;
+	for ( ;; ) {
+		uint8_t buf[4096];
+		struct pollfd p;
+		ssize_t n;
+		int r;
+
+		if (c->closed || c->rst_sent) {
+			rc = 0;
+			break;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if ((now.tv_sec * 1000 + (now.tv_nsec / 1000000)) >=
+		        deadline_ms) {
+			break;
+		}
+		for ( ;; ) {
+			const uint8_t *out = NULL;
+			ssize_t sent = nghttp2_session_mem_send(session,
+				    &out);
+
+			if (sent == 0) {
+				break;
+			}
+			if (sent < 0) {
+				goto out;
+			}
+			{
+				size_t off = 0;
+
+				while (off < ( size_t )sent) {
+					ssize_t w = write(fd, out + off,
+						    ( size_t )sent - off);
+
+					if (w > 0) {
+						off += ( size_t )w;
+						continue;
+					}
+					if ((w < 0) && (errno == EINTR)) {
+						continue;
+					}
+					goto out;
+				}
+			}
+		}
+		if ((c->total > 0) && !c->window_sent) {
+			c->window_sent = 1;
+			if (rst_after_data) {
+				if (nghttp2_submit_rst_stream(session,
+					    NGHTTP2_FLAG_NONE, stream_id,
+					    NGHTTP2_NO_ERROR) == 0) {
+					c->rst_sent = 1;
+				}
+			} else if (initial_window > 0) {
+				( void )nghttp2_submit_window_update(
+					session, NGHTTP2_FLAG_NONE,
+					stream_id, 200000);
 			}
 		}
 		p.fd = fd;
@@ -929,5 +1221,136 @@ Test(Http, serve_gate_oversize_authorized_413)
 	close(fd);
 	cr_assert_eq(c.status, 413, "oversize authorized → 413");
 	cr_assert_eq(access(out_path, F_OK), -1, "handler not invoked");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+static void
+http_test_get_nva(nghttp2_nv *nva, const char *path)
+{
+	nva[0] = ( nghttp2_nv ) {
+		( uint8_t * )":method", ( uint8_t * )"GET", 7, 3,
+		NGHTTP2_NV_FLAG_NONE
+	};
+	nva[1] = ( nghttp2_nv ) {
+		( uint8_t * )":path", ( uint8_t * )path, 5, strlen(path),
+		NGHTTP2_NV_FLAG_NONE
+	};
+	nva[2] = ( nghttp2_nv ) {
+		( uint8_t * )":scheme", ( uint8_t * )"http", 7, 4,
+		NGHTTP2_NV_FLAG_NONE
+	};
+	nva[3] = ( nghttp2_nv ) {
+		( uint8_t * )":authority", ( uint8_t * )"test", 10, 4,
+		NGHTTP2_NV_FLAG_NONE
+	};
+}
+
+/* Response larger than the default flow-control window, with the
+ * client releasing the window only after the first chunk: the
+ * server must keep the provider slot until EOF, not free it after
+ * the first flush. */
+Test(Http, serve_large_response_deferred_window_update)
+{
+	char sock_path[128];
+	char out_path[128];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[4];
+
+	http_test_get_nva(nva, "/restconf/data");
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-large-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-large-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_mode(sock_path, out_path, &pid,
+		    1), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_run_controlled(fd, nva, 4, &c, 1024, 0), 0,
+		"large request completed");
+	close(fd);
+	cr_assert_eq(c.status, 200, "handler status");
+	cr_assert_eq(c.total, HTTP_TEST_BIG_LEN, "all bytes delivered");
+	cr_assert_eq(c.bad, 0, "pattern intact across window release");
+	cr_assert_eq(c.window_sent, 1, "window released by client");
+	cr_assert_eq(c.closed, 1, "stream closed after EOF");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+/* RST_STREAM mid-response: the reset slot must be reclaimed and the
+ * server must serve the next request intact. */
+Test(Http, serve_rst_stream_then_next_request)
+{
+	char sock_path[128];
+	char out_path[128];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[4];
+
+	http_test_get_nva(nva, "/restconf/data");
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-rst-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-rst-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_mode(sock_path, out_path, &pid,
+		    1), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_run_controlled(fd, nva, 4, &c, 1024, 1), 0,
+		"reset request handled");
+	cr_assert_eq(c.rst_sent, 1, "client reset after first chunk");
+	close(fd);
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "second client connected");
+	cr_assert_eq(http_test_run_controlled(fd, nva, 4, &c, 0, 0), 0,
+		"next request completed");
+	close(fd);
+	cr_assert_eq(c.status, 200, "handler status after RST");
+	cr_assert_eq(c.total, HTTP_TEST_BIG_LEN, "full body after RST");
+	cr_assert_eq(c.bad, 0, "pattern intact after RST");
+	http_test_stop_server(pid, sock_path, out_path);
+}
+
+/* SSE stream closed by the client with RST_STREAM: the provider's
+ * on_close must run exactly once (observable via the dump file) and
+ * the user freed by on_close, not by http again. */
+Test(Http, serve_sse_close_on_rst)
+{
+	char sock_path[128];
+	char out_path[128];
+	char dump[64];
+	pid_t pid = -1;
+	int fd;
+	http_test_client_t c;
+	nghttp2_nv nva[4];
+	int i;
+
+	http_test_get_nva(nva, "/restconf/data/restconf-state/streams/NETCONF");
+	snprintf(sock_path, sizeof(sock_path),
+		"/tmp/restconf-http-sse-%ld.sock", ( long )getpid());
+	snprintf(out_path, sizeof(out_path),
+		"/tmp/restconf-http-sse-%ld.txt", ( long )getpid());
+	cr_assert_eq(http_test_start_server_mode(sock_path, out_path, &pid,
+		    2), 0, "server started");
+	fd = http_test_connect(sock_path);
+	cr_assert_neq(fd, -1, "client connected");
+	cr_assert_eq(http_test_run_controlled(fd, nva, 4, &c, 0, 1), 0,
+		"SSE reset handled");
+	cr_assert_eq(c.rst_sent, 1, "client reset after first chunk");
+	close(fd);
+	for (i = 0; i < 250; i++) {
+		http_test_read_dump(out_path, dump, sizeof(dump));
+		if (strcmp(dump, "closed=1\n") == 0) {
+			break;
+		}
+		{
+			struct pollfd p = {-1, 0, 0};
+
+			( void )poll(&p, 0, 20);
+		}
+	}
+	cr_assert_str_eq(dump, "closed=1\n", "on_close ran once on RST");
 	http_test_stop_server(pid, sock_path, out_path);
 }

@@ -58,9 +58,12 @@ typedef struct {
 /// http takes ownership and frees it after flush) and *len, returns 1
 /// when a chunk is ready, 0 when nothing is available yet (the stream
 /// defers), -1 when the stream is finished (EOF). next() must be
-/// side-effect-free when it returns 0. on_close (optional) runs once
-/// when the stream closes for any reason; http frees user after it.
-/// The provider itself is router-malloc'd; http owns it after submit.
+/// side-effect-free when it returns 0. on_close (optional) runs
+/// exactly once when the stream closes for any reason (EOF, RST_STREAM,
+/// flush failure, connection teardown, serve exit) and takes
+/// ownership of user: it must free it. When on_close is NULL, http
+/// frees user itself. The provider itself is router-malloc'd; http
+/// owns it after submit and frees the struct (never user twice).
 typedef struct rc_http_stream {
 	void *user;
 
@@ -72,9 +75,10 @@ typedef struct {
 	int status;        /* e.g. 200, 404, 501 */
 	size_t header_count;
 	rc_http_header_t headers[RC_HTTP_MAX_RESP_HEADERS];
-	unsigned char *body; /* router-malloc'd; http copies it synchronously at
-	                        submit time and frees it after flush; router
-	                        must not free */
+	unsigned char *body; /* router-malloc'd; http copies it synchronously
+	                        at submit time and frees the router buffer
+	                        immediately after submit (before any flush);
+	                        router must not free */
 	size_t body_len;
 	rc_http_stream_t *stream; /* long-lived response (SSE); mutually
 	                             exclusive with body — http owns it after

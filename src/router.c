@@ -3093,6 +3093,10 @@ rc_router_edit_prepare_and_stage(rc_router_t *r, const rc_http_request_t *req,
 	if (rc_router_edit_preflight(r, req, resp, session, yang_path,
 		    raw_path, *tree, segment, segment_cap, location,
 		    location_cap, location_out, put_create) != 0) {
+		/* Preflight failure: the caller returns without
+		 * applying, so the tree must be freed here. */
+		rc_encode_tree_free(*tree);
+		*tree = NULL;
 		return 0;
 	}
 	if (rc_router_edit_stage_and_reroot(r, req, resp, session, yang_path,

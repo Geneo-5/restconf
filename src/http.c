@@ -58,10 +58,13 @@
 #define RC_POISON_BODY   1     /* body bound exceeded → 413 */
 #define RC_POISON_OTHER  2     /* anything else → 400 */
 
+typedef struct rc_stream rc_stream_t;
+
 typedef struct {
 	const unsigned char *data;
 	size_t len;
 	size_t off;
+	rc_stream_t *owner; /* slot whose resp_done flips on EOF */
 } rc_mem_body_t;
 
 /* One request header held as reference-counted nghttp2 buffers. */
@@ -72,8 +75,12 @@ typedef struct {
 
 /* Per-stream assembly state — one slot from the connection's fixed pool.
  * Headers and pseudo-headers are held reference-counted (incref'd at
- * receipt) and materialised into plain strings once, at dispatch. */
-typedef struct {
+ * receipt) and materialised into plain strings once, at dispatch.
+ * A submitted response keeps its slot until its provider reports EOF
+ * (resp_done) or the stream closes: flow control may hold the tail
+ * for an arbitrary time, and the session's provider points into the
+ * slot. */
+typedef struct rc_stream {
 	int32_t stream_id;
 	int in_use;
 	int ready;          /* END_STREAM seen — dispatch me */
@@ -90,6 +97,7 @@ typedef struct {
 	size_t body_cap;
 	unsigned char *resp_copy; /* submit-time copy — http-owned */
 	rc_mem_body_t mem_body;  /* lives across submit → flush */
+	int resp_done;           /* provider reported EOF (or empty body) */
 	/* long-lived (SSE) state — set when resp->stream is submitted */
 	int streaming;
 	rc_http_stream_t *provider; /* http-owned after submit */
@@ -272,17 +280,36 @@ rc_decref_stream_headers(rc_stream_t *s)
 	s->header_count = 0;
 }
 
+/* Dispose of a provider taken over by http. When on_close is set it
+ * owns provider->user (it frees it); otherwise http frees the user
+ * itself. Always frees the provider struct. Exactly once per provider:
+ * the caller NULLs s->provider / the slot is memset afterwards. */
+static void
+rc_provider_dispose(rc_http_stream_t *provider)
+{
+	if (!provider) {
+		return;
+	}
+	if (provider->on_close) {
+		provider->on_close(provider->user);
+	} else {
+		free(provider->user);
+	}
+	free(provider);
+}
+
 /* Release the slot completely — heap + assembly + submit artifacts.
- * A live SSE provider is closed (on_close) then freed. */
+ * Idempotent: a second call on a cleared slot is a no-op. A live SSE
+ * provider is closed via on_close (which owns its user) then freed. */
 static void
 rc_stream_release(rc_stream_t *s)
 {
+	if (!s->in_use) {
+		return;
+	}
 	if (s->provider) {
-		if (s->provider->on_close) {
-			s->provider->on_close(s->provider->user);
-		}
-		free(s->provider->user);
-		free(s->provider);
+		rc_provider_dispose(s->provider);
+		s->provider = NULL;
 	}
 	rc_decref_stream_headers(s);
 	free(s->headers);
@@ -542,9 +569,12 @@ rc_on_frame_recv(nghttp2_session *session, const nghttp2_frame *frame,
 
 	( void )session;
 	if (frame->hd.type == NGHTTP2_RST_STREAM) {
-		/* peer reset — free the slot now instead of at idle teardown */
+		/* Peer reset: nghttp2 stops calling the data provider for
+		 * this stream, so a memory response's slot may go now.
+		 * An SSE provider is left to on_stream_close, which is
+		 * the single cleanup path for long-lived streams. */
 		s = rc_stream_find(c, frame->hd.stream_id);
-		if (s) {
+		if (s && !s->streaming) {
 			rc_stream_release(s);
 		}
 		return 0;
@@ -602,6 +632,9 @@ rc_mem_read(nghttp2_session *session, int32_t stream_id, uint8_t *buf,
 	mb->off += n;
 	*data_flags = (mb->off >=
 	        mb->len) ? NGHTTP2_DATA_FLAG_EOF : NGHTTP2_DATA_FLAG_NONE;
+	if ((*data_flags == NGHTTP2_DATA_FLAG_EOF) && mb->owner) {
+		mb->owner->resp_done = 1;
+	}
 	return ( nghttp2_ssize )n;
 }
 
@@ -668,7 +701,11 @@ rc_on_stream_close(nghttp2_session *session, int32_t stream_id,
 
 	( void )session;
 	( void )app_error_code;
-	if (s && s->streaming) {
+	/* Single cleanup path for every closed stream (normal EOF,
+	 * RST_STREAM, connection drop). rc_stream_release is
+	 * idempotent, so a slot already freed by the RST fast path or
+	 * the dispatch post-flush pass is untouched. */
+	if (s) {
 		rc_stream_release(s);
 	}
 	return 0;
@@ -735,28 +772,54 @@ rc_submit_stream_response(rc_conn_t *c, rc_stream_t *s,
 		    sizeof(status_buf));
 	s->streaming = 1;
 	s->provider = resp->stream; /* http owns it now */
+	s->resp_done = 0;
 	s->chunk = NULL;
 	s->chunk_len = 0;
 	s->chunk_off = 0;
 	s->eof = 0;
 	prd.source.ptr = s;
 	prd.read_callback = rc_stream_read;
-	nghttp2_submit_response2(c->session, s->stream_id, nva, nv, &prd);
+	if (nghttp2_submit_response2(c->session, s->stream_id, nva, nv,
+		    &prd) != 0) {
+		/* Provider never attached: dispose it here — no
+		 * on_stream_close will clean it up. */
+		rc_provider_dispose(s->provider);
+		s->provider = NULL;
+		s->streaming = 0;
+		s->resp_done = 1;
+	}
 }
 
+/* Append a content-length header when the router did not set one. */
+static size_t
+rc_append_content_length(const rc_http_response_t *resp, nghttp2_nv *nva,
+	size_t nv, size_t max, char *cl_buf, size_t cl_cap, rc_stream_t *s)
+{
+	if (rc_has_content_length(resp) || (nv >= max)) {
+		return nv;
+	}
+	snprintf(cl_buf, cl_cap, "%zu",
+		s->resp_copy ? resp->body_len : 0);
+	nva[nv].name = ( uint8_t * )"content-length";
+	nva[nv].value = ( uint8_t * )cl_buf;
+	nva[nv].namelen = 14;
+	nva[nv].valuelen = strlen(cl_buf);
+	nva[nv].flags = NGHTTP2_NV_FLAG_NONE;
+	return nv + 1;
+}
+
+/* Submit a bounded memory response: copy the router body into the
+ * slot, arm the mem provider, submit. resp_done flips on EOF (or at
+ * once for an empty body / a rejected submit). */
 static void
-rc_submit_response(rc_conn_t *c, rc_stream_t *s, const rc_http_response_t *resp)
+rc_submit_mem_response(rc_conn_t *c, rc_stream_t *s,
+	const rc_http_response_t *resp)
 {
 	nghttp2_nv nva[RC_HTTP_MAX_RESP_HEADERS + 2];
 	char status_buf[16];
 	char cl_buf[24];
 	size_t nv;
 	nghttp2_data_provider2 prd;
-
-	if (resp->stream) {
-		rc_submit_stream_response(c, s, resp);
-		return;
-	}
 
 	/* copy the router body — submit copies the provider, flush dereferences
 	   it */
@@ -768,35 +831,40 @@ rc_submit_response(rc_conn_t *c, rc_stream_t *s, const rc_http_response_t *resp)
 			memcpy(s->resp_copy, resp->body, resp->body_len);
 		}
 	}
-
 	nv = rc_build_nva(resp, nva, sizeof(nva) / sizeof(nva[0]), status_buf,
 		    sizeof(status_buf));
-	if (!rc_has_content_length(resp) &&
-	        (nv < sizeof(nva) / sizeof(nva[0]))) {
-		size_t body_len = s->resp_copy ? resp->body_len : 0;
-
-		snprintf(cl_buf, sizeof(cl_buf), "%zu", body_len);
-		nva[nv].name = ( uint8_t * )"content-length";
-		nva[nv].value = ( uint8_t * )cl_buf;
-		nva[nv].namelen = 14;
-		nva[nv].valuelen = strlen(cl_buf);
-		nva[nv].flags = NGHTTP2_NV_FLAG_NONE;
-		nv++;
-	}
-
+	nv = rc_append_content_length(resp, nva, nv,
+		    sizeof(nva) / sizeof(nva[0]), cl_buf, sizeof(cl_buf), s);
 	s->mem_body.data = s->resp_copy;
 	s->mem_body.len = s->resp_copy ? resp->body_len : 0;
 	s->mem_body.off = 0;
+	s->mem_body.owner = s;
+	s->resp_done = (s->mem_body.len == 0);
 	prd.source.ptr = &s->mem_body;
 	prd.read_callback = rc_mem_read;
-
-	if (s->mem_body.len > 0) {
-		nghttp2_submit_response2(c->session, s->stream_id, nva, nv,
-			&prd);
-	} else {
-		nghttp2_submit_response2(c->session, s->stream_id, nva, nv,
-			NULL);
+	if ((s->mem_body.len > 0) &&
+	        (nghttp2_submit_response2(c->session, s->stream_id, nva, nv,
+			    &prd) != 0)) {
+		/* Provider never attached: the copy is orphaned. */
+		free(s->resp_copy);
+		s->resp_copy = NULL;
+		s->mem_body.data = NULL;
+		s->mem_body.len = 0;
+		s->resp_done = 1;
+	} else if (s->mem_body.len == 0) {
+		( void )nghttp2_submit_response2(c->session, s->stream_id,
+			nva, nv, NULL);
 	}
+}
+
+static void
+rc_submit_response(rc_conn_t *c, rc_stream_t *s, const rc_http_response_t *resp)
+{
+	if (resp->stream) {
+		rc_submit_stream_response(c, s, resp);
+		return;
+	}
+	rc_submit_mem_response(c, s, resp);
 }
 
 static void
@@ -881,44 +949,72 @@ rc_dispatch_uniforme(rc_conn_t *c, rc_stream_t *s, int status)
 	rc_send_uniforme(c, s, status);
 }
 
+/* Validate a handler response against the stream/body contract.
+ * Returns 0 when submittable, else the uniform status to send
+ * (the caller frees resp.body; a rejected provider is disposed
+ * here, so no subscription leaks). */
+/* A stream must be the only payload, and precondition answers
+ * (304/412) carry no stream. Disposes a rejected provider so its
+ * subscription never leaks. Returns 0 when the stream is usable. */
+static int
+rc_dispatch_check_stream(rc_http_response_t *resp)
+{
+	if (!resp->stream) {
+		return 0;
+	}
+	if ((resp->body || (resp->body_len > 0)) ||
+	        (resp->status == 304) || (resp->status == 412)) {
+		rc_provider_dispose(resp->stream);
+		resp->stream = NULL;
+		return -1;
+	}
+	return 0;
+}
+
+static int
+rc_dispatch_check_response(rc_conn_t *c, rc_http_response_t *resp, int rc)
+{
+	if ((rc != 0) || (resp->status < 100) || (resp->status > 599)) {
+		return 500;
+	}
+	if (rc_dispatch_check_stream(resp) != 0) {
+		return 500;
+	}
+	if (resp->body && (resp->body_len > c->max_body)) {
+		/* §7 — too-big réponse → 400 (uniforme ; pas de fuite
+		   d'interne) */
+		return 400;
+	}
+	return 0;
+}
+
 static void
 rc_dispatch_handler(rc_conn_t *c, rc_stream_t *s, const rc_http_request_t *req)
 {
 	rc_http_response_t resp;
 	int rc;
+	int bad;
 
 	memset(&resp, 0, sizeof(resp));
 	rc = c->handler(req, &resp, c->user);
 	free(s->body);
 	s->body = NULL;
 	s->body_len = 0;
-
-	if ((rc != 0) || (resp.status < 100) || (resp.status > 599)) {
+	bad = rc_dispatch_check_response(c, &resp, rc);
+	if (bad) {
 		free(resp.body);
-		rc_send_uniforme(c, s, 500);
-		return;
-	}
-	if (resp.stream && (resp.body || (resp.body_len > 0))) {
-		/* stream and body are mutually exclusive */
-		free(resp.body);
-		rc_send_uniforme(c, s, 500);
-		return;
-	}
-	if (resp.body && (resp.body_len > c->max_body)) {
-		/* §7 — too-big réponse → 400 (uniforme ; pas de fuite
-		   d'interne) */
-		free(resp.body);
-		rc_send_uniforme(c, s, 400);
+		rc_send_uniforme(c, s, bad);
 		return;
 	}
 
 	rc_submit_response(c, s, &resp);
 	free(resp.body);  /* submit copied it synchronously — router's buffer is
 	                     ours now */
-	if (s->streaming) {
-		/* keep the slot open: closed via on_stream_close, not here */
-		s->ready = 0;
-	}
+	/* Exactly one dispatch per stream: without this, the next
+	 * read round re-dispatches the still-ready slot and submits
+	 * a second response on the open stream. The slot itself
+	 * stays until EOF (resp_done) or on_stream_close. */
+	s->ready = 0;
 }
 
 static void
@@ -946,6 +1042,25 @@ rc_dispatch_stream(rc_conn_t *c, rc_stream_t *s)
 	rc_dispatch_handler(c, s, &req);
 }
 
+static void rc_conn_teardown(rc_conn_t *c); /* defined below */
+
+/* Only release slots whose provider has reported EOF. A response
+ * larger than the flow-control window keeps its slot (and resp_copy)
+ * until a WINDOW_UPDATE lets the tail out; releasing earlier would
+ * free memory the session's provider still reads. */
+static void
+rc_release_done_slots(rc_conn_t *c)
+{
+	size_t i;
+
+	for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
+		if (c->streams[i].in_use && c->streams[i].ready &&
+		        !c->streams[i].streaming && c->streams[i].resp_done) {
+			rc_stream_release(&c->streams[i]);
+		}
+	}
+}
+
 /* Refuse pool-overflow streams, dispatch every ready stream, flush once.
  * Assembly slots are released only after the flush dereferences them. */
 static void
@@ -964,13 +1079,14 @@ rc_conn_dispatch_ready(rc_conn_t *c)
 			rc_dispatch_stream(c, &c->streams[i]);
 		}
 	}
-	rc_flush(c);
-	for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
-		if (c->streams[i].in_use && c->streams[i].ready &&
-		        !c->streams[i].streaming) {
-			rc_stream_release(&c->streams[i]);
-		}
+	if (rc_flush(c) != 0) {
+		/* Write side dead: drop the whole connection. Slots
+		 * (including a partially-sent provider) are released
+		 * by the teardown, not left to a dead session. */
+		rc_conn_teardown(c);
+		return;
 	}
+	rc_release_done_slots(c);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1406,19 +1522,6 @@ rc_serve_iteration(rc_conn_t *conns, struct pollfd *pfds, size_t npfds,
 	}
 }
 
-static int
-rc_conn_has_streaming(rc_conn_t *c)
-{
-	size_t i;
-
-	for (i = 0; i < RC_HTTP_MAX_STREAMS; i++) {
-		if (c->streams[i].in_use && c->streams[i].streaming) {
-			return 1;
-		}
-	}
-	return 0;
-}
-
 /* Prefetch one chunk for one SSE stream; resume if data/EOF arrived.
  * Returns 1 when the connection should be flushed. */
 static int
@@ -1473,7 +1576,13 @@ rc_pump_streams(rc_conn_t *conns, size_t max)
 		}
 		if (changed) {
 			clock_gettime(CLOCK_MONOTONIC, &c->last_activity);
-			( void )rc_flush(c);
+			if (rc_flush(c) != 0) {
+				/* Stuck/broken write side: teardown
+				 * releases every provider of this
+				 * connection instead of stranding
+				 * them on a dead session. */
+				rc_conn_teardown(c);
+			}
 		}
 	}
 }
@@ -1491,9 +1600,9 @@ rc_sweep_idle(rc_conn_t *conns, size_t max)
 		if (conns[i].fd < 0) {
 			continue;
 		}
-		if (rc_conn_has_streaming(&conns[i])) {
-			continue; /* SSE streams outlive the idle sweep */
-		}
+		/* Streaming connections refresh last_activity on every
+		 * pumped chunk (heartbeat included, 15 s < timeout),
+		 * so an idle SSE stream is swept like any other. */
 		elapsed = (now.tv_sec - conns[i].last_activity.tv_sec);
 		if (elapsed >= RC_HTTP_IDLE_TIMEOUT_S) {
 			rc_conn_teardown(&conns[i]);
@@ -1563,6 +1672,20 @@ rc_http_request_stop(void)
 	rc_stop_requested = 1;
 }
 
+/* Deregister every live connection before freeing the table:
+ * sessions are deleted and SSE providers closed, not leaked. */
+static void
+rc_serve_teardown_all(rc_conn_t *conns)
+{
+	size_t i;
+
+	for (i = 0; i < RC_HTTP_MAX_CONNS; i++) {
+		if (conns[i].fd >= 0) {
+			rc_conn_teardown(&conns[i]);
+		}
+	}
+}
+
 int
 rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	void *user)
@@ -1578,7 +1701,9 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 	}
 	/* Block handled signals before listening so any arriving during
 	 * setup is queued in the signalfd and drained on the first round,
-	 * instead of killing the process before deregistration. */
+	 * instead of killing the process before deregistration. A stale
+	 * stop request from a previous serve() must not exit at once. */
+	rc_stop_requested = 0;
 	rc_http_block_signals();
 	signal_fd = rc_open_signalfd();
 	if (signal_fd < 0) {
@@ -1605,6 +1730,7 @@ rc_http_serve(const rc_http_config_t *cfg, rc_http_handler_t handler,
 			break;
 		}
 	}
+	rc_serve_teardown_all(conns);
 	free(conns);
 	close(listen_fd);
 	close(signal_fd);
