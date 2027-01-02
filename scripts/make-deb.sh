@@ -59,7 +59,7 @@ for guard in 'RESTCONF_JWT_KEYRING:BOOL=ON' \
         exit 1
     fi
 done
-if ! ldd "$BUILD_DIR/restconf" 2>/dev/null | grep -q 'libkeyutils'; then
+if ! readelf -d "$BUILD_DIR/restconf" 2>/dev/null | grep -q 'NEEDED.*libkeyutils'; then
     echo "error: $BUILD_DIR/restconf does not link libkeyutils (keyring backend missing)" >&2
     exit 1
 fi

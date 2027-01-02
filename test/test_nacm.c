@@ -19,6 +19,7 @@
 #include "encode.h"
 #include "nacm.h"
 #include "store.h"
+#include "store_internal.h"
 
 Test(Nacm, options_is_none)
 {
@@ -543,9 +544,27 @@ Test(Nacm, enabled_deny_defaults_deny_edit_and_execute)
 	if (rc_store_connect(&store) != 0) {
 		cr_skip("sysrepo unavailable");
 	}
+	/* The deny probes write /oven:oven/temperature and check
+	 * /oven:insert-food: skip fast when the oven module is not
+	 * installed (CI unit/sanitize jobs install it explicitly;
+	 * without it every attempt is a plain NOT_FOUND, not a
+	 * denial, and the polls would burn their full deadline). */
 	if (rc_store_session_start(store, RC_DS_RUNNING, &nacm_sess) != 0) {
 		rc_store_disconnect(store);
 		cr_skip("session unavailable");
+	}
+	{
+		sr_session_ctx_t *raw = ( sr_session_ctx_t * )
+		        rc_store_session_raw(nacm_sess);
+		sr_val_t *val = NULL;
+
+		if (sr_get_item(raw, "/oven:oven/temperature", 0, &val) !=
+		        SR_ERR_OK) {
+			rc_store_session_stop(nacm_sess);
+			rc_store_disconnect(store);
+			cr_skip("oven module not installed");
+		}
+		sr_free_val(val);
 	}
 	if (rc_nacm_init(nacm_sess, &sub) != 0) {
 		rc_store_session_stop(nacm_sess);

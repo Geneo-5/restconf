@@ -126,6 +126,17 @@ Test(Etag, external_change_delivered_via_ring)
 		    &count, &sub), 0, "subscribe all implemented modules");
 	cr_assert_eq(rc_store_session_start(writer_store, RC_DS_RUNNING,
 		    &writer), 0, "writer session");
+	/* Preset true first: if a previous test left enable-nacm=false,
+	 * staging false below would be a no-op diff and deliver no DONE
+	 * event to count. */
+	cr_assert_eq(sr_set_item_str(
+		    ( sr_session_ctx_t * )rc_store_session_raw(writer),
+		    "/ietf-netconf-acm:nacm/enable-nacm", "true", NULL,
+		    SR_EDIT_DEFAULT),
+		SR_ERR_OK, "preset enable-nacm=true");
+	cr_assert_eq(sr_apply_changes(
+		    ( sr_session_ctx_t * )rc_store_session_raw(writer), 0),
+		SR_ERR_OK, "preset apply");
 	cr_assert_eq(sr_set_item_str(
 		    ( sr_session_ctx_t * )rc_store_session_raw(writer),
 		    "/ietf-netconf-acm:nacm/enable-nacm", "false", NULL,

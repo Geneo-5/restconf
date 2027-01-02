@@ -129,9 +129,9 @@ cmake -S "$SRC_DIR" -B "$PPBD" -DCMAKE_PREFIX_PATH="$SRC_DIR/build-ext/install" 
     || fail "production configure failed"
 cmake --build "$PPBD" --target restconf -j"$(nproc)" >/dev/null \
     || fail "production build failed"
-if ! ldd "$PPBD/restconf" | grep -q 'libkeyutils'; then
+if ! readelf -d "$PPBD/restconf" 2>/dev/null | grep -q 'NEEDED.*libkeyutils'; then
     echo "packaging: production binary DT_NEEDED (diagnostic):" >&2
-    ldd "$PPBD/restconf" >&2 || true
+    readelf -d "$PPBD/restconf" >&2 || true
     grep -E '^(RESTCONF_JWT_KEYRING|KEYUTILS_FOUND):' "$PPBD/CMakeCache.txt" >&2 || true
     fail "production binary lacks libkeyutils"
 fi

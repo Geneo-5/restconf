@@ -105,6 +105,12 @@ jobs:
           # and friends — a bare bootstrap repo lacks them and error
           # responses degrade to status-only (NULL body).
           cmake --install $BUILD_DIR --prefix $PREFIX
+          # Install the oven module (idempotent): the NACM deny test
+          # probes /oven:oven/temperature and /oven:insert-food.
+          if ! $PREFIX/bin/sysrepoctl -l 2>/dev/null | grep -q '^oven '; then
+            $PREFIX/bin/sysrepoctl -i \
+              build-ext/src/sysrepo/examples/plugin/oven.yang -p 0644
+          fi
           # Fail closed: if criterion was missing at configure time the
           # restconf-test target is silently skipped and a bare ctest
           # would exit 0 with zero tests. Require the binary, and
@@ -242,6 +248,12 @@ jobs:
         run: |
           cmake --build $BUILD_DIR
           cmake --install $BUILD_DIR --prefix $PREFIX
+          # Install the oven module (idempotent): the NACM deny test
+          # probes /oven:oven/temperature and /oven:insert-food.
+          if ! $PREFIX/bin/sysrepoctl -l 2>/dev/null | grep -q '^oven '; then
+            $PREFIX/bin/sysrepoctl -i \
+              build-ext/src/sysrepo/examples/plugin/oven.yang -p 0644
+          fi
           # Fail closed on an empty/hung suite (see the tests job).
           test -x $BUILD_DIR/restconf-test
           cd $BUILD_DIR && ctest --no-tests=error --timeout 600 -V
