@@ -4,7 +4,7 @@ Section: net
 Priority: optional
 Architecture: @ARCH@
 Maintainer: restconf project <restconf@example.com>
-Depends: libsysrepo8, libyang2, libnghttp2-14, libjwt1, libjson-c5, libconfig15, libc6
+Depends: sysrepo, libsysrepo8, libyang2, libnghttp2-14, libjwt1, libjson-c5, libconfig15, libkeyutils1, libc6
 Description: RESTCONF server (RFC 8040, RFC 8527) over h2c
  RESTCONF server in C speaking HTTP/2 cleartext behind a TLS-terminating
  reverse proxy, backed by sysrepo with NACM (RFC 8341) and JWT Bearer

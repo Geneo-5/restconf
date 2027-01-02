@@ -17,7 +17,7 @@ jobs:
     name: Format (uncrustify)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install uncrustify
         run: sudo apt-get update && sudo apt-get install -y uncrustify
       - name: Check formatting
@@ -27,14 +27,14 @@ jobs:
     name: Build (Release)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
             libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev
       - name: Cache bootstrapped dependencies
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build-ext/install
           key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}
@@ -75,14 +75,15 @@ jobs:
     name: Unit tests (criterion)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
-            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev libcriterion-dev
+            libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev \
+            libcriterion-dev libkeyutils-dev
       - name: Cache bootstrapped dependencies
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build-ext/install
           key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}
@@ -128,7 +129,7 @@ jobs:
     name: E2E gate (pytest, HAProxy, oven)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install toolchain
         run: |
           sudo apt-get update
@@ -136,7 +137,7 @@ jobs:
             libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev \
             haproxy openssl python3-venv
       - name: Cache bootstrapped dependencies
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build-ext/install
           key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}
@@ -161,7 +162,7 @@ jobs:
     name: Static analysis (cppcheck, clang-tidy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install toolchain
         run: |
           sudo apt-get update
@@ -169,7 +170,7 @@ jobs:
             libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev \
             cppcheck clang-tidy python3-venv doxygen
       - name: Cache bootstrapped dependencies
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             build-ext/install
@@ -201,7 +202,7 @@ jobs:
     name: Sanitizers (ASan/UBSan, ctest + e2e)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install toolchain
         run: |
           sudo apt-get update
@@ -209,7 +210,7 @@ jobs:
             libjson-c-dev libssl-dev libpcre2-dev libxxhash-dev libconfig-dev \
             libcriterion-dev haproxy openssl python3-venv
       - name: Cache bootstrapped dependencies
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build-ext/install
           key: bootstrap-${{ hashFiles('scripts/bootstrap.sh') }}

@@ -56,11 +56,15 @@ grep -q '^bind = "tcp:127.0.0.1:8080";' "$WORK/etc/restconf/restconf.conf" \
     || fail "default config missing bind"
 [ -d "$WORK/var/lib/restconf" ] || fail "state directory not created"
 
-# 2. Unit file: syntax (with the staged root) when systemd-analyze
-#    supports --root, plus the contract the server relies on.
-UNIT="$SRC_DIR/packaging/systemd/restconf.service"
+# 2. Unit file: generated from the template with the configured
+#    deployment paths, syntax (with the staged root) when
+#    systemd-analyze supports --root, plus the server contract.
+UNIT="$WORK/usr/share/restconf/systemd/restconf.service"
 grep -q '^ExecStart=/usr/sbin/restconf --config /etc/restconf/restconf.conf$' "$UNIT" \
     || fail "unit ExecStart contract broken"
+grep -q '^ReadWritePaths=/var/lib/restconf$' "$UNIT" \
+    || fail "unit ReadWritePaths must match RESTCONF_STATE_DIR"
+grep -q '@RESTCONF_' "$UNIT" && fail "unrendered placeholder left in unit"
 grep -q '^User=restconf$' "$UNIT" || fail "unit must run unprivileged"
 if command -v systemd-analyze >/dev/null 2>&1; then
     # verify --root looks units up in usr/lib/systemd/system under
@@ -108,7 +112,26 @@ bash -n "$SRC_DIR/scripts/make-deb.sh"
 bash -n "$SRC_DIR/packaging/debian/postinst"
 bash -n "$SRC_DIR/scripts/setup.sh"
 
-"$SRC_DIR/scripts/make-deb.sh" "$PBD" "$WORK/restconf.deb" >/dev/null
+# make-deb.sh must refuse the KEYRING=OFF (test-only) build above.
+if "$SRC_DIR/scripts/make-deb.sh" "$PBD" "$WORK/restconf-testonly.deb" >/dev/null 2>&1; then
+    fail "make-deb.sh accepted a non-production build"
+fi
+[ ! -e "$WORK/restconf-testonly.deb" ] || fail "make-deb.sh produced a deb from a test-only build"
+
+# Production build for the .deb: keyring backend on, no sanitizers or
+# coverage, absolute deployment paths (as make-deb.sh requires).
+PPBD="$WORK/pbuild"
+cmake -S "$SRC_DIR" -B "$PPBD" -DCMAKE_PREFIX_PATH="$SRC_DIR/build-ext/install" \
+    -DRESTCONF_SYSREPO_SETUP=OFF -DRESTCONF_TESTS=OFF \
+    -DRESTCONF_JWT_KEYRING=ON -DRESTCONF_SANITIZE=OFF -DRESTCONF_COVERAGE=OFF \
+    -DRESTCONF_SYSCONFDIR=/etc/restconf \
+    -DRESTCONF_STATE_DIR=/var/lib/restconf >/dev/null \
+    || fail "production configure failed"
+cmake --build "$PPBD" --target restconf -j"$(nproc)" >/dev/null \
+    || fail "production build failed"
+ldd "$PPBD/restconf" | grep -q 'libkeyutils' || fail "production binary lacks libkeyutils"
+
+"$SRC_DIR/scripts/make-deb.sh" "$PPBD" "$WORK/restconf.deb" >/dev/null
 [ "$(dpkg-deb -f "$WORK/restconf.deb" Package)" = "restconf" ] \
     || fail "deb package name wrong"
 CONTENTS=$(dpkg-deb --contents "$WORK/restconf.deb")
@@ -130,5 +153,11 @@ dpkg-deb -e "$WORK/restconf.deb" "$WORK/extract"
 [ -f "$WORK/extract/conffiles" ] || fail "conffiles missing"
 grep -q '^/etc/restconf/restconf.conf$' "$WORK/extract/conffiles" \
     || fail "conffiles must list the default config"
+grep -q '^Depends:.*sysrepo,' "$WORK/extract/control" \
+    || fail "control must depend on sysrepo (sysrepoctl + plugind)"
+grep -q 'libkeyutils1' "$WORK/extract/control" \
+    || fail "control must depend on libkeyutils1 (keyring backend)"
+grep -q 'sysrepoctl not found' "$WORK/extract/postinst" \
+    || fail "postinst must fail loudly when sysrepoctl is missing"
 
 echo "packaging: OK"

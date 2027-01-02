@@ -79,3 +79,6 @@ __pycache__/
 build-coverage/
 build-fuzz/
 build-afl/
+
+# Test-only JWT key material (file keyring backend, KEYRING=OFF)
+test-keys/

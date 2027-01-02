@@ -175,19 +175,47 @@ install(FILES ${CMAKE_SOURCE_DIR}/scripts/common.sh
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/restconf.conf
     DESTINATION ${RESTCONF_SYSCONFDIR}
     PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
-install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/restconf.service
-    DESTINATION ${RESTCONF_DATA_DIR}/systemd
-    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+# systemd unit rendered at install time from the deployment path
+# options (absolute -D overrides honoured as-is; relative values
+# resolved against the effective install prefix, including a
+# `cmake --install --prefix` override). Rendering at install time
+# keeps ExecStart/ReadWritePaths in sync with where the files land.
+# make-deb.sh renders the same template with the /usr layout instead.
+install(CODE "
+    foreach(_rc_var _rc_sbindir _rc_sysconfdir _rc_statedir)
+        if(\"\${_rc_var}\" STREQUAL \"_rc_sbindir\")
+            set(_rc_val \"${CMAKE_INSTALL_SBINDIR}\")
+        elseif(\"\${_rc_var}\" STREQUAL \"_rc_sysconfdir\")
+            set(_rc_val \"${RESTCONF_SYSCONFDIR}\")
+        else()
+            set(_rc_val \"${RESTCONF_STATE_DIR}\")
+        endif()
+        if(IS_ABSOLUTE \"\${_rc_val}\")
+            set(\${_rc_var} \"\${_rc_val}\")
+        else()
+            set(\${_rc_var} \"\${CMAKE_INSTALL_PREFIX}/\${_rc_val}\")
+        endif()
+    endforeach()
+    file(READ \"${CMAKE_SOURCE_DIR}/packaging/systemd/restconf.service.in\" _rc_unit)
+    string(REPLACE \"@RESTCONF_SBINDIR@\" \"\${_rc_sbindir}\" _rc_unit \"\${_rc_unit}\")
+    string(REPLACE \"@RESTCONF_SYSCONFDIR@\" \"\${_rc_sysconfdir}\" _rc_unit \"\${_rc_unit}\")
+    string(REPLACE \"@RESTCONF_STATE_DIR@\" \"\${_rc_statedir}\" _rc_unit \"\${_rc_unit}\")
+    if(NOT IS_ABSOLUTE \"${RESTCONF_DATA_DIR}\")
+        set(_rc_data_dir \"\${CMAKE_INSTALL_PREFIX}/${RESTCONF_DATA_DIR}\")
+    else()
+        set(_rc_data_dir \"${RESTCONF_DATA_DIR}\")
+    endif()
+    file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${_rc_data_dir}/systemd\")
+    file(WRITE \"\$ENV{DESTDIR}\${_rc_data_dir}/systemd/restconf.service\" \"\${_rc_unit}\")
+    if(${RESTCONF_INSTALL_SYSTEMD})
+        file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_SYSTEMD_SYSTEMUNITDIR}\")
+        file(WRITE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_SYSTEMD_SYSTEMUNITDIR}/restconf.service\" \"\${_rc_unit}\")
+    endif()
+")
 # HAProxy example (TLS termination in front of the h2c server).
 install(FILES ${CMAKE_SOURCE_DIR}/packaging/haproxy/restconf.cfg
     DESTINATION ${RESTCONF_DATA_DIR}/haproxy
     PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
-if(RESTCONF_INSTALL_SYSTEMD)
-    install(FILES ${CMAKE_SOURCE_DIR}/packaging/systemd/restconf.service
-        DESTINATION ${CMAKE_INSTALL_SYSTEMD_SYSTEMUNITDIR}
-        PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
-endif()
-
 # Runtime state directory (/var/lib/restconf), DESTDIR-aware.
 install(CODE "
     if(IS_ABSOLUTE \"${RESTCONF_STATE_DIR}\")
@@ -200,6 +228,13 @@ install(CODE "
 
 if(RESTCONF_SYSREPO_SETUP)
     install(CODE "
+        if(NOT \"\$ENV{DESTDIR}\" STREQUAL \"\")
+            # DESTDIR staging: sysrepoctl writes into the live sysrepo
+            # repository, which a staging tree cannot confine (setup.sh
+            # refuses DESTDIR for the same reason). Stage the files only;
+            # the integrator provisions sysrepo after a real install.
+            message(WARNING \"DESTDIR set — skipping sysrepo module provisioning (setup.sh would modify the live sysrepo repository)\")
+        else()
         message(STATUS \"Installing missing sysrepo modules (setup.sh)...\")
         # Resolve the effective absolute directories at install time:
         # CMAKE_INSTALL_PREFIX here reflects a `cmake --install --prefix`
@@ -232,6 +267,7 @@ if(RESTCONF_SYSREPO_SETUP)
             string(REPLACE \"\\n\" \"\\n \" CMD_OUT_F \"\${CMD_OUT}\")
             string(REPLACE \"\\n\" \"\\n \" CMD_ERR_F \"\${CMD_ERR}\")
             message(FATAL_ERROR \" OUTPUT:\\n \${CMD_OUT_F}\\n ERROR:\\n \${CMD_ERR_F}\")
+        endif()
         endif()
     ")
 else()

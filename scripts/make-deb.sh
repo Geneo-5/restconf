@@ -47,6 +47,22 @@ if grep -q '^RESTCONF_SYSREPO_SETUP:BOOL=ON' "$BUILD_DIR/CMakeCache.txt" 2>/dev/
     echo "       sysrepo provisioning runs in postinst, not at build time" >&2
     exit 1
 fi
+# A production .deb must not silently ship a test-only or instrumented
+# build: the keyring backend is mandatory (the file backend is
+# KEYRING=OFF, CI/tests only) and sanitizers/coverage must be off.
+for guard in 'RESTCONF_JWT_KEYRING:BOOL=ON' \
+             'RESTCONF_SANITIZE:BOOL=OFF' \
+             'RESTCONF_COVERAGE:BOOL=OFF'; do
+    if ! grep -q "^$guard\$" "$BUILD_DIR/CMakeCache.txt" 2>/dev/null; then
+        echo "error: build is not a production build (need $guard; got:" >&2
+        grep "^${guard%%:*}" "$BUILD_DIR/CMakeCache.txt" >&2 || true
+        exit 1
+    fi
+done
+if ! ldd "$BUILD_DIR/restconf" 2>/dev/null | grep -q 'libkeyutils'; then
+    echo "error: $BUILD_DIR/restconf does not link libkeyutils (keyring backend missing)" >&2
+    exit 1
+fi
 
 # sysrepoctl etc. live in the bootstrap prefix; the installed binary
 # resolves its libraries there too.
@@ -59,11 +75,15 @@ trap 'rm -rf "$STAGE"' EXIT
 
 DESTDIR="$STAGE" cmake --install "$BUILD_DIR" --prefix /usr >/dev/null
 
-# systemd unit into the unit directory (the shared copy installed by
-# CMake stays under /usr/share/restconf/systemd/).
+# systemd unit rendered from the template with the /usr deployment
+# layout into the unit directory (the shared copy installed by CMake
+# stays under /usr/share/restconf/systemd/).
 mkdir -p "$STAGE/usr/lib/systemd/system"
-cp "$SRC_DIR/packaging/systemd/restconf.service" \
-    "$STAGE/usr/lib/systemd/system/restconf.service"
+sed -e 's|@RESTCONF_SBINDIR@|/usr/sbin|g' \
+    -e 's|@RESTCONF_SYSCONFDIR@|/etc/restconf|g' \
+    -e 's|@RESTCONF_STATE_DIR@|/var/lib/restconf|g' \
+    "$SRC_DIR/packaging/systemd/restconf.service.in" \
+    > "$STAGE/usr/lib/systemd/system/restconf.service"
 
 VERSION=$("$BUILD_DIR/restconf" --version | awk '{print $2}')
 ARCH=$(dpkg --print-architecture)

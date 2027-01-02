@@ -1,8 +1,8 @@
 # security-remediation — Sécurité, mémoire et exposition (P0)
 
-**Status:** active
+**Status:** archived
 **Created:** 2027-01-01
-**Archived:** —
+**Archived:** 2027-01-02
 
 Chantiers dérivés du rapport `audit-janvier-2027`. Les identifiants S/B/T sont des
 alias historiques du tableau d’audit ; chaque point ci-dessous possède son slug
@@ -278,7 +278,7 @@ les gates et ne pas prétendre qu’ils sont verts.
 ```
 
 ### supply-chain-deployment — Supply chain et deployment
-**Status:** in_progress
+**Status:** done
 **Complexity:** complex
 **Export:** oui
 
@@ -301,6 +301,34 @@ Question : quels risques de commande, de modification de l’hôte, de secrets e
 paquet non autonome ? Livrable : checklist DESTDIR/conteneur, dépendances et systemd,
 avec références exactes et aucun test destructeur sur l’hôte.
 ```
+
+**Fait (2027-01-02, gates locaux verts) :** supply chain (T05) — actions
+CI épinglées par SHA (checkout v7, cache v6), dépendances bootstrap
+vérifiées contre des SHA de commit après clone (les tags restent le
+mécanisme de clone, le SHA est autoritaire), `lizard==1.26.1` épinglé,
+plages bornées dans `test/e2e/requirements.txt`. Bootstrap (T06) — le
+`rm -rf` du repo/SHM est confiné au préfixe dev canonicalisé
+`build-ext/install`, override explicite `RESTCONF_BOOTSTRAP_ALLOW_WIPE=1`.
+setup.sh (T07) — réécrit sans `eval` : invocations en tableaux
+d'arguments, parsing pipe-par-champ de `sysrepoctl -l`, validation des
+spécifications/permissions/owners ; vérifié en réinstallant un module
+désinstallé. DESTDIR (T08) — `cmake --install` saute la provisioning
+sous `DESTDIR` (avertissement) et setup.sh refuse `DESTDIR` : sysrepoctl
+écrit dans le repo réel, jamais confinable par le staging. Paquet (T09)
+— `make-deb.sh` exige `KEYRING=ON`, sanitizers/coverage OFF et liaison
+`libkeyutils` ; `Depends` ajoute `sysrepo` et `libkeyutils1` ; postinst
+échoue bruyamment si `sysrepoctl` est absent. e2e (T10) — arrêt du
+plugind limité aux PIDs apparus au démarrage (plus de `pkill` global),
+proxy HAProxy lié à `127.0.0.1`, clé de test à `0600`, client httpx
+vérifiant le CA éphémère fourni par le gate. Systemd (T11) — unité
+rendue à l'installation depuis `packaging/systemd/restconf.service.in`
+avec les chemins effectifs (préfixe `--install` inclus), make-deb
+rend le même modèle en `/usr`. Clés de test (T18) — `test-keys/` dans
+`.gitignore`. Gates : 222/222 + ctest 2/2 (dont packaging avec build
+production et refus du build test-only), format, complexité, couches,
+doxygen, gcc16, e2e 11/11, bootstrap complet OK. Résidus : pas de
+signature GPG des dépôts clonés (SHA seulement) ; `pip install lizard`
+sans hash. Le groupe est archivé (tous les points done).
 
 **Q&A**
 

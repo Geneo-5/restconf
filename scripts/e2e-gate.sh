@@ -59,14 +59,19 @@ done
 
 WORK="$(mktemp -d)"
 PIDS=()
-# sysrepo-plugind daemonizes (its parent exits 0), so it is stopped by
-# name, not by PID; restconf and haproxy stay foreground children.
+PLUGIND_PIDS=()
+# sysrepo-plugind daemonizes (its parent exits 0), so its PIDs are
+# captured as the set difference before/after start — never a global
+# pkill, which would kill a plugind owned by another test/runner.
+plugind_pids_now() { pgrep -x sysrepo-plugind 2>/dev/null || true; }
 cleanup() {
 	local pid
 	for ((i = ${#PIDS[@]} - 1; i >= 0; i--)); do
 		kill "${PIDS[$i]}" 2>/dev/null || true
 	done
-	pkill -x sysrepo-plugind 2>/dev/null || true
+	for pid in "${PLUGIND_PIDS[@]}"; do
+		kill "$pid" 2>/dev/null || true
+	done
 	rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -91,10 +96,17 @@ EOF
 
 # Keyring file for the server (cwd is the workdir).
 mkdir -p "$WORK/test-keys/6973737565722d61"
+# Test-only key (same well-known value as the Criterion tests, in a
+# mktemp workdir only) — owner-only permissions.
 printf '%s\n' "$KEY_HEX" > "$WORK/test-keys/6973737565722d61/HS256_key-1"
+chmod 0600 "$WORK/test-keys/6973737565722d61/HS256_key-1"
 
 log "start sysrepo-plugind"
+PLUGIND_BEFORE=$(plugind_pids_now)
 "$PREFIX/bin/sysrepo-plugind" >"$WORK/plugind.log" 2>&1
+for pid in $(plugind_pids_now); do
+	case " $PLUGIND_BEFORE " in *" $pid "*) ;; *) PLUGIND_PIDS+=("$pid") ;; esac
+done
 ready=0
 for _ in $(seq 1 30); do
 	if "$PREFIX/bin/sysrepocfg" -d operational -f json -X \
@@ -134,7 +146,7 @@ defaults
 	timeout server 30s
 
 frontend e2e
-	bind *:$PROXY_PORT ssl crt $WORK/combined.pem alpn h2,http/1.1
+	bind 127.0.0.1:$PROXY_PORT ssl crt $WORK/combined.pem alpn h2,http/1.1
 	use_backend restconf
 
 backend restconf
@@ -159,6 +171,7 @@ if [ "$code" != "200" ]; then
 fi
 
 log "run pytest"
+RESTCONF_E2E_CA_FILE="$WORK/combined.pem" \
 RESTCONF_E2E_BASE_URL="https://127.0.0.1:$PROXY_PORT" \
 	RESTCONF_E2E_PORT="$PROXY_PORT" \
 	"$PYTHON" -m pytest "$ROOT/test/e2e" -q

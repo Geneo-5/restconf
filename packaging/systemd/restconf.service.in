@@ -1,0 +1,34 @@
+# Template rendered by CMake (configure_file) from RESTCONF_* path
+# options, and by scripts/make-deb.sh with the /usr deployment layout.
+# Do not edit a rendered unit by hand: change the template or the
+# CMake options instead.
+[Unit]
+Description=RESTCONF server (RFC 8040) over h2c, backed by sysrepo
+After=network.target sysrepo-plugind.service
+Wants=sysrepo-plugind.service
+
+[Service]
+Type=simple
+User=restconf
+Group=restconf
+ExecStart=@RESTCONF_SBINDIR@/restconf --config @RESTCONF_SYSCONFDIR@/restconf.conf
+Restart=on-failure
+RestartSec=2
+# Hardening: the server needs no privilege, no writable filesystem
+# (state lives under @RESTCONF_STATE_DIR@) and no ambient capabilities.
+# sysrepo access goes through shared memory under /dev/shm, which
+# ProtectSystem=strict leaves writable; the sysrepo repository itself
+# is owned by sysrepo-plugind (its own unit), not by this service.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=@RESTCONF_STATE_DIR@
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

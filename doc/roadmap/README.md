@@ -89,7 +89,8 @@ Groupes archivés : `skeleton-build` (archivé le 2026-12-16), `ci-keyring-optio
 (archivé le 2026-12-18), `rfc8040-core` (archivé le 2027-01-01), `sysrepo-8527`
 (archivé le 2027-01-01), `abstractions-ci` (archivé le 2027-01-01), `tests`
 (archivé le 2027-01-01), `ansi-deployment` (archivé le 2027-01-01),
-`audit-janvier-2027` (archivé le 2027-01-01).
+`audit-janvier-2027` (archivé le 2027-01-01), `security-remediation`
+(archivé le 2027-01-02).
 
 Les groupes archivés sont des **instantanés historiques en lecture seule** et ne
 décrivent pas le HEAD courant. Leurs affirmations sur threads, NCID, datastores,
@@ -104,7 +105,6 @@ Les groupes transverses ajoutés après coup sont annexés en fin de backlog (sl
 
 | Position | Groupe | Sujet | Statut | Points |
 |---|---|---|---|---|
-| 00 | security-remediation | Sécurité, mémoire et exposition (P0) | active | http2-sse-memory (done), jwt-keyring-audience (done), nacm-notifications (done), http-resource-deployment (done), gate-integrity (done), supply-chain-deployment (in_progress) |
 | 01 | nacm-8341 | NACM & JWT→utilisateur | active | map-identity (in_progress), apply-in-flux (in_progress), filtered-reads (in_progress), filtered-notifications (blocked) |
 | 02 | data-integrity | Intégrité des données et contrats (P1) | active | edit-target-cardinality (in_progress), validator-datastore-contract (in_progress), uri-query-parsing (in_progress), http-method-contract (in_progress), test-quality (in_progress), etag-sans-thread (in_progress), lock-probe-fail-open (todo), edit-preconditions-datastore (todo), preconditions-parsing (todo) |
 | 03 | test-strategy | Stratégie de test et gates | active | test-pyramid (in_progress), unit-oracles, integration-security, e2e-isolation, fuzz-sanitizers (in_progress), packaging-coverage |

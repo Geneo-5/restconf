@@ -17,8 +17,15 @@ mkdir -p /var/lib/restconf
 chown restconf:restconf /var/lib/restconf
 chmod 0750 /var/lib/restconf
 
-if [ -x /usr/share/restconf/scripts/setup.sh ] && \
-       command -v sysrepoctl >/dev/null 2>&1; then
+# Provisioning is mandatory: the package Depends on sysrepo, so a
+# missing sysrepoctl means a broken install — fail loudly instead of
+# shipping a server that cannot load its YANG modules. set -eu also
+# propagates a setup.sh failure.
+if [ -x /usr/share/restconf/scripts/setup.sh ]; then
+    if ! command -v sysrepoctl >/dev/null 2>&1; then
+        echo "postinst: sysrepoctl not found (package 'sysrepo' required)" >&2
+        exit 1
+    fi
     RC_MODULE_DIR=/usr/share/yang/modules/restconf \
     RC_MODULE_PERMS=0644 \
     RC_MODULE_OWNER=root \

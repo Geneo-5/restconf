@@ -1,3 +1,6 @@
-pytest>=7.0.0
-# Client HTTP/2 behind the TLS-terminating reverse proxy (HAProxy).
-httpx[http2]>=0.27.0
+# Bounded ranges (no lower-bound-only pins): the e2e gate installs these
+# into a fresh venv on every CI run; an unbounded httpx/pytest could
+# silently change behaviour. Keep the ranges in sync with the local
+# venv used to validate the gate.
+pytest>=7.0.0,<9
+httpx[http2]>=0.27.0,<1

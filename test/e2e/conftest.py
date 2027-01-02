@@ -26,6 +26,7 @@ import hashlib
 import hmac
 import json
 import os
+import ssl
 import time
 
 import httpx
@@ -92,6 +93,13 @@ def auth(token: str) -> dict:
 
 @pytest.fixture()
 def client() -> httpx.Client:
-    """HTTP/2 client trusting the proxy's self-signed certificate."""
-    with httpx.Client(http2=True, verify=False, timeout=10.0) as c:
+    """HTTP/2 client trusting only the proxy's self-signed certificate.
+
+    scripts/e2e-gate.sh exports RESTCONF_E2E_CA_FILE pointing at the
+    throwaway CA it generated; verify=False is only the fallback when
+    the gate did not set it (never against a public endpoint).
+    """
+    ca = os.environ.get("RESTCONF_E2E_CA_FILE")
+    verify = ssl.create_default_context(cafile=ca) if ca else False
+    with httpx.Client(http2=True, verify=verify, timeout=10.0) as c:
         yield c
