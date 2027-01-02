@@ -336,7 +336,12 @@ Test(Nacm, init_no_thread_drain_unsubscribe)
 /* Child side of nacm_apply_globals(): write the given NACM globals
  * (NULL leaves untouched) and apply. Exits 0 only on SR_ERR_OK.
  * The writer runs without a NACM user, so the apply is never denied
- * by the very rules it installs. */
+ * by the very rules it installs. Two applies: the first flips
+ * enable-nacm to the opposite of the target, guaranteeing a real
+ * diff in the second apply — writing the YANG defaults
+ * (enable-nacm=true, write-default=deny, ...) into a fresh repo
+ * would be a no-op, deliver no DONE event, and leave the in-process
+ * NACM state disabled. */
 static void
 nacm_globals_writer(const char *enable, const char *write_def,
 	const char *exec_def)
@@ -350,6 +355,18 @@ nacm_globals_writer(const char *enable, const char *write_def,
 	}
 	if (sr_session_start(conn, SR_DS_RUNNING, &sess) != 0) {
 		_exit(91);
+	}
+	if (enable && (sr_set_item_str(
+		    sess, "/ietf-netconf-acm:nacm/enable-nacm",
+		    (strcmp(enable, "true") == 0) ? "false" : "true",
+		    NULL, SR_EDIT_DEFAULT) != SR_ERR_OK)) {
+		_exit(92);
+	}
+	rc = sr_apply_changes(sess, 30000);
+	if (rc != SR_ERR_OK) {
+		sr_session_stop(sess);
+		sr_disconnect(conn);
+		_exit(93);
 	}
 	if ((enable && (sr_set_item_str(
 		    sess, "/ietf-netconf-acm:nacm/enable-nacm", enable,
